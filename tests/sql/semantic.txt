@@ -1,0 +1,6 @@
+0x1000: ok  (8/8 seeds compared, 0 mismatched)
+0x1010: uncheckable  (0/32 seeds compared, 0 mismatched)  [no seed compared]
+0x1020: MISMATCH  (8/8 seeds compared, 3 mismatched)
+  call 1 arg 2: dc 0x10 machine 0x14
+
+semantic gate: 3 function(s), 8 seed(s) each

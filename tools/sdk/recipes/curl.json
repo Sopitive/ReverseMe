@@ -1,0 +1,14 @@
+{
+  "name": "curl",
+  "profile": "libcurl",
+  "doc": "libcurl for Windows (Schannel, no external libraries). Your own build's lib/curl_config or defines differ: copy this recipe and edit defines / sources.",
+  "versions": {
+    "7.80.0": {"url": "https://curl.se/download/curl-7.80.0.tar.gz", "file": "curl-7.80.0.tar.gz", "strip": 1}
+  },
+  "sources": ["lib/*.c", "lib/vauth/*.c", "lib/vtls/*.c"],
+  "exclude": ["lib/vtls/bearssl.c", "lib/vtls/gskit.c", "lib/vtls/gtls.c", "lib/vtls/mbedtls*.c", "lib/vtls/mesalink.c", "lib/vtls/nss.c", "lib/vtls/openssl.c", "lib/vtls/rustls.c", "lib/vtls/sectransp.c", "lib/vtls/wolfssl.c"],
+  "includes": ["include", "lib"],
+  "defines": ["BUILDING_LIBCURL", "CURL_STATICLIB", "USE_SCHANNEL", "USE_WINDOWS_SSPI", "_CRT_SECURE_NO_DEPRECATE", "_WINSOCK_DEPRECATED_NO_WARNINGS", "NDEBUG"],
+  "cflags": ["/Gy"],
+  "link_libs": ["libvcruntime.lib", "kernel32.lib", "ws2_32.lib", "crypt32.lib", "advapi32.lib"]
+}

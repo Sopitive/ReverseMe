@@ -1,0 +1,11 @@
+{
+  "name": "fixturelib",
+  "profile": "fixturelib",
+  "doc": "tests/sdknames.sh: two tiny C files, no includes. Build with --src tests/sdknames_target.",
+  "versions": {"1.0": {"url": "", "strip": 0}},
+  "sources": ["fx_a.c", "fx_b.c"],
+  "includes": ["."],
+  "defines": [],
+  "cflags": ["/Gy"],
+  "link_libs": []
+}

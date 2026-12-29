@@ -1,0 +1,17 @@
+# Compile-flag regions for haloreach.dll (MCC, sha256 738dd2d2...0894), for `emit --flags-map`.
+# start,end,flags: RVAs (or VAs), end exclusive; the smallest region holding a function wins.
+# The flags are what the region adds to the build's base flags (the Makefile's CFLAGS, /O1 ...).
+# Source: the rebuild workspace's byte matching with MSVC 19.16:
+# engine code /Os, the separately built libraries /Ot; every function with a frame in the OpenSSL/Havok
+# block opens with `mov eax, N; call __chkstk; sub rsp, rax` even for N < 4096, which only /Gs0 emits.
+# lang (optional): c | c++ -- the library range builds as C (the engine as C++); tag (optional, free text):
+# names the compiler build for the user's scripts (the Makefile variable MSVC_CL_<tag> picks the cl for
+# the files of the region): the OpenSSL range only matches with cl 19.31, the engine with 19.16.
+# A smaller region may set only flags: lang and tag come from the smallest region that sets them.
+# image: timestamp=0x68A0EFE1 size=0x4EDA000 (emit --target msvc uses this map on its own for that build; tools/msvc/<module stem>_regions.csv)
+start,end,flags,lang,tag
+0x1000,0x91D000,/Os
+0x3E6190,0x3EC36B,/Ot
+0x4CFA98,0x688C24,/Ot
+0x792F90,0x91CFF4,/Ot,c,openssl-1.1.1c
+0x79B2D0,0x86C2B7,/Ot /Gs0

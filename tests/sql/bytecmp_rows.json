@@ -1,0 +1,2 @@
+[{"va": 5368713216, "name": "sub_140001000", "orig": 6, "new": 6, "exact": true, "exact_reloc": true, "sim": 1.0, "ni_orig": 2, "ni_new": 2},
+ {"va": 5368713232, "name": "sub_140001010", "orig": 6, "new": 8, "exact": false, "exact_reloc": false, "sim": 0.5, "ni_orig": 2, "ni_new": 3}]

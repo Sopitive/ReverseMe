@@ -1,0 +1,15 @@
+The GUI
+-------
+  reverseme-gui.exe
+      a visual front end: function list, decompile and disassembly views
+      linked together, a control-flow and call graph, and an SDK/library
+      map with real names where they can be recovered. It drives this
+      same reverseme.exe; nothing is reimplemented.
+
+      To bring over names, types, prototypes and comments from an IDA
+      database or a Ghidra project, use the CLI's `import` verb first
+      (see docs/USAGE.md); the GUI then shows them. There is no in-GUI
+      import dialog yet.
+
+  Run it: double-click reverseme-gui.exe, or `reverseme gui`, which finds
+  and starts it for you. No installer, no extra runtime to install.

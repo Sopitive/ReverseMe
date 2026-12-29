@@ -1,0 +1,18 @@
+// The interfaces tests/rpc/gen_fixture.py hand-encodes (invented names; not Microsoft's).
+[uuid(11111111-2222-3333-4444-555555555555), version(1.0)] interface ContosoFix {          // ncalrpc:ContosoFixEndpoint
+    long Ping([in] handle_t h);                                                             // opnum 0
+    long Add([in] handle_t h, [in] long a, [in] long b, [out] long* sum);                   // 1
+    long SetName([in] handle_t h, [in, string] wchar_t* name);                              // 2
+    long GetBlob([in] handle_t h, [in] long cb, [in, size_is(cb)] byte* buf, [out] long* written);   // 3
+    long Open([in] handle_t h, [out] PCTX* ctx);                                            // 4
+    long Close([in] handle_t h, [in, out] PCTX* ctx);                                       // 5
+    long GetInfo([in] handle_t h, [out] INFO* info);                                        // 6   INFO { long; short; short; hyper }
+}
+[uuid(33333333-2222-3333-4444-555555555555), version(2.1)] interface ContosoEcho {         // NDR32 + NDR64
+    long Echo([in] handle_t h, [in] long v, [out] long* r);
+}
+[uuid(22222222-2222-3333-4444-555555555555), version(1.0)] interface ContosoFixClient { }  // client stubs for ContosoFix's procedures 0, 1, 2, 6
+[uuid(44444444-2222-3333-4444-555555555555), object] interface IContosoFix : IUnknown {
+    long Compute([in] long x, [out] long* y);                                               // slot 3
+    long SetLabel([in, string] wchar_t* label);                                             // slot 4
+}

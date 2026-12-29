@@ -1,0 +1,71 @@
+ReverseMe @VERSION@ (@PLATFORM@)
+===================================
+
+ReverseMe is a command-line reverse-engineering tool for Windows x64 PE
+binaries (.exe / .dll). It works offline against the file on disk, with no
+IDA, Ghidra or debugger needed: list and decompile functions, follow cross-
+references, explain why code is reachable, recover switch tables, name
+statically linked library code from signature sets, build a whole-program
+type database, and decompile a whole module to C in one run.
+
+What is in this folder
+----------------------
+  @EXE@
+      the program (one self-contained executable)
+  sigs/
+      library signature sets (MSVC 14.29 CRT/STL), used by the `sigs` verb, and
+      names of common libraries (sigs/pool), used by `pool <module> pull`
+  docs/USAGE.md        the guide -- start here
+  docs/PLATFORMS.md    what works on Linux vs Windows, requirements
+  docs/LIVE.md         live-process verbs (Linux + Windows)
+  docs/COMMANDS.md     every verb, concept and recipe (= `reverseme help --markdown`)
+  reverseme.1          the same as a man page (man ./reverseme.1)
+  claude-skill/reverseme/SKILL.md
+                       a Claude Code skill that teaches the agent this tool (below)
+  LICENSE              MIT licence
+  THIRD_PARTY_LICENSES.txt
+
+Keep sigs/ next to the executable; it is found from there.
+
+Run it
+------
+@RUN_HINT@
+
+  reverseme                                       a one-screen overview
+  reverseme help                                  every verb, by category
+  reverseme help <verb>                           one verb in full (= <verb> --help)
+  reverseme howto                                 step-by-step recipes
+  reverseme apropos <words>                       search all of the help
+  reverseme funcs   mylib.dll --dll /path/to/mylib.dll
+  reverseme func    mylib.dll SomeExport           decompile by name
+  reverseme func    mylib.dll+0x1A30               ...or by RVA
+  reverseme decompile-all mylib.dll --out out_dir --jobs 4
+
+Modules are referred to by file NAME. Tell the tool where a file lives once,
+either with `--dll <path>` (remembered afterwards) or by listing the folders to
+search in REVERSEME_DLL_ROOTS (@ROOTS_SEP@-separated). See docs/USAGE.md.
+
+@GUI_SECTION@
+
+The tool keeps a small store (names, tags, analysis index) in a `.reverseme`
+folder: in the current directory if one exists there, else next to the
+executable; set REVERSEME_ROOT=<dir> to choose. Per-user caches go to
+@CACHE_HINT@.
+
+Using it from Claude Code
+-------------------------
+Copy the claude-skill/reverseme folder into your skills folder
+(~/.claude/skills/ for every project, or <project>/.claude/skills/ for one),
+and put this folder on PATH. Claude then reaches for ReverseMe on its own
+for reverse-engineering questions and picks the cheap verbs first.
+`reverseme mcp` serves the same analysis as MCP tools (docs/MCP.md).
+
+Optional extras (only needed for one verb each)
+-----------------------------------------------
+  classify            sends function summaries to TypeSafe's API; needs an
+                      API key (TYPESAFE_API_KEY) and, on Linux, OpenSSL
+                      (libssl.so.3 or 1.1, installed on nearly every distro).
+  compare --semantic  needs the Unicorn engine (@UNICORN_HINT@).
+  emit --compile      needs clang on PATH.
+
+Requirements: @REQUIREMENTS@

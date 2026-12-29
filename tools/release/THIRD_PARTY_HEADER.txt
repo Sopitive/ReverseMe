@@ -1,0 +1,59 @@
+THIRD-PARTY COMPONENTS IN THIS RELEASE OF REVERSEME
+====================================================
+
+ReverseMe itself is covered by LICENSE (MIT).
+The executable links or contains the following third-party code.
+
+1. Capstone disassembly framework  (statically linked; x86 + PowerPC modules)
+   https://www.capstone-engine.org  --  source revision @CAPSTONE_REV@
+   BSD 3-Clause licence; parts derived from LLVM under the University of
+   Illinois/NCSA licence. Both texts are reproduced in full at the end of
+   this file.
+
+2. C/C++ runtime
+   - Linux build: the GCC C++ standard library (libstdc++) and libgcc are
+     linked statically. They are GPLv3 with the GCC Runtime Library Exception
+     3.1, which permits distributing the resulting executable under any terms:
+     https://www.gnu.org/licenses/gcc-exception-3.1.html
+     glibc is NOT bundled; the system's glibc (2.27 or newer) is used.
+   - Windows build: the Microsoft Visual C++ runtime (MSVC 14.29, static /MT)
+     and the Universal CRT are linked statically, as permitted for
+     "Distributable Code" under the Visual Studio licence terms. No Visual C++
+     Redistributable needs to be installed.
+
+3. SHA-256 (src/sha256.c)  --  public domain.
+
+4. SQLite 3.54.0 amalgamation  (statically linked; the `db` and `sql` verbs)
+   https://sqlite.org  --  public domain (https://sqlite.org/copyright.html).
+   Unmodified sqlite3.c / sqlite3.h; provenance and checksums in
+   third_party/sqlite/README.md of the source tree.
+
+5. QuickJS-ng 0.16.2 amalgamation  (statically linked; the `instrument` and
+   `trace` verbs' JavaScript engine)
+   https://github.com/quickjs-ng/quickjs  --  MIT licence, reproduced in full
+   at the end of this file. Unmodified quickjs-amalgam.c / quickjs.h;
+   provenance and checksums in third_party/quickjs/README.md of the source tree.
+
+6. Library signature sets (sigs/msvc14.29-*.sig)
+   Masked byte patterns and symbol names of functions from the Microsoft
+   Visual C++ 14.29 static libraries (libvcruntime, msvcrt, msvcprt), used to
+   recognise those functions when they are statically linked into a binary
+   being analysed. They contain no complete library code. sigs/pool/ holds
+   names with 64-bit hashes of such functions (and of zlib, SQLite, Lua, cJSON
+   and Monocypher), and no code.
+
+7. AsmJit and AsmTK  (statically linked; the live assembler)
+   https://asmjit.com  --  zlib licence, reproduced at the end of this file.
+
+8. YARA 4.5.8 (libyara)  (statically linked; the `yara` verb)
+   https://virustotal.github.io/yara/  --  BSD 3-Clause licence, reproduced at
+   the end of this file. Includes TLSH (libyara/tlshc, dual Apache-2.0 / BSD,
+   distributed under YARA's licence). Changes are listed in
+   third_party/yara/README.reverseme.md of the source tree.
+
+Optional, NOT included (loaded at run time only if the user installs them):
+   - OpenSSL (Linux, `classify` verb only): libssl.so.3 or libssl.so.1.1.
+     Windows uses the system's WinHTTP instead.
+   - Unicorn engine (`compare --semantic` only): libunicorn.so.2 / unicorn.dll.
+
+

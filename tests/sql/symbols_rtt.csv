@@ -1,0 +1,9 @@
+rva,size,name,confidence
+0x74E30,343,thread_get_priority,0.95
+0x956B0,243,unit_euler_aiming_update,0.9
+0xD3D70,132,get_thread_name_from_thread_id,0.8
+0x15F7D0,258,tag_files_pin_layout_cache,0.7
+0xFE700,355,progress_create,0.6
+0x1C30E0,196,file_location_get_path,0.4
+0x4BA50,43,lambda_invoke,0.2
+0x140001000,6,crt_stub_1000,0.3

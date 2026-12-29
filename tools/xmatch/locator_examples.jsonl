@@ -1,0 +1,10 @@
+{"description":"create crash report after a fatal error","evidence":"MiniDumpWriteDump crashpad minidump exception stack trace dmp"}
+{"description":"record a game crash or application failure","evidence":"WerReportSubmit WerReportCreate unhandled exception fatal dump"}
+{"description":"write diagnostic report when the game crashes","evidence":"UnhandledExceptionFilter StackWalk64 MiniDumpWriteDump dmp"}
+{"description":"parse decode load a binary file header","evidence":"signature header magic deserialize decode"}
+{"description":"read a file from disk","evidence":"ReadFile fread CreateFile open"}
+{"description":"save write output to disk","evidence":"WriteFile fwrite FlushFileBuffers"}
+{"description":"load settings preferences configuration","evidence":"settings ini config GetPrivateProfileString"}
+{"description":"decompress compressed data","evidence":"inflate uncompress decompress zlib"}
+{"description":"play audio music sound","evidence":"audio stream XAudio2 wave Vorbis"}
+{"description":"load image texture pixels","evidence":"texture bitmap image DDS PNG"}

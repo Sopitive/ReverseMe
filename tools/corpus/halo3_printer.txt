@@ -1,0 +1,6 @@
+# Printer regression set for halo3.dll (MCC Steam, sha256 b209d8454b12dc77): compile-and-inspect checks on the emitted C
+# (tools/emit/printer_checks.py D tools/corpus/halo3_printer.txt, D = a tree after decompile-all + emit --compile). The three
+# functions are the ones of the plain halo3.dll emit that did not compile (23,238 of 23,241 before these fixes).
+0x1FD748  noinit                            # an if chain testing x == 1 twice became `case 1:` twice (duplicate case value)
+0x40E370  nosrc:(__m128~*)v9,noinit     # a 2-byte load in a float context (bfloat16 `x << 16`) was typed __m128
+0x45A7F0  src:(_DWORD~*)(_mm_cvtsi128_si64(_mm_srli_si128    # the bits of an xmm lane passed to a pointer parameter need the conversion

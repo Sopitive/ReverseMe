@@ -1,0 +1,23 @@
+{
+  "name": "openssl",
+  "profile": "openssl",
+  "doc": "OpenSSL 1.1.x (libcrypto + libssl, C only: no-asm). Configure runs under Linux perl with CONFIGURE_INSIST=1; the source list and compile flags come from configdata.pm.",
+  "versions": {
+    "1.1.1c": {"url": "https://www.openssl.org/source/old/1.1.1/openssl-1.1.1c.tar.gz", "file": "openssl-1.1.1c.tar.gz", "sha256": "f6fb3079ad15076154eda9413fed42877d668e7069d9b87396d0804fdb3f4c90", "strip": 1},
+    "1.1.1w": {"url": "https://www.openssl.org/source/old/1.1.1/openssl-1.1.1w.tar.gz", "file": "openssl-1.1.1w.tar.gz", "strip": 1},
+    "1.0.2u": {"url": "https://www.openssl.org/source/old/1.0.2/openssl-1.0.2u.tar.gz", "file": "openssl-1.0.2u.tar.gz", "strip": 1}
+  },
+  "prep": [
+    {"op": "run", "env": {"CONFIGURE_INSIST": "1"}, "argv": ["perl", "Configure", "VC-WIN64A", "no-asm", "no-shared", "no-tests"], "ignore_fail": true},
+    {"op": "run", "argv": ["perl", "-I.", "-Mconfigdata", "util/dofile.pl", "-omakefile", "include/openssl/opensslconf.h.in"], "stdout_to": "include/openssl/opensslconf.h"},
+    {"op": "run", "argv": ["perl", "-I.", "-Mconfigdata", "util/dofile.pl", "-omakefile", "crypto/include/internal/bn_conf.h.in"], "stdout_to": "crypto/include/internal/bn_conf.h"},
+    {"op": "run", "argv": ["perl", "-I.", "-Mconfigdata", "util/dofile.pl", "-omakefile", "crypto/include/internal/dso_conf.h.in"], "stdout_to": "crypto/include/internal/dso_conf.h"},
+    {"op": "run", "argv": ["perl", "util/mkbuildinf.pl", "cl /O2", "VC-WIN64A"], "stdout_to": "crypto/buildinf.h"},
+    {"op": "run", "argv": ["perl", "-I.", "-Mconfigdata", "-e", "for my $l (qw(libcrypto libssl)) { for my $o (@{$unified_info{sources}{$l}}) { print $unified_info{sources}{$o}[0], \"\\n\" } }"], "stdout_to": "rm_sources.list"}
+  ],
+  "sources_file": "rm_sources.list",
+  "includes": [".", "include", "crypto/include", "crypto/modes", "crypto/ec/curve448", "crypto/ec/curve448/arch_32", "crypto/ec/curve448/arch_64"],
+  "defines": ["L_ENDIAN", "OPENSSL_PIC", "OPENSSL_SYS_WIN32", "WIN32_LEAN_AND_MEAN", "UNICODE", "_UNICODE", "_CRT_SECURE_NO_DEPRECATE", "_WINSOCK_DEPRECATED_NO_WARNINGS", "NDEBUG", "OPENSSLDIR=\"\\\\SSL\"", "ENGINESDIR=\"\\\\OpenSSL/lib/engines-1_1\""],
+  "cflags": ["/Gs0", "/GF", "/Gy", "/W3", "/wd4090"],
+  "link_libs": ["libvcruntime.lib", "kernel32.lib", "user32.lib", "advapi32.lib", "ws2_32.lib", "crypt32.lib", "gdi32.lib"]
+}

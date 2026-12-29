@@ -1,0 +1,20 @@
+The GUI
+-------
+  reverseme-gui
+      a visual front end: function list, decompile and disassembly views
+      linked together, a control-flow and call graph, and an SDK/library
+      map with real names where they can be recovered. It drives this
+      same `reverseme` binary; nothing is reimplemented.
+
+      To bring over names, types, prototypes and comments from an IDA
+      database or a Ghidra project, use the CLI's `import` verb first
+      (see docs/USAGE.md); the GUI then shows them. There is no in-GUI
+      import dialog yet.
+
+  Run it: ./reverseme-gui   (or `./reverseme gui`, which finds and starts
+  it for you), or double-click it in a file manager.
+
+  It needs a newer glibc than the CLI does (this binary alone, not
+  `reverseme` itself): a 2022-or-later Linux (glibc 2.35+; Ubuntu 22.04+,
+  Debian 12+, Fedora 36+, ...). If your system is older, the CLI still
+  works everywhere PLATFORMS.md says it does - only the GUI needs this.

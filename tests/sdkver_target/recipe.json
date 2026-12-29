@@ -1,0 +1,11 @@
+{
+  "name": "sdkver_fixture",
+  "profile": "sdkver_fixture",
+  "doc": "tests/sdkver.sh: two tiny C files, no includes. v1 carries a zlib-shaped version banner string (tier 1 should confirm it); v2 carries a different zlib marker string with no version shape (tier 1 must fall through). Build with --src tests/sdkver_target/v1 or /v2.",
+  "versions": {"0": {"url": "", "strip": 0}},
+  "sources": ["*.c"],
+  "includes": ["."],
+  "defines": [],
+  "cflags": ["/Gy"],
+  "link_libs": []
+}

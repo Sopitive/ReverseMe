@@ -1,0 +1,13 @@
+# Semantic-gate regression set for haloreach.dll (MCC Steam, sha256 738dd2d24ea3aea1), branch regfix.
+#   reverseme compare haloreach.dll --corpus tools/corpus/haloreach_semantic.txt --semantic --seeds 32 --jobs 8
+0x2A89D0   # regfix  sub edx,1 compare chain: the switch absorbed a block whose remainder the default arm reads
+0x788904   # regfix  eh vector constructor iterator: the call through the CFG dispatch stub calls rax (4th argument)
+0x66A920   # regfix  call __chkstk; sub rsp, rax with a run-time size: _alloca (the block aliased frame locals)
+0x862210   # regfix  alloca with a seeded huge size: skipped, not a false mismatch
+0x4F542C   # regfix  r10/r11 read after a self-recursive callee that never writes them
+0x447C98   # regfix  caller of a float function whose return kind was voted int (rax used as a scratch pointer)
+0x448234   # regfix  the float function itself
+0x3FCA10   # regfix  LTCG dead register argument (rdx): Undef, not the stale rdx
+0x97E0     # regfix  LTCG dead stack arguments of the hkClass constructor
+0x420A90   # regfix  /GS cookie left in rax on an early return
+0x78919C   # regfix  __security_init_cookie: xor with a local's address is real code, not the cookie idiom

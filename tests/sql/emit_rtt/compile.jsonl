@@ -1,0 +1,4 @@
+{"rva":"0x1000","ok":true,"errors":0,"class":"","first":""}
+{"rva":"0x1010","ok":true,"errors":0,"class":"","first":""}
+{"rva":"0x1020","ok":true,"errors":0,"class":"","first":""}
+{"rva":"0x1030","ok":false,"errors":2,"class":"undeclared","first":"error: use of undeclared identifier 'g_foo'"}

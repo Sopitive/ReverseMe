@@ -1,0 +1,5 @@
+LIBRARY FLTMGR.SYS
+EXPORTS
+FltRegisterFilter
+FltStartFiltering
+FltCreateCommunicationPort

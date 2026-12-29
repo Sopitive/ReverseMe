@@ -1,0 +1,21 @@
+# Compiled-C vs machine-code equivalence regression set (tools/emit/equiv.py --list, haloreach.dll).
+# Each was non-equivalent on main (fa0b4e5) and is equivalent after `argfix` (docs/EMIT.md, "Equivalence gate").
+0x75074    # comiss; jbe taken for NaN: compilable prints !(a > b)
+0x19C388   # a float result passed in an integer parameter's register: its bits, not (int)f
+0x8DAF40   # xorps with a packed sign mask negates every lane (was lane 0 only)
+0x6C558C   # callee returns movzx eax, ax: 4-byte return (was __int16, sign-extended by callers)
+0x340D30   # movzx return width
+0x398524   # movzx return width
+0x6BCB8C   # movzx return width
+0x6FF338   # movzx return width
+0x73446C   # movzx return width
+0x73FF94   # movzx return width
+0x7FFCE0   # movzx return width
+0x8BE840   # tail jump to a callee that never writes rax returns the earlier rax
+0x51BB5C   # sqrtss is sqrtf without errno (was a libm call)
+0x60EA60   # sqrtss
+0x60EC60   # maxss / sqrtss semantics
+0x781C64   # packed-mask lane
+0x81B3C    # 4-byte call result into a pointer-typed variable widens unsigned
+0x252134   # double literal printed with 17 digits (denormal)
+0x2D0524   # float constant in float arithmetic is a float literal

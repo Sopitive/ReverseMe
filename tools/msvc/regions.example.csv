@@ -1,0 +1,16 @@
+# Example regions file for `reverseme emit --target msvc --flags-map regions.csv` (docs/EMIT.md).
+# The addresses below are illustrative: replace them with the ranges of YOUR module.
+#
+# start,end,flags[,lang[,tag]]
+#   start,end  RVAs or VAs (hex or decimal), end exclusive. The smallest region holding a function wins.
+#   flags      what the region adds to the Makefile's base flags (CFLAGS ?= /O1 /Gy /Oi /fp:fast /GF /GS):
+#              /Os, /Ot, /Gs0 (always emit the stack probe), ... "opt" in manifest.jsonl.
+#   lang       c | c++ (optional): a c region builds as C (cl /TC /std:c11), the rest as C++.
+#   tag        free text (optional): the manifest's "region_tag"; `make MSVC_CL_<tag>=<path to cl>`
+#              builds the region's files with another compiler.
+# A smaller region may set only flags: lang and tag come from the smallest region that sets them.
+start,end,flags,lang,tag
+0x1000,0x400000,/Os
+0x120000,0x180000,/Ot
+0x300000,0x3C0000,/Ot,c,vendored-library
+0x340000,0x360000,/Ot /Gs0
