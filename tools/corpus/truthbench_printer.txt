@@ -1,0 +1,12 @@
+# printer_checks.py corpus for the truthbench O2 tree (decompile-all + emit --compile of truthbench_O2.exe):
+#   python3 -I tools/emit/printer_checks.py <emit dir> tools/corpus/truthbench_printer.txt
+0x29DE0 nosrc:__umulh(0x  # adler32-style mod 65521: 32-bit multiply-high by 0x80078071, was the 64-bit __umulh (always 0)
+0x163C0 has:idiv,src:(__int64)v1~<<~2~|~1  # incstep: a zero-extended byte widened for the shift is signed 64-bit, so the division stays idiv (was unsigned: call-arg mismatch)
+0x3800  src:_QWORD~v6[18];,nosrc:(_QWORD~*)v6  # a 144-byte frame region passed to a _QWORD * parameter is a _QWORD array: no (_QWORD *) cast, no _BYTE v6[144]
+0x26010 src:int~v6;  # luaM_growvector caller: a movsxd result read as eax and as rax is an int variable (was __int64 with (int)v6 at every use)
+0x49FC0 src:double~__fastcall~sub_140049FC0  # cJSON_SetNumberHelper: `movaps xmm0, xmm1` hands back a double parameter (was float)
+0x4FE80 src:double~(__fastcall~*)(double))a1)(  # tb_simpson: the xmm0 result of `call rsi` is read (f(a) + f(b)); was a void call
+0x33C30 src:*(double~*)&v  # loadNumber: xmm0 loaded from an int-typed frame scalar the callee filled (was converted numerically)
+0x1D590 src:(char~*)&v  # utf8esc: &buff[8] where the /GS cookie was is the end of buff, not another variable
+0x52410 src:va_start  # tb_sum_ints: va_start pointer folded one slot back (lea rdx, [rsp+10h]; add rdx, -8)
+0x4F9D0 src:double~__fastcall~sub_14004F9D0  # tb_list_total_weight: the double accumulator is the result (rax is a leftover cursor)

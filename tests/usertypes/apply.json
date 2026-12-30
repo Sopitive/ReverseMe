@@ -1,0 +1,20 @@
+{"args": [
+  {"fn": "0x1381C", "arg": "a1", "type": "struct s_data_iterator *"},
+  {"fn": "0x13950", "arg": "a1", "type": "s_data_array *"},
+  {"fn": "0x137C4", "arg": 1, "type": "s_data_array *"},
+  {"fn": "0x13464", "arg": 1, "type": "s_data_array *"},
+  {"fn": "0x136F0", "arg": 1, "type": "s_data_array *"},
+  {"fn": "0x9F3F8", "arg": "a1", "type": "struct s_memory_region *"},
+  {"fn": "0x9F4B8", "arg": "a1", "type": "struct s_memory_region *"},
+  {"fn": "0x6DD40", "arg": "a1", "type": "struct s_map_variant *"},
+  {"fn": "0x6DD40", "arg": "a2", "type": "int32_t *"},
+  {"fn": "0x6DD40", "arg": "a3", "type": "int32_t *"},
+  {"fn": "0x6DD80", "arg": "a1", "type": "struct s_map_variant *"},
+  {"fn": "0x6D858", "arg": "a1", "type": "struct s_map_variant *"},
+  {"fn": "0x6D858", "arg": "a2", "type": "struct s_map_variant *"}
+ ],
+ "rets": [
+  {"fn": "0x1381C", "type": "void *"},
+  {"fn": "0x9F3F8", "type": "void *"},
+  {"fn": "0x137C4", "type": "void *"}
+ ]}

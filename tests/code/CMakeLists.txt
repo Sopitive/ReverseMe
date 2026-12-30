@@ -1,0 +1,5 @@
+cmake_minimum_required(VERSION 3.10)
+project(fixture)
+add_executable(fixture_app src/widget.c)
+function(fixture_helper name)
+endfunction()

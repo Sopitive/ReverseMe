@@ -1,0 +1,18 @@
+# Equivalence set for the 0.2.3 rebuild feedback, branch `eqreg`.
+# Run with `equiv.py --list` both plain and with --listed-only (the external harness maps call targets
+# through externs.h; 0.2.3 dropped __chkstk there and every /Gs0 function's original faulted in the probe).
+0x79B7A0   # EVP_CipherFinal_ex: /Gs0 probe (listed-only: uncheckable on 0.2.3)
+0x79BBA0   # EVP_CipherUpdate: probe; a dword stack argument (stack5 compared at dc's width)
+0x79C1A0   # EVP_EncryptInit_ex: probe
+0x79C1D0   # EVP_EncryptUpdate: probe
+0x79E560   # aes_ocb_cleanup: probe
+0x96864    # !(a > b) float compares, maxss: a > b ? a : b
+0x873C10   # movsxd r8, r8d; jmp: f(a1, a2, (__int64)a3)
+0x879140   # mov r8d, r8d; jmp: f(a1, a2, (unsigned __int64)a3)
+0x6756F0   # maxss xmm0, xmm1: a1 > a2 ? a1 : a2 (never libm fmaxf)
+0x8724D0   # mov eax, -1 / movsx eax, cx / jmp int f: int return, tail call kept
+0x873950   # vcall result passed on through a tail jump
+0xA7510    # _time64 / rand / call: xor of 32-bit results
+0x7FE570   # probe size left in rax and no caller reads it: void (was `return 0x20`)
+0x803DB0   # same, tail jump to a callee that never writes rax
+0x75046C   # a callee whose xmm0 nobody reads but whose rax flows back: int, not void

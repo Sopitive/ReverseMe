@@ -1,0 +1,6 @@
+def discount(a0):
+    return ((a0 - 7) if (a0 >= 50) else a0)
+def bill(a0, a1):
+    return ((a0 * 6) + a1)
+def tier(a0):
+    return (0 if (a0 < 0) else (80 if (a0 > 80) else a0))

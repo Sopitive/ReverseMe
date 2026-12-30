@@ -1,0 +1,4 @@
+{"rva": 4096, "cls": "eq", "seeds": 16, "classes": {"": 16}, "skips": {}, "unresolved": []}
+{"rva": 4112, "cls": "~ret-unused", "seeds": 16, "classes": {"~ret-unused": 16}, "skips": {}, "unresolved": []}
+{"rva": 4128, "cls": "mem", "seeds": 16, "classes": {"mem": 3}, "skips": {}, "unresolved": [], "example": {"seed": 2, "cls": "mem", "detail": "store at +0x8 differs"}}
+{"rva": 4144, "cls": "uncheckable", "seeds": 0, "classes": {}, "skips": {}, "unresolved": []}

@@ -1,0 +1,27 @@
+# Semantic-gate regression set for reach_tag_test.exe (sha256 cbdd8448a87a433b).
+# Every function here was decompiled WRONG at some point (docs/BENCHMARK.md task 2,
+# or a mismatch the gate found); each must stay `ok` under
+#   reverseme compare reach_tag_test.exe --corpus tools/corpus/reach_tag_test_semantic.txt --semantic --seeds 64 --jobs 8
+# Not part of the 342-function scorecard corpus (its references and numbers stay comparable).
+0x697520   # bench   unit_set_enterable_by_player: HaloScript wrapper (BENCHMARK R8 timing)
+0xE0FBA0   # bench   unit_make_damage_dialogue: float stack param a5 (R5)
+0x4DB8D0   # bench   game_engine_spawn_influence_add_equipment_influence: pointer walk over a stack buffer (R1)
+0xE170D0   # bench   biped_build_axes_from_desired_facing: float return read unassigned (R5), fabsf idiom
+0xBDE250   # bench   c_http_post_stream::unit_test: 2x128-byte struct copy loop (R1), sub rcx,r14 test of the new rcx
+0x206880   # bench   game_engine_compare_players: (f(a2)==0) - (f(a1)==0) evaluated a2 first
+0x1A4B40   # bench   assert chain (R7 record strings)
+0xBEDEA0   # gate    `sub rax,1; jne` loop tested the decremented value against 1
+0x10A57F0  # gate    vcall with 15 args: prologue xmm7 spill taken as a stack argument
+0x4226A0   # gate    sqrtf via import thunk read as int sqrtf(int); bool return over garbage rax
+0x120C8D0  # gate    is_mul_ok(v6, ..) with v6 unassigned (flags-snapshot regression)
+0x870610   # gate    call dropped by Low1((f() & ~0xFF) | 1) -> 1
+0x1377D70  # gate    jump-table bound behind movsxd missed: 7 phantom cases
+0xA01440   # gate    call propagated into a dropped xmm0 return register vanished
+0x6D0400   # gate    `(rbx != f(a3)) || bound` folded away into the switch default
+0x1552790  # gate    jmp [__imp__CxxThrowException] thunk not noreturn
+0x6E8470   # gate    /GS cookie left in rax printed as `return 0`
+0xB81D80   # regfix  stores a float callee's xmm0 that dc read as a clobber: callee's return kind voted int (rax only an assert's on one path)
+0x8FE60    # regfix  `mov al, 0` over a garbage rax: the upper bytes must stay undefined in the IR (folded only in the text)
+0xDD6000   # dcright float return read through a phi (a double, not the float the 16-byte mask path voted)
+0x58F870   # dcright sete r8b merged into a stale r8: the callee's int argument is the zero-extended byte, not r8's old bits
+0x267CA0   # dcright integer parameters are at least an int; shifts print without redundant casts

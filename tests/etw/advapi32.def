@@ -1,0 +1,7 @@
+LIBRARY ADVAPI32.dll
+EXPORTS
+EventRegister
+EventUnregister
+EventWrite
+EventWriteTransfer
+EventSetInformation

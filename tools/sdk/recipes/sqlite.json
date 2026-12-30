@@ -1,0 +1,13 @@
+{
+  "name": "sqlite",
+  "profile": "sqlite",
+  "doc": "The amalgamation (one translation unit: every function is a static or public symbol of sqlite3.c).",
+  "versions": {
+    "3.43.2": {"url": "https://www.sqlite.org/2023/sqlite-amalgamation-3430200.zip", "file": "sqlite-amalgamation-3430200.zip", "strip": 0}
+  },
+  "sources": ["*/sqlite3.c"],
+  "includes": ["sqlite-amalgamation-3430200"],
+  "defines": ["_CRT_SECURE_NO_DEPRECATE", "NDEBUG", "SQLITE_THREADSAFE=1"],
+  "cflags": ["/Gy"],
+  "link_libs": ["libvcruntime.lib", "kernel32.lib", "user32.lib", "advapi32.lib"]
+}

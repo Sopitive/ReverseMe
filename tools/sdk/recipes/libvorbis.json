@@ -1,0 +1,14 @@
+{
+  "name": "libvorbis",
+  "profile": "vorbis",
+  "versions": {
+    "1.3.7": {"url": "https://github.com/xiph/vorbis/archive/refs/tags/v1.3.7.tar.gz", "file": "libvorbis-1.3.7.tar.gz", "strip": 1}
+  },
+  "deps": [{"lib": "libogg", "version": "1.3.5"}],
+  "sources": ["lib/*.c"],
+  "exclude": ["lib/psytune.c", "lib/tone.c", "lib/barkmel.c", "lib/misc.c"],
+  "includes": ["include", "lib"],
+  "defines": ["_CRT_SECURE_NO_DEPRECATE", "NDEBUG", "_USE_MATH_DEFINES"],
+  "cflags": ["/Gy"],
+  "link_libs": ["libvcruntime.lib", "kernel32.lib"]
+}

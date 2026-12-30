@@ -1,0 +1,14 @@
+LIBRARY ntoskrnl.exe
+EXPORTS
+IoCreateDevice
+IoCreateSymbolicLink
+RtlInitUnicodeString
+IofCompleteRequest
+KeBugCheckEx
+ExAllocatePoolWithTag
+ExFreePoolWithTag
+PsSetCreateProcessNotifyRoutineEx
+KeDelayExecutionThread
+ZwClose
+ZwCreateEvent
+ZwSetEvent

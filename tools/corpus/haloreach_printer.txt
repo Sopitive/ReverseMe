@@ -1,0 +1,62 @@
+# Printer regression set for haloreach.dll (MCC Steam, sha256 738dd2d24ea3aea1): compile-and-inspect
+# checks on the emitted C (tools/emit/printer_checks.py). The semantic gate interprets dc's IR, so it
+# cannot see a cast or a type that makes the C mean something else; these can.
+#   reverseme decompile-all haloreach.dll --out D && reverseme emit haloreach.dll --out D --compile
+#   python3 -I tools/emit/printer_checks.py D
+0x27728   sar:0x2c,noinit             # (int)(*(_DWORD *)p << 0xC) >> 0xC: a signed bit-field extract printed as a logical shift
+0x8E118   shr:0x3f                    # (unsigned __int64)v >> 0x3F (the sign bit) of an __int64 v: was an arithmetic shift (0 or -1)
+0x8F47F0  unaligned                   # movups loads/stores: _mm_loadu_ps/_mm_storeu_ps, never *(__m128 *)p
+0x67D960  unaligned                   # movups 16-byte copies: _UOWORD (8-byte aligned), not _OWORD
+0x66A920  alloca,noinit               # call __chkstk; sub rsp, rax with a run-time size: was dropped (block aliased locals)
+0x788904  noref:_guard_dispatch_icall,noinit # eh vector constructor iterator: call through the CFG dispatch stub = call rax (4th arg)
+0x7884E0  noref:unk_18091EC70            # jmp [__guard_dispatch_icall_fptr] tail call: the decoded pointer in rax is the callee
+0x97E0    noinit                      # LTCG dead stack arguments (hkClass ctor): Undef, not uninitialised locals
+0x3FCA10  noinit                      # LTCG dead register argument (rdx) of sub_1800DC574
+0x4F542C  noinit                      # r10/r11 kept across a self-recursive callee (least-fixpoint clobbers)
+0x420A90  noinit                      # /GS cookie left in rax returned on an early path
+0x21F39C  noinit                      # mov al, 1 over a garbage rax (upper bytes undefined)
+0x16EA8C  noinit                      # float return; xmm0 at entry is no parameter (slot 1 is an integer)
+0x7C2D60  noinit                      # variadic: va_list/va_start instead of the r8/r9 home spills
+0x11BE4   noinit                      # home slot reused as a local is not variadic (stack params read directly)
+0x2F688C  noinit                      # and [rsp+68h], rax after test rax, rax: rax is 0 there
+0x788A78  noinit                      # __report_gsfailure: [rsp] at entry is _ReturnAddress()
+0x2A89D0  noinit                      # sub edx,1 compare chain: the switch absorbed the block whose remainder the default arm reads
+0x83D050  tail                        # `return 0` beside `return f(...)`: an int return, so the int callee is tail-jumped
+# Structuring (the gotos / while(1) the structurer used to leave; the C text is checked, not the object)
+0x32E768  nogoto            # shared tail copied instead of a goto into the other arm
+0x71E104  nogoto            # same
+0x7EB640  nogoto            # four gotos before: jump-only blocks duplicated, nested join at the nearer merge
+0x4F0218  nogoto            # same
+0x22E4AC  nowhile1,dowhile  # loop test at the bottom with loop-carried copies: do { } while ( cond )
+0x64E480  nowhile1,dowhile  # same
+0x8CEA90  nowhile1,dowhile  # same
+0x621570  nogoto            # five gotos before
+# Typed frame arrays (_QWORD v15[4]): an address off the aligned start is byte arithmetic, `char *`, not the element pointer
+0x3962A0  noinit            # `(_QWORD *)((char *)v15 + 4)`: was passed as char * to a _QWORD * parameter (incompatible pointer types)
+0x908360  noinit            # `v101 = (_QWORD *)((char *)v119 + 52)`: the same in an assignment
+0x2FD1A0 src:L"~%02d  # a UTF-16 string whose first character is ASCII (20 00 25 00 ..) printed as the one-character string " " (regression of the one-character string rule)
+# --- dcright3 (equivalence on a 4,000-function haloreach sample): the C meant something else than the machine code
+0xB7A00   src:(__int16)a5             # movsx eax, word [rsp+50h]: a stack parameter narrower than int is read through its width, not as the widened int
+0x8DCD4   src:(int)-(unsigned~int)a2  # mov eax, edi; neg eax; cdqe: the unsigned 32-bit negation is sign-extended, not zero-extended
+0x5C980   src:(a2~&~0xF)              # bts/btr ax, bx take the bit number mod 16
+0x102C84  src:(__int64)(v2~&~-65536)  # mov ecx, eax; and rcx, ~0xFFFF; shl rcx, 16: the shift is 64-bit, not on an unsigned int
+0xD92F8   src:(unsigned~__int64)(int)dword_18288209C # movsxd rax, [dword]: a signed read of a global declared _DWORD
+0x37565C  src:1LL~<<                  # mov r10, rsi (=1); shl r10, cl: a 64-bit shift of a literal
+0x1C3E70  src:(unsigned~__int64)v3)~-  # not r8 on a zero-extended 32-bit mask flips the upper half too
+0x25CEDC  nosrc:int~v6;               # float spill slots reloaded by mulss are float variables (an int v6 converted the bit pattern numerically)
+0x94E0    nosrc:(char)_xgetbv         # xgetbv: edx:eax shifted into 64 bits; the low byte of the shifted-by-32 half is 0, never a `char << 0x20`
+0x792EA8  nosrc:(char)_xgetbv         # the same (3 functions)
+0x3E2C    src:CreateIoCompletionPort(-1LL # INVALID_HANDLE_VALUE: a bare -1 to the unprototyped import is a 32-bit int
+0x789360  src:_initialize_onexit_table(a1) # an import thunk forwards its argument (ImportProtos: the UCRT start-up imports)
+0x5878    nosrc:int~v42;              # logf(2.0f) result: a float, not an int that divides by 0
+# nativediff: a store of an integer forwarded into cvttss2si / returned float bits (native differential: the translation returned the converted number)
+0x86908  src:COERCE_FLOAT(a1)  # movl ecx -> slot, cvttss2si slot: the integer's BITS are the float, `(int)a1` converted the number
+0x868C4  nosrc:return~(float)  # cvtdq2ps result returned as int: the float's bits (_mm_cvtsi128_si32), not a numeric conversion
+0x5385C  src:1LL~<<~(a2  # bts/btr of a 64-bit word: the shifted 1 is 64-bit (C shifts `1` in int)
+0x3E0700 src:(__int64)(int)(a1[889]  # cltq of an add of two _DWORD loads: the sum is unsigned in C and must be cast to int before widening
+0x3A22C  nosrc:&~-128  # a byte mask 0x80 against a widened operand printed as the char -128 (tested bits 7..63)
+0xDD10C src:&~0x3F)  # a bit reader shifts by 64 - n (n = 0): x86 masks the count, C leaves it undefined and clang used that
+0x64F3C0 src:void~__fastcall~sub_18064F3C0  # a leftover rax that held a frame address was returned as __int64 (&v23)
+0x362E8  nosrc:"\t"~+  # a table whose first bytes read as the string "\t", indexed: the literal is not the table (binary search read the wrong data and looped)
+0x1F0644 nosrc:&word_180000000  # image-relative `&__ImageBase + idx*4 + 0xB38430` is the global dword_180B38430[idx], not an offset from the PE header
+0x229C9C src:(__int64)((unsigned~int) # (zext(~x>>7) & 1) - 1 in 64 bits is -1 for 0; the all-32-bit tree gave 0xFFFFFFFF (native differential: the rebuilt code faulted on the wrong index)

@@ -1,0 +1,5 @@
+# fixtures for tests/code.sh: the walker must honour this
+ignored.c
+skipdir/
+*.tmp
+!keep.tmp

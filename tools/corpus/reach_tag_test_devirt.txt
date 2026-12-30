@@ -1,0 +1,17 @@
+# dc devirtualisation regression set (src/dc/Devirt.cpp): functions with a call [vt+k] whose vtable
+# is stored in the function, plus 0x1140F10, whose heap object is written through another pointer
+# between the vtable store and the call (the seeded world aliases them: must NOT devirtualise).
+# reverseme compare reach_tag_test.exe --corpus tools/corpus/reach_tag_test_devirt.txt --semantic --seeds 32 --jobs 8
+0xBDE250   # c_http_post_stream::unit_test: stack object, slot 5 -> 0xBDDBE0
+0x42E0F0   # two devirtualised sites (c_decomposed_poop_shape vf3 / vf13)
+0x158880   # c_scenario_trigger_volumes_shape::vf2
+0x15FE30   # c_scenario_tag_resource_visitor_for_bsp::vf0
+0x220390   # non-RTTI read-only table
+0x628F10   # two sites, same table
+0xE97B5C
+0xE97BBC
+0xE97C34
+0xE97CAC
+0x1140F10  # heap object, aliasing store in between: stays indirect
+0x159130
+0xF43520

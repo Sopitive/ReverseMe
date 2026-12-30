@@ -1,0 +1,5 @@
+kind,function,arg,type
+arg,0x53B88,a1,datum_index
+ret,0x53B88,,datum_index
+global,0xB75A60,,struct s_fmod_global *
+global,0xC9FAE0,,struct s_render_window

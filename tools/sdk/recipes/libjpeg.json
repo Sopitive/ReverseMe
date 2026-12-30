@@ -1,0 +1,18 @@
+{
+  "name": "libjpeg",
+  "profile": "libjpeg",
+  "doc": "IJG libjpeg. jconfig.h comes from jconfig.vc (the Visual C++ configuration the IJG ships).",
+  "versions": {
+    "7":  {"url": "https://www.ijg.org/files/jpegsrc.v7.tar.gz", "file": "jpegsrc.v7.tar.gz", "sha256": "50b7866206c5be044c4a2b0d7895898f5a58d31b50e16e79cf7dea3b90337ebf", "strip": 1},
+    "6b": {"url": "https://www.ijg.org/files/jpegsrc.v6b.tar.gz", "file": "jpegsrc.v6b.tar.gz", "strip": 1},
+    "8d": {"url": "https://www.ijg.org/files/jpegsrc.v8d.tar.gz", "file": "jpegsrc.v8d.tar.gz", "strip": 1},
+    "9e": {"url": "https://www.ijg.org/files/jpegsrc.v9e.tar.gz", "file": "jpegsrc.v9e.tar.gz", "strip": 1}
+  },
+  "prep": [{"op": "copy", "from": "jconfig.vc", "to": "jconfig.h"}],
+  "sources": ["jaricom.c", "jcapimin.c", "jcapistd.c", "jcarith.c", "jccoefct.c", "jccolor.c", "jcdctmgr.c", "jchuff.c", "jcinit.c", "jcmainct.c", "jcmarker.c", "jcmaster.c", "jcomapi.c", "jcparam.c", "jcprepct.c", "jcsample.c", "jctrans.c", "jdapimin.c", "jdapistd.c", "jdarith.c", "jdatadst.c", "jdatasrc.c", "jdcoefct.c", "jdcolor.c", "jddctmgr.c", "jdhuff.c", "jdinput.c", "jdmainct.c", "jdmarker.c", "jdmaster.c", "jdmerge.c", "jdpostct.c", "jdsample.c", "jdtrans.c", "jerror.c", "jfdctflt.c", "jfdctfst.c", "jfdctint.c", "jidctflt.c", "jidctfst.c", "jidctint.c", "jmemmgr.c", "jmemnobs.c", "jquant1.c", "jquant2.c", "jutils.c", "jcphuff.c", "jdphuff.c", "jcmaster.c", "jcodec.c", "jdct.c"],
+  "missing_ok": true,
+  "includes": ["."],
+  "defines": ["_CRT_SECURE_NO_DEPRECATE", "NDEBUG"],
+  "cflags": ["/Gy"],
+  "link_libs": ["libvcruntime.lib", "kernel32.lib"]
+}

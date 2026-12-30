@@ -1,0 +1,51 @@
+# build outputs
+/build/
+*.o
+*.obj
+/gui/target/
+# Windows build trees copied from the original repo
+/src/x64/
+/src/ReverseMe/
+/src/Users*sourcereposReverseMe -mx64/
+# big binaries + IDA databases
+/bins/
+# vendored capstone build (headers in vendor/capstone-headers are tracked)
+/vendor/capstone/
+# user data / caches — never versioned
+/.reverseme/profile
+/.reverseme/cache/
+/.reverseme/annotations/
+/.reverseme/tagdefs/
+__pycache__/
+hunt_last.json
+/.reverseme/dllpaths.txt
+/.reverseme/ghidra/
+/.reverseme/emit/
+/.reverseme/ref/
+/.refcache/
+/tools/.uvenv/
+# generated library signature sets too big to commit (tools/sigs_gen.sh makes them)
+/sigs/msvc*-libcmt.sig
+/sigs/msvc*-libcpmt.sig
+/sigs/sdk-libucrt.sig
+# release packages (tools/package.sh)
+/dist/
+.aider*
+/.claude/
+/.reverseme/dllpaths.txt.bak
+# other build trees
+/build-*/
+/reverseme-profile-*/
+/tools/clrinspect/obj/
+/tools/clrinspect/bin/
+/tests/clr_deadlock/obj/
+/tests/clr_deadlock/bin/
+# local state of the annotation store
+/.reverseme/dllpaths.lock
+/.reverseme/dllpaths.txt.bak-*
+/.reverseme/probe/
+/.reverseme/pool/
+/.reverseme/team-pool/
+# memory dumps: they hold whatever the process had in memory
+*.dmp
+*.mdmp

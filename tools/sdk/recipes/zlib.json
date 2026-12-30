@@ -1,0 +1,15 @@
+{
+  "name": "zlib",
+  "profile": "zlib",
+  "doc": "zlib (madler). 1.2.x and 1.1.x share the file list; 1.1.x has no gz*.c (gzio.c) -- the sources list is globbed and filtered per version.",
+  "versions": {
+    "1.2.11": {"url": "https://github.com/madler/zlib/archive/refs/tags/v1.2.11.tar.gz", "file": "zlib-1.2.11.tar.gz", "sha256": "629380c90a77b964d896ed37163f5c3a34f6e6d897311f1df2a7016355c45eff", "strip": 1},
+    "1.2.8":  {"url": "https://github.com/madler/zlib/archive/refs/tags/v1.2.8.tar.gz", "file": "zlib-1.2.8.tar.gz", "strip": 1},
+    "1.1.4":  {"url": "https://zlib.net/fossils/zlib-1.1.4.tar.gz", "file": "zlib-1.1.4.tar.gz", "sha256": "9e3e973174f9910fd51539ef9ce94c86a3943d4f897fab8e9adf4b19e6a8291e", "strip": 1}
+  },
+  "sources": ["adler32.c", "compress.c", "crc32.c", "deflate.c", "gzclose.c", "gzio.c", "gzlib.c", "gzread.c", "gzwrite.c", "infback.c", "inflate.c", "inftrees.c", "inffast.c", "infblock.c", "infcodes.c", "infutil.c", "trees.c", "uncompr.c", "zutil.c"],
+  "includes": ["."],
+  "defines": ["_CRT_SECURE_NO_DEPRECATE", "_CRT_NONSTDC_NO_DEPRECATE", "NDEBUG"],
+  "cflags": ["/Gy"],
+  "link_libs": ["libvcruntime.lib", "kernel32.lib"]
+}

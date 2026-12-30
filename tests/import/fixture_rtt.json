@@ -1,0 +1,93 @@
+{
+ "format": "rm-import-v1",
+ "tool": "ida",
+ "tool_version": "9.3",
+ "database": "reach_tag_test.exe.i64",
+ "module": "reach_tag_test.exe",
+ "input_sha256": "cbdd8448a87a433b0dffc0de47d06db7a18b4bf868b96b057135daa86790aba8",
+ "image_base": "0x140000000",
+ "parts": ["names", "funcs", "protos", "locals", "types", "globals", "comments", "bookmarks", "segments"],
+ "names": [
+  {"rva": "0x5A700", "name": "rmtest_format_wide", "kind": "function", "user": true},
+  {"rva": "0xE96EC4", "name": "rmtest_register_exit", "kind": "function", "user": true},
+  {"rva": "0x5D3C0", "name": "rmtest_entry", "kind": "function", "user": true},
+  {"rva": "0x1E04100", "name": "g_rmtest_state", "kind": "data", "user": true},
+  {"rva": "0x1E04200", "name": "byte_rmtest_auto", "kind": "data", "user": false},
+  {"rva": "0x5A710", "name": "sub_14005A710", "kind": "function", "user": false},
+  {"rva": "0x4C580", "name": "j_rmtest_thunk", "kind": "function", "user": false}
+ ],
+ "functions": [
+  {"start": "0x5A700", "end": "0x5A758", "name": "rmtest_format_wide", "user_name": true,
+   "user_proto": true, "prototype": "int(wchar_t *const Buffer, const size_t BufferCount, const wchar_t *const Format, ...)",
+   "cc": "__cdecl", "ret": "int", "variadic": true,
+   "params": [{"name": "Buffer", "type": "wchar_t *"}, {"name": "BufferCount", "type": "size_t"}, {"name": "Format", "type": "const wchar_t *"}]},
+  {"start": "0x5D3C0", "end": "0x5D432", "name": "rmtest_entry", "user_name": true,
+   "user_proto": true, "prototype": "int __stdcall(rm_widget *w, rm_mode mode, struct rm_unknown *u, rm_pair p)",
+   "cc": "__stdcall", "ret": "int",
+   "params": [{"name": "w", "type": "struct rm_widget *"}, {"name": "mode", "type": "enum rm_mode"}, {"name": "u", "type": "struct rm_unknown *"},
+              {"name": "p", "type": "rm_pair"}],
+   "locals": [{"name": "widget_count", "type": "int", "location": {"kind": "stack", "offset": -24}, "source": "hexrays-user"}],
+   "frame": [{"name": "scratch", "type": "char [64]", "offset": -88, "frame_offset": 0, "size": 64}]},
+  {"start": "0xE96EC4", "end": "0xE96F13", "name": "rmtest_register_exit", "user_name": true,
+   "user_proto": true, "prototype": "rm_callback_t __usercall(rm_callback_t cb@<rax>)", "cc": "__usercall", "usercall": true, "ret": "rm_callback_t",
+   "params": [{"name": "cb", "type": "rm_callback_t"}]},
+  {"start": "0x5A710", "end": "0x5A720", "user_proto": false, "prototype": "int()", "ret": "int", "params": []}
+ ],
+ "types": {
+  "structs": [
+   {"name": "rm_vec2", "union": false, "size": 8, "members": [
+     {"name": "x", "offset": 0, "size": 4, "type": "float"}, {"name": "y", "offset": 4, "size": 4, "type": "float"}]},
+   {"name": "rm_widget", "union": false, "size": 56, "members": [
+     {"name": "id", "offset": 0, "size": 4, "type": "int"},
+     {"name": "pos", "offset": 4, "size": 8, "type": "struct rm_vec2"},
+     {"name": "name", "offset": 12, "size": 16, "type": "char", "dims": [16]},
+     {"name": "flag_a", "offset": 28, "size": 4, "type": "unsigned __int32 : 3", "bitfield": {"bit_offset": 0, "bit_size": 3}},
+     {"name": "flag_b", "offset": 28, "size": 4, "type": "unsigned __int32 : 5", "bitfield": {"bit_offset": 3, "bit_size": 5}},
+     {"name": "on_event", "offset": 32, "size": 8, "type": "int (__cdecl *)(void *ctx, int code)"},
+     {"name": "next", "offset": 40, "size": 8, "type": "struct rm_widget *"},
+     {"name": "count", "offset": 48, "size": 4, "type": "rm_u32"},
+     {"name": "mystery", "offset": 52, "size": 4, "type": "__int128 weird"}]},
+   {"name": "rm_value", "union": true, "size": 4, "members": [
+     {"name": "i", "offset": 0, "size": 4, "type": "int"}, {"name": "f", "offset": 0, "size": 4, "type": "float"},
+     {"name": "bytes", "offset": 0, "size": 4, "type": "unsigned __int8", "dims": [4]}]},
+   {"name": "rm_pair", "union": false, "size": 16, "members": [
+     {"name": "a", "offset": 0, "size": 8, "type": "unsigned __int64"}, {"name": "b", "offset": 8, "size": 8, "type": "undefined8"}]},
+   {"name": "Outer::Inner", "union": false, "size": 12, "members": [
+     {"name": "q", "offset": 0, "size": 4, "type": "_DWORD"}, {"name": "", "offset": 8, "size": 4, "type": "pointer32"}]},
+   {"name": "rm_too_small", "union": false, "size": 4, "members": [
+     {"name": "a", "offset": 0, "size": 8, "type": "__int64"}]},
+   {"name": "_RTL_CRITICAL_SECTION", "union": false, "size": 40, "members": [
+     {"name": "DebugInfo", "offset": 0, "size": 8, "type": "void *"}, {"name": "LockCount", "offset": 8, "size": 4, "type": "int"}]}
+  ],
+  "typedefs": [
+   {"name": "rm_u32", "type": "unsigned int"},
+   {"name": "rm_callback_t", "type": "int (__cdecl *)(void *ctx, int code)", "funcptr": true},
+   {"name": "rm_flags", "type": "rm_u32"},
+   {"name": "HANDLE", "type": "void *"}
+  ],
+  "enums": [
+   {"name": "rm_mode", "width": 4, "bitfield": false, "members": [{"name": "RM_OFF", "value": 0}, {"name": "RM_ON", "value": 1}, {"name": "RM_AUTO", "value": "0x10"}]}
+  ],
+  "forward": [{"name": "rm_opaque"}]
+ },
+ "globals": [
+  {"rva": "0x1E04100", "name": "g_rmtest_state", "type": "struct rm_widget", "size": 56},
+  {"rva": "0x1E04300", "name": "g_rmtest_table", "type": "struct rm_widget", "size": 112, "dims": [2]},
+  {"rva": "0x1E04400", "name": "g_rmtest_cb", "type": "rm_callback_t", "size": 8}
+ ],
+ "comments": [
+  {"rva": "0x5A704", "text": "regular comment at +4", "kind": "regular"},
+  {"rva": "0x5A704", "text": "repeatable comment at +4", "kind": "repeatable"},
+  {"rva": "0x5A700", "text": "function comment\nsecond line", "kind": "function"},
+  {"rva": "0x5D3C0", "text": "anterior line 1\nanterior line 2", "kind": "anterior"},
+  {"rva": "0x5A706", "text": "pseudocode comment", "kind": "pseudocode-anchor", "function": "0x5A700"},
+  {"rva": "0x5A708", "text": "UWOP_PUSH_NONVOL", "kind": "regular"},
+  {"rva": "0x5A70A", "text": "jumptable 000000014005A700 case 3", "kind": "repeatable"},
+  {"rva": "0x7FFFFFF0", "text": "not in the image", "kind": "regular"}
+ ],
+ "bookmarks": [
+  {"rva": "0xE96EC4", "description": "start here"}
+ ],
+ "segments": [],
+ "notes": ["fixture: a hand-written rm-import-v1 file"]
+}

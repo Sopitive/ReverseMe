@@ -1,0 +1,70 @@
+[package]
+name = "reverseme-gui"
+version = "0.1.0"
+edition = "2021"
+description = "Friendly graphical front-end for the ReverseMe command line"
+license = "MIT"
+
+# Self-contained: not part of any parent workspace, never built by ../build.sh.
+[workspace]
+
+[lib]
+name = "reverseme_gui"
+path = "src/lib.rs"
+
+[[bin]]
+name = "reverseme-gui"
+path = "src/main.rs"
+
+# Running processes (Cheat Engine-style); a separate program from the static GUI. docs/plans/LIVE_APP.md
+[[bin]]
+name = "reverseme-live"
+path = "src/bin/live.rs"
+
+[dependencies]
+cafebabe = "0.9"
+zip = { version = "2.6", default-features = false, features = ["deflate"] }
+tree-sitter = "0.25"
+tree-sitter-python = "0.25"
+tree-sitter-javascript = "0.25"
+tree-sitter-typescript = "0.23"
+tree-sitter-java = "0.23"
+tree-sitter-c-sharp = "0.23"
+tree-sitter-c = "0.24"
+tree-sitter-cpp = "0.23"
+tree-sitter-go = "0.25"
+tree-sitter-rust = "0.24"
+eframe = { version = "0.31", default-features = false, features = ["glow", "default_fonts", "accesskit"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }   # table columns keep the query's order
+rfd = "0.14"
+dirs = "6"
+png = "0.17"
+egui = "0.31"
+egui_extras = { version = "0.31", default-features = false }
+roxmltree = "0.20"
+
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
+eframe = { version = "0.31", default-features = false, features = ["x11", "wayland"] }
+
+[profile.dev]
+opt-level = 1
+debug = 0
+
+[profile.dev.package."*"]
+opt-level = 2
+
+# quick: fast to build, fast enough to use (iteration + tests)
+[profile.quick]
+inherits = "release"
+opt-level = 2
+lto = false
+codegen-units = 16
+debug = 0
+incremental = false
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+strip = true
