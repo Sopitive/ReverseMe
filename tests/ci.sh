@@ -6,6 +6,8 @@ set -u
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"; cd "$ROOT"
 export BIN; BIN="$(realpath "${1:-$ROOT/build/reverseme}")"
 export WORK; WORK="$(mktemp -d)"; trap 'rm -rf "$WORK" 2>/dev/null || { sleep 2; rm -rf "$WORK"; }' EXIT   # a test may still be closing files
+# Debian and Ubuntu keep some of the llvm tools (ld64.lld) only in llvm's own folder
+command -v ld64.lld > /dev/null || for d in $(ls -d /usr/lib/llvm-*/bin 2>/dev/null | sort -rV); do [ -x "$d/ld64.lld" ] && { export PATH="$PATH:$d"; break; }; done
 TESTS="help_selfcheck help_paths ai arm arm_flow arm_indexed arm_indirect arm_integration arm_types macho
 swift_abi swift_arm64 swift_branches swift_closure swift_discovery swift_foundation swift_inputs swift_witnesses
 dc_widths xex rpc winapp hermes code crash driver etw sdk sdknames sdkver templates probe"

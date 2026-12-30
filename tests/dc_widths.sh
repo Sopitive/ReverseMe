@@ -684,7 +684,7 @@ cp "$root/src/emit/rm_prelude_sse.h" prelude_sse.h
 clang --target=x86_64-pc-windows-msvc -std=gnu17 -flax-vector-conversions=all -fno-builtin -fwrapv \
     -I. -include "$root/src/emit/rm_prelude.h" -O2 -c result.c -o result.obj
 if [[ $(uname -sm) == "Linux x86_64" ]]; then
-    native_flags=(-std=gnu17 -fms-extensions -Wno-ignored-attributes -flax-vector-conversions=all
+    native_flags=(-mlzcnt -std=gnu17 -fms-extensions -Wno-ignored-attributes -flax-vector-conversions=all
                   -fno-builtin -fno-strict-aliasing -I. -include "$root/src/emit/rm_prelude.h" -O2 -fPIC)
     clang "${native_flags[@]}" -shared native.c -o native.so
     clang "${native_flags[@]}" -ffast-math -c native.c -o fast.o
