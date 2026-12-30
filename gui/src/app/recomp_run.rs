@@ -130,6 +130,38 @@ pub struct RunCfg {
     pub kind: RunKind,
 }
 
+const TOOLSET_FILE: &str = "toolset.txt";
+
+fn toolset_dir() -> Option<PathBuf> {
+    std::env::var_os("RM_MSVC_DIR").map(PathBuf::from).or_else(|| dirs::home_dir().map(|h| h.join("tools").join("msvc")))
+}
+
+/// The toolset to build a tree with: the one chosen in Build settings, else the one the original was built with (emit reads
+/// it from the Rich header into the Makefile), else VS 2017's when installed. "" = the wrapper's default.
+pub fn toolset_for(tree: &Path, b: &crate::settings::RecompBuild) -> String {
+    let set = b.msvc_ver.trim();
+    if !set.is_empty() { return set.into(); }
+    let make = std::fs::read_to_string(tree.join("Makefile")).unwrap_or_default();
+    let val = |k: &str| make.lines().find_map(|l| l.strip_prefix(k)).map(|v| v.trim().to_string()).unwrap_or_default();
+    let have = |v: &str| toolset_dir().is_some_and(|d| d.join(v).join("bin").join("x64").join("cl.exe").is_file());
+    let ver = val("MSVC_VER ?=");
+    let build: u32 = val("MSVC_CL_BUILD ?=").parse().unwrap_or(0);
+    // (msvcbuild itself picks the exact servicing build when that is installed beside the toolset)
+    if !ver.is_empty() { return if have(&format!("{ver}.{build}")) { format!("{ver}.{build}") } else { ver }; }
+    if (23026..25000).contains(&build) && have("14.0") { return "14.0".into(); }
+    if have("14.16") { "14.16".into() } else { String::new() }
+}
+
+/// The toolset the tree's current objects were built with (a build before this was recorded used 14.16 unless set).
+pub fn built_toolset(tree: &Path, b: &crate::settings::RecompBuild) -> String {
+    match std::fs::read_to_string(tree.join("build").join(TOOLSET_FILE)) {
+        Ok(v) => v.trim().into(),
+        Err(_) if !b.msvc_ver.trim().is_empty() => b.msvc_ver.trim().into(),
+        Err(_) if toolset_dir().is_some_and(|d| d.join("14.16").is_dir()) => "14.16".into(),
+        Err(_) => String::new(),
+    }
+}
+
 /// Where the shipped Python tools are: next to the reverseme executable (a release folder), or one level up (a source
 /// checkout: build/reverseme -> tools/).
 pub fn find_tools(exe: &Path) -> Option<PathBuf> {
@@ -314,7 +346,10 @@ pub fn run(env: &Env, cfg: &RunCfg, p: &Shared, cancel: &Cancel) -> Result<(), R
     let r = match cfg.build.compiler {
         RecompCompiler::Msvc => {
             let mut args: Vec<String> = vec!["msvcbuild".into(), dir.clone(), build.to_string_lossy().into_owned(), "--jobs".into(), jobs.clone()];
-            if !cfg.build.msvc_ver.trim().is_empty() { args.push("--msvc-ver".into()); args.push(cfg.build.msvc_ver.trim().into()); }
+            let ver = toolset_for(&cfg.dir, &cfg.build);
+            if !ver.is_empty() { args.push("--msvc-ver".into()); args.push(ver.clone()); }
+            std::fs::create_dir_all(&build).ok();
+            std::fs::write(build.join(TOOLSET_FILE), &ver).ok();   // auto-fix and rechecks compile with what the build used
             if !cfg.build.msvc_flags.trim().is_empty() { args.push("--flags".into()); args.push(cfg.build.msvc_flags.trim().into()); }
             if let Some(cl) = find_msvc_cl(&cfg.build, None) { args.push("--cl".into()); args.push(cl.to_string_lossy().into_owned()); }
             if cfg.kind == RunKind::Dll { args.push("--link".into()); }

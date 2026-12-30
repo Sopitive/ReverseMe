@@ -160,7 +160,11 @@ struct InsnInfo {
     uint8_t rd = 0, wr = 0;   // volatile gprs read / written (bit 0 rcx, 1 rdx, 2 r8, 3 r9, 4 r10, 5 r11)
     bool wrRax = false;       // writes rax / eax / ax / al / ah
     uint8_t aw[4] = {};       // bytes it writes of rcx rdx r8 r9 (1 / 2 = a partial write that keeps the rest, 8 = all of it; 0 = none)
+    uint8_t cmp = 0;          // a compare that decides a jump: 1 a - b, 2 a & b
+    struct Opd { int reg = -1, base = -1, index = -1, scale = 1; int64_t disp = 0; uint8_t size = 0, shift = 0; bool mem = false; } ca, cb;   // its operands (reg -1, mem false: the immediate disp)
     bool stop = false;        // ends a straight run: jmp, ret, call, jcc, int3
+    uint64_t jump = 0;        // where a direct jump goes
+    uint8_t flow = 0;         // 1 a jump that does not fall through, 2 an indirect one, 4 through a register (a switch), 3 the end of a path (ret, int3)
     uint32_t run = 0;         // the run that last executed it (SemRun::pcs gets it once per run)
     uint32_t keep = 0;        // a call: volatile gprs the code after it reads before writing (the compiler knew the callee leaves them)
     // indirect call operand: register (reg) or memory [base + index*scale + disp] (uc register ids, -1 = none)
@@ -182,7 +186,10 @@ int VolBit(unsigned r) {
 void Access(csh cs, cs_insn* ci, InsnInfo& ii) {
     cs_regs rr, ww; uint8_t nr = 0, nw = 0;
     if (cs_regs_access(cs, ci, rr, &nr, ww, &nw) != CS_ERR_OK) return;
-    for (uint8_t k = 0; k < nr; ++k) { int b = VolBit(rr[k]); if (b >= 0) ii.rd |= (uint8_t)(1 << b); }
+    // (`xor r8d, r8d` reads nothing: counted as a read, the call before it was taken to keep r8)
+    const bool zero = (ci->id == X86_INS_XOR || ci->id == X86_INS_SUB) && ci->detail->x86.op_count == 2 && ci->detail->x86.operands[0].type == X86_OP_REG &&
+                      ci->detail->x86.operands[1].type == X86_OP_REG && ci->detail->x86.operands[0].reg == ci->detail->x86.operands[1].reg && ci->detail->x86.operands[0].size >= 4;
+    if (!zero) for (uint8_t k = 0; k < nr; ++k) { int b = VolBit(rr[k]); if (b >= 0) ii.rd |= (uint8_t)(1 << b); }
     for (uint8_t k = 0; k < nw; ++k) {
         if (ww[k] == X86_REG_RAX || ww[k] == X86_REG_EAX || ww[k] == X86_REG_AX || ww[k] == X86_REG_AL || ww[k] == X86_REG_AH) ii.wrRax = true;
         int b = VolBit(ww[k]); if (b < 0) continue;
@@ -210,6 +217,23 @@ int UcGpr(unsigned csReg) {
     }
 }
 
+// any width of a general register -> its 64-bit uc id, and the bit its value starts at (ah: 8); -1 for others
+int UcSub(unsigned r, uint8_t& shift) {
+    shift = 0;
+    switch (r) {
+    case X86_REG_AH: shift = 8; return R_RAX; case X86_REG_BH: shift = 8; return R_RBX; case X86_REG_CH: shift = 8; return R_RCX; case X86_REG_DH: shift = 8; return R_RDX;
+    case X86_REG_EAX: case X86_REG_AX: case X86_REG_AL: return R_RAX; case X86_REG_ECX: case X86_REG_CX: case X86_REG_CL: return R_RCX;
+    case X86_REG_EDX: case X86_REG_DX: case X86_REG_DL: return R_RDX; case X86_REG_EBX: case X86_REG_BX: case X86_REG_BL: return R_RBX;
+    case X86_REG_ESP: case X86_REG_SP: case X86_REG_SPL: return R_RSP; case X86_REG_EBP: case X86_REG_BP: case X86_REG_BPL: return R_RBP;
+    case X86_REG_ESI: case X86_REG_SI: case X86_REG_SIL: return R_RSI; case X86_REG_EDI: case X86_REG_DI: case X86_REG_DIL: return R_RDI;
+    case X86_REG_R8D: case X86_REG_R8W: case X86_REG_R8B: return R_R8; case X86_REG_R9D: case X86_REG_R9W: case X86_REG_R9B: return R_R9;
+    case X86_REG_R10D: case X86_REG_R10W: case X86_REG_R10B: return R_R10; case X86_REG_R11D: case X86_REG_R11W: case X86_REG_R11B: return R_R11;
+    case X86_REG_R12D: case X86_REG_R12W: case X86_REG_R12B: return R_R12; case X86_REG_R13D: case X86_REG_R13W: case X86_REG_R13B: return R_R13;
+    case X86_REG_R14D: case X86_REG_R14W: case X86_REG_R14B: return R_R14; case X86_REG_R15D: case X86_REG_R15W: case X86_REG_R15B: return R_R15;
+    default: return UcGpr(r);
+    }
+}
+
 struct Emu;
 } // namespace
 
@@ -220,9 +244,13 @@ struct SemEngine {
     Emu* cur = nullptr;                             // the run in progress (the hooks' target)
     std::unordered_set<uint64_t> mapped, dirty;     // 64 KiB granules: mapped, and written since they were filled
     std::map<uint64_t, uint8_t> poke;               // of the world the memory was filled for
-    uint64_t seed = 0; const Image* im = nullptr; const Function* fn = nullptr;
+    uint64_t seed = 0, salt = 0; const Image* im = nullptr; const Function* fn = nullptr;
+    std::map<uint64_t, SemJcc> jccs;                // compare -> the jump it decides
     std::unordered_map<uint64_t, InsnInfo> insns;   // the function decoded (without chunks a run adopts)
-    std::set<int64_t> consts; bool cookie = false;
+    bool table = false;                             // it has a switch (a jump through a register)
+    std::unordered_set<uint64_t> reach;             // the part of it that can run (empty: unknown, a jump table)
+    std::set<int64_t> consts, rspReads;   // (rspReads: the [rsp+N] slots the function reads back itself)
+    bool cookie = false;
     uint32_t runs = 0;
     void close() {
         if (fresh && api) api->context_free(fresh);
@@ -376,14 +404,16 @@ struct Emu {
         // Decode the same bytes this machine executes, including linked local code in a rebuilt image.
         const Image& im = *W.im;
         uint32_t r = im.vaToRva(a);
-        if (r == 0xFFFFFFFFu || !im.isExec(r) || im.isFunctionStart(r) || insns.size() > 20000) return false;
+        if (r == 0xFFFFFFFFu || !im.isExec(r) || insns.size() > 20000) return false;
+        if (o.ownTails.count(r)) return decodeRun(a, im);
+        if (im.isFunctionStart(r)) return false;
         if (o.funcStarts && o.funcStarts->count(r)) return false;   // a function of its own (a leaf without .pdata): a tail call, not our code
         return decodeRun(a, im);
     }
     // probe + followCalls: we are inside a followed callee (followStack non-empty); decode and run any in-image executable
     // code we reach on demand (the callee's own blocks, and anything it falls into), so its loads/stores run under strict memory.
     bool followAdopt(uint64_t a) {
-        if (!o.followCalls || followStack.empty()) return false;
+        if (followStack.empty() || (!o.followCalls && !o.pureCallees.count(followStack.back().target))) return false;
         const Image& im = *W.im;
         uint32_t r = im.vaToRva(a);
         if (r == 0xFFFFFFFFu || !im.isExec(r) || insns.size() > 200000) return false;
@@ -452,7 +482,9 @@ struct Emu {
     }
     // Write the granule's initial content. Outside the image that depends only on the seed and the address, and the same worlds are
     // used for both sides of every function: the last few hundred are kept (24 MiB).
+    uint32_t puts = 0;                              // granules this run filled
     void putGranule(uint64_t p) {
+        ++puts;
         const Image& im = *W.im;
         const bool shared = p >= im.base + im.img.size() || p + kGran <= im.base;
         static thread_local std::vector<uint8_t> buf(kGran);
@@ -460,10 +492,12 @@ struct Emu {
         struct Page { uint64_t seed = 0, at = 1, base = 0; uint32_t size = 0; std::vector<uint8_t> b; };
         static thread_local std::vector<Page> cache(384);
         Page& c = cache[(size_t)(((p >> 16) * 0x9E3779B97F4A7C15ull ^ W.seed * 0xD1B54A32D192ED03ull) >> 40) % cache.size()];
+        const bool salted = W.salt && p + kGran > SemWorld::kStackLo && p < SemWorld::kStackTop;
+        if (salted) c.at = 1;   // (not kept: the cache is by seed)
         if (c.at != p || c.seed != W.seed || c.base != im.base || c.size != im.sizeOfImage) {
-            SemWorld plain; plain.seed = W.seed; plain.im = W.im;   // (without this world's pokes)
+            SemWorld plain; plain.seed = W.seed; plain.im = W.im; plain.salt = salted ? W.salt : 0;   // (without this world's pokes)
             c.b.resize(kGran); plain.fill(p, c.b.data(), kGran);
-            c.at = p; c.seed = W.seed; c.base = im.base; c.size = im.sizeOfImage;
+            c.at = salted ? 1 : p; c.seed = W.seed; c.base = im.base; c.size = im.sizeOfImage;
         }
         auto it = W.poke.lower_bound(p);
         if (it == W.poke.end() || it->first >= p + kGran) { U.mem_write(uc, p, c.b.data(), kGran); return; }
@@ -543,6 +577,7 @@ struct Emu {
             for (uint64_t a = dst & ~(kGran - 1); a < dst + len; a += kGran) if (!mapPage(a)) return false;
             if (!set) for (uint64_t a = src & ~(kGran - 1); a < src + len; a += kGran) if (!mapPage(a)) return false;
             if (lowAddress) R.nullPage = true;
+            if (!o.strictMem) steps += len / 8;   // (a loop of 64 KiB copies costs what it copies: minutes for the instructions of a second)
             if (len <= 0x10000) {
                 std::vector<uint8_t> buf(len, (uint8_t)src);
                 if (!set) U.mem_read(uc, src, buf.data(), len);   // (read whole first: memmove's overlap; memcpy's is undefined anyway)
@@ -573,6 +608,34 @@ struct Emu {
         return true;
     }
 
+    // the last memory reads outside the frame, newest first
+    std::pair<uint64_t, uint8_t> ring[8]; uint64_t ringN = 0;
+    bool filledWord(uint64_t a) const { for (uint64_t k = 0; k < 8; ++k) if (R.fillOf.count(a - k)) return true; return false; }
+    void recentReads(SemCmp& c) const {
+        for (uint64_t k = 0; k < 8 && k < ringN; ++k) c.recent[c.nrecent++] = ring[(ringN - 1 - k) & 7];
+        c.calls = (int)R.calls.size();
+    }
+    void noteWild(uint64_t addr) { if (o.cmplog && !R.wild) { R.wild = true; R.wildAddr = addr; recentReads(R.wildAt); } }
+    std::unordered_map<uint64_t, std::pair<size_t, size_t>> cmpAt;   // compare ip -> its first and last entry in R.cmps
+    void noteCmp(uint64_t ip, const InsnInfo& ii) {
+        auto get = [&](const InsnInfo::Opd& p) -> uint64_t {
+            const uint64_t mk = p.size >= 8 ? ~0ull : (1ull << (8 * p.size)) - 1;
+            if (p.mem) {
+                uint64_t a = (uint64_t)p.disp + (p.base >= 0 ? rr(p.base) : 0) + (p.index >= 0 ? rr(p.index) * (uint64_t)p.scale : 0), v = 0;
+                if (a >= 0x0000800000000000ull - 8 || !mapPage(a) || !mapPage(a + p.size - 1)) return 0;
+                U.mem_read(uc, a, &v, p.size);
+                if (!W.inFrame(a) || filledWord(a)) ring[ringN++ & 7] = { a, p.size };   // (the hook runs before the instruction reads it)
+                return v;
+            }
+            return p.reg >= 0 ? (rr(p.reg) >> p.shift) & mk : (uint64_t)p.disp & mk;
+        };
+        SemCmp c; c.ip = ip; c.size = ii.ca.size; c.test = ii.cmp == 2;
+        c.a = get(ii.ca); c.b = get(ii.cb); recentReads(c);
+        auto it = cmpAt.find(ip);
+        if (it == cmpAt.end()) { if (R.cmps.size() < 1024) { cmpAt[ip] = { R.cmps.size(), R.cmps.size() }; R.cmps.push_back(c); } }
+        else if (it->second.first == it->second.second) { it->second.second = R.cmps.size(); R.cmps.push_back(c); }
+        else R.cmps[it->second.second] = c;
+    }
     static void OnCode(uc_engine*, uint64_t addr, uint32_t, void* ud) {
         Emu* e = ((SemEngine*)ud)->cur;
         if (e->stepping) return;
@@ -584,9 +647,10 @@ struct Emu {
         // a followed callee returned: its `ret` landed back on our return address with rsp restored -- leave that frame
         while (!e->followStack.empty() && addr == e->followStack.back().ret && e->rr(R_RSP) == e->followStack.back().sp)
             e->followStack.pop_back();
-        if (!e->inFn(addr) && !e->adoptChunk(addr) && !e->followAdopt(addr)) { e->ev = Ev::Tail; e->evAddr = addr; e->U.emu_stop(e->uc); return; }
+        const bool leaves = !e->o.outJumps.empty() && e->o.outJumps.count(e->prevIp) && e->W_inImage(e, addr);
+        if (leaves || (!e->inFn(addr) && !e->adoptChunk(addr) && !e->followAdopt(addr))) { e->ev = Ev::Tail; e->evAddr = addr; e->U.emu_stop(e->uc); return; }
         auto it = e->insns.find(addr);
-        if (e->o.coverage) {
+        if (e->o.coverage && e->followStack.empty()) {
             if (it->second.run != e->E.runs) { it->second.run = e->E.runs; e->R.pcs.insert(addr); }
             if (it->second.fcmp && !e->R.nanSeen)   // any NaN in the xmm registers at a float compare (/fp:fast leaves its result open)
                 for (int x = 0; x < 16 && !e->R.nanSeen; ++x) {
@@ -595,7 +659,8 @@ struct Emu {
                     else e->R.nanSeen = (v[0] & 0x7FF0000000000000ull) == 0x7FF0000000000000ull && (v[0] & 0xFFFFFFFFFFFFFull);
                 }
         }
-        for (int b = 0; b < 4; ++b) if (it->second.aw[b]) e->argW[b] = it->second.aw[b];   // the last write of each argument register
+        if (e->o.cmplog && it->second.cmp) e->noteCmp(addr, it->second);
+        for (int b = 0; b < 4; ++b) if (it->second.aw[b]) { e->argW[b] = it->second.aw[b]; e->fresh |= 1u << b; }   // the last write of each argument register
         if (it->second.wrRax) e->raxSinceCall = true;
         if (it->second.call) { e->ev = Ev::Call; e->evAddr = addr; e->U.emu_stop(e->uc); return; }
         e->prevIp = addr;
@@ -623,6 +688,7 @@ struct Emu {
         }
         bool ok = e->mapPage(addr);
         if (ok && size > 0) ok = e->mapPage(addr + (uint64_t)size - 1);
+        if (!ok) e->noteWild(addr);
         if (!ok) {   // where: the instruction (and its offset in the function) is what a fix starts from
             const char* kind = type == 20 /*UC_MEM_WRITE_UNMAPPED*/ ? "write" : "read";   // (FETCH_UNMAPPED is handled above)
             e->noteFault(e->rr(R_RIP), addr, size > 0 ? (uint32_t)size : 0, type == 20);
@@ -638,7 +704,7 @@ struct Emu {
     static bool W_inImage(Emu* e, uint64_t a) { return e->W.im && a >= e->W.im->base && a - e->W.im->base < e->W.im->img.size(); }
     static void OnWrite(uc_engine*, int, uint64_t addr, int size, int64_t, void* ud) {
         Emu* e = ((SemEngine*)ud)->cur;
-        if (addr < kNullish) e->R.nullPage = true;
+        if (addr < kNullish) { e->R.nullPage = true; e->noteWild(addr); }
         e->touch(addr, size > 0 ? (uint64_t)size : 1);
         uint64_t slot = 0;
         if (e->hitsCookieSlot(addr, size > 0 ? (uint64_t)size : 1)) e->R.faultCookieSlot = true;
@@ -654,17 +720,24 @@ struct Emu {
         // high dword is stale frame content, not part of the argument)
         if (e->W.inFrame(addr)) {
             uint64_t sl = addr & ~7ull;
-            e->slotW[sl] = addr == sl && size < 8 ? (uint8_t)size : 8;
+            if (!e->R.fillOf.empty()) for (uint64_t q = addr - 7; q < addr + size; ++q) e->R.fillOf.erase(q);
+            e->slotW[sl] = addr == sl && size < 8 ? (uint8_t)size : 8; e->slotFresh.insert(sl);
             if (size > 8) for (uint64_t q = sl + 8; q < addr + size; q += 8) e->slotW[q] = 8;
         }
     }
+    uint32_t fresh = 0; std::unordered_set<uint64_t> slotFresh;   // argument registers / stack slots written since the last call
+    std::unordered_map<uint64_t, uint64_t> weakFill;   // frame bytes past the modelled part of an object handed to a callee -> that object
     std::unordered_map<uint64_t, uint8_t> slotW;   // stack slot -> bytes its last store wrote
     std::unordered_set<uint64_t> readSeen;
+    std::set<uint64_t> objects;                  // the frame addresses this function handed to callees: where its objects start
+    std::unordered_set<uint64_t> filled;         // frame bytes a callee of unknown reach was modelled to fill
     std::unordered_set<uint64_t> frameWritten;   // frame bytes this function wrote (an out-parameter fill leaves them alone)
     static void OnRead(uc_engine*, int, uint64_t addr, int size, int64_t, void* ud) {
         Emu* e = ((SemEngine*)ud)->cur;
-        if (addr < kNullish) e->R.nullPage = true;
-        if (e->W.inFrame(addr) || e->R.reads.size() >= 512 || !e->readSeen.insert(addr).second) return;
+        if (addr < kNullish) { e->R.nullPage = true; e->noteWild(addr); }
+        const bool filledCell = e->o.cmplog && e->W.inFrame(addr) && e->filledWord(addr);   // (what a callee returned through our frame is an input too)
+        if (e->o.cmplog && (filledCell || !e->W.inFrame(addr))) e->ring[e->ringN++ & 7] = { addr, (uint8_t)size };
+        if ((!filledCell && e->W.inFrame(addr)) || e->R.reads.size() >= 512 || !e->readSeen.insert(addr).second) return;
         e->R.reads.push_back({ addr, (uint8_t)size });
     }
     static void OnIntr(uc_engine*, uint32_t no, void* ud) {
@@ -695,7 +768,7 @@ bool Emu::decode() {
     cs_option(cs, CS_OPT_DETAIL, CS_OPT_ON);
     const Image& im = *W.im;
     for (auto& [lo, hi] : fn.liftRanges) {
-        uint64_t va = lo;
+        uint64_t va = lo, pend = 0; int pendN = 0;   // the last compare, and the instructions since
         while (va < hi) {
             uint32_t r = im.vaToRva(va);
             cs_insn* ci = nullptr;
@@ -707,6 +780,11 @@ bool Emu::decode() {
             case X86_INS_COMISS: case X86_INS_UCOMISS: case X86_INS_MINSS: case X86_INS_MAXSS: case X86_INS_CMPSS: case X86_INS_MINPS: case X86_INS_MAXPS: case X86_INS_CMPPS: ii.fcmp = 4; break;
             case X86_INS_COMISD: case X86_INS_UCOMISD: case X86_INS_MINSD: case X86_INS_MAXSD: case X86_INS_CMPSD: case X86_INS_MINPD: case X86_INS_MAXPD: case X86_INS_CMPPD: ii.fcmp = 8; break;
             default: break;
+            }
+            if (o.coverage && ci->detail) for (int k = 0; k < ci->detail->x86.op_count; ++k) {
+                const cs_x86_op& op = ci->detail->x86.operands[k];
+                if (op.type == X86_OP_MEM && op.mem.base == X86_REG_RSP && op.mem.index == X86_REG_INVALID && (op.access & CS_AC_READ) && ci->id != X86_INS_LEA)
+                    E.rspReads.insert(op.mem.disp & ~7ll);
             }
             if (o.coverage && (ci->id == X86_INS_CMP || ci->id == X86_INS_TEST) && ci->detail)
                 for (int k = 0; k < ci->detail->x86.op_count; ++k) if (ci->detail->x86.operands[k].type == X86_OP_IMM) E.consts.insert(ci->detail->x86.operands[k].imm);
@@ -721,6 +799,37 @@ bool Emu::decode() {
                 }
             }
             Access(cs, ci, ii);
+            if (ci->detail && cs_insn_group(cs, ci, CS_GRP_JUMP) && ci->detail->x86.op_count == 1 && ci->detail->x86.operands[0].type == X86_OP_IMM) ii.jump = (uint64_t)ci->detail->x86.operands[0].imm;
+            if (ci->id == X86_INS_JMP) ii.flow = ii.jump ? 1 : ci->detail && ci->detail->x86.operands[0].type == X86_OP_REG && ci->bytes[0] != 0x48 ? 4 : 2;
+            else if (ci->id == X86_INS_RET || ci->id == X86_INS_INT3 || ci->id == X86_INS_UD2) ii.flow = 3;
+            if (o.coverage && ci->detail && ci->detail->x86.op_count >= 1) {
+                const cs_x86& x = ci->detail->x86;
+                const int kind = ci->id == X86_INS_CMP || ci->id == X86_INS_SUB || ci->id == X86_INS_ADD || ci->id == X86_INS_DEC || ci->id == X86_INS_INC ? 1
+                               : ci->id == X86_INS_TEST || ci->id == X86_INS_AND ? 2 : 0;
+                auto opd = [&](const cs_x86_op& p, InsnInfo::Opd& q) -> bool {
+                    q.size = p.size;
+                    if (p.type == X86_OP_IMM) { q.disp = p.imm; return true; }
+                    if (p.type == X86_OP_REG) { q.reg = UcSub(p.reg, q.shift); return q.reg >= 0; }
+                    if (p.type != X86_OP_MEM || p.mem.segment != X86_REG_INVALID) return false;
+                    q.mem = true; q.scale = p.mem.scale; q.disp = p.mem.disp;
+                    if (p.mem.base == X86_REG_RIP) q.disp += (int64_t)(va + ci->size);
+                    else if (p.mem.base != X86_REG_INVALID && (q.base = UcGpr(p.mem.base)) < 0) return false;
+                    return p.mem.index == X86_REG_INVALID || (q.index = UcGpr(p.mem.index)) >= 0;
+                };
+                if (kind && opd(x.operands[0], ii.ca)) {
+                    bool ok = true;
+                    if (ci->id == X86_INS_DEC || ci->id == X86_INS_INC) { ii.cb.size = ii.ca.size; ii.cb.disp = ci->id == X86_INS_DEC ? 1 : -1; }
+                    else ok = x.op_count == 2 && opd(x.operands[1], ii.cb);
+                    if (ok && ci->id == X86_INS_ADD) { ok = x.operands[1].type == X86_OP_IMM; ii.cb.disp = -ii.cb.disp; }
+                    if (ok) { ii.cmp = (uint8_t)kind; pend = va; pendN = 0; }   // the jump that follows says whether it decides one
+                } else if (kind) pend = 0;
+                if (cs_insn_group(cs, ci, CS_GRP_JUMP) && ci->id != X86_INS_JMP && x.operands[0].type == X86_OP_IMM && pend && pendN <= 8) {
+                    SemJcc& j = E.jccs[pend];
+                    if (!j.next) { j.taken = (uint64_t)x.operands[0].imm; j.next = va + ci->size; }
+                    j.range |= ci->id == X86_INS_JA || ci->id == X86_INS_JAE || ci->id == X86_INS_JB || ci->id == X86_INS_JBE;
+                }
+                if (pend && ++pendN > 8) pend = 0;
+            }
             insns[va] = ii; va += ci->size;
             if (ii.call && ii.direct) {
                 uint32_t tr = im.vaToRva(ii.direct);
@@ -730,6 +839,25 @@ bool Emu::decode() {
         }
     }
     cs_close(&cs);
+    for (auto& kv : insns) if (kv.second.cmp && !E.jccs.count(kv.first)) kv.second.cmp = 0;   // plain arithmetic
+    {   // what can run at all: from the entry along the jumps. The range can hold more (the next function, padding, the int3 after a
+        // call that never returns): counted as code that did not run, it made a fully run function look barely tested
+        std::vector<uint64_t> todo{ fn.base + fn.rva }; std::unordered_set<uint64_t> live; bool& table = E.table; table = false;
+        while (!todo.empty()) {
+            uint64_t a = todo.back(); todo.pop_back();
+            for (;;) {
+                auto it = insns.find(a);
+                if (it == insns.end() || !live.insert(a).second) break;
+                const InsnInfo& ii = it->second;
+                if (ii.jump) todo.push_back(ii.jump);
+                if (ii.flow == 4) table = true;   // a switch: where it goes is in its table (a tail call through a register has a REX.W prefix)
+                if (ii.flow || (ii.call && fn.noRetCallSites.count(a))) break;
+                a += ii.size;
+            }
+        }
+        E.reach.clear();
+        if (!table) E.reach = std::move(live);
+    }
     // each call: the volatile registers the straight code after it reads before writing them
     for (auto& [cva, ii] : insns) {
         if (!ii.call) continue;
@@ -769,6 +897,30 @@ void Emu::recordCall(uint64_t ip, uint64_t target, uint64_t argRsp, bool tail) {
     raxSinceCall = false;
     c.aw.assign(argW, argW + 4);
     for (int k = 0; k < 20; ++k) { auto f = slotW.find(argRsp + 0x20 + 8 * k); c.aw.push_back(f != slotW.end() ? f->second : 8); }
+    c.fresh = fresh & 0xF;
+    uint64_t lowLocal = ~0ull;   // the first object of the frame an argument points to: the argument area ends below it
+    for (int k = 0; k < 20; ++k) {
+        const uint64_t v = c.a[k];
+        if (W.inFrame(v) && v > argRsp + 0x20) lowLocal = std::min(lowLocal, v);
+    }
+    // (a slot this function reads back itself is a variable of its own, not an argument)
+    for (int k = 0; k < 20; ++k) {
+        const uint64_t at = argRsp + 0x20 + 8 * k;
+        if (at < lowLocal && slotFresh.count(at) && !E.rspReads.count(0x20 + 8 * k)) c.fresh |= 1u << (4 + k);
+    }
+    fresh = 0; slotFresh.clear();
+    if (o.noRetBySummary) {
+        c.obj.resize(8);
+        for (int k = 0; k < 8; ++k) {
+            const uint64_t p = c.a[k];
+            if (!W.inFrame(p) || p < argRsp || p >= W.rsp0()) continue;
+            size_t n = (size_t)std::min<uint64_t>(128, W.rsp0() - p);
+            for (uint64_t q : c.a) if (q > p && q < p + n) n = (size_t)(q - p);   // (the next object starts there)
+            auto& ob = c.obj[k]; ob.at = p; ob.b.resize(n); ob.own.resize(n);
+            mapPage(p); mapPage(p + n - 1); U.mem_read(uc, p, ob.b.data(), n);
+            for (size_t b = 0; b < n; ++b) ob.own[b] = frameWritten.count(p + b) != 0;
+        }
+    }
     R.calls.push_back(c);
 }
 
@@ -803,7 +955,7 @@ bool Emu::prepare() {
             if (U.context_save(uc, E.fresh) != 0) { U.context_free(E.fresh); E.fresh = nullptr; }
         } else E.fresh = nullptr;
         if (E.im != W.im || E.fn != &fn || insns.empty()) {
-            insns.clear(); E.consts.clear(); E.cookie = false;
+            insns.clear(); E.consts.clear(); E.rspReads.clear(); E.jccs.clear(); E.cookie = false;
             E.im = W.im; E.fn = &fn;
             if (!decode()) { insns.clear(); R.end = SemEnd::Unsupported; R.why = "decode failed"; return false; }
         }
@@ -814,13 +966,15 @@ bool Emu::prepare() {
         const bool samePoke = E.poke == W.poke;
         for (uint64_t p : mapped) {
             bool stale = E.dirty.count(p) || (!samePoke && (poked(E.poke, p) || poked(W.poke, p)));
+            if (!stale && E.salt != W.salt) stale = p + kGran > SemWorld::kStackLo && p < SemWorld::kStackTop;
             if (!stale && E.seed != W.seed) stale = !fileBytes(p);   // the file's own bytes are the same in every world
             if (!stale) continue;
             putGranule(p);
         }
     }
-    E.dirty.clear(); E.seed = W.seed; E.poke = W.poke;
+    E.dirty.clear(); E.seed = W.seed; E.salt = W.salt; E.poke = W.poke;
     inherited = mapped.size();
+    if (o.cmplog) R.jccs = E.jccs;
     R.consts = E.consts; if (E.cookie) R.cookieProtected = true;
     return true;
 }
@@ -842,7 +996,15 @@ void Emu::run() {
         if (faulted) { R.end = SemEnd::Fault; R.why = faultWhy; break; }
         if (ev == Ev::Return) { R.end = SemEnd::Return; break; }
         if (ev == Ev::Timeout) { R.end = SemEnd::Timeout; R.why = "step budget"; break; }
-        if (ev == Ev::Trap) { R.end = SemEnd::Halt; R.why = faultWhy; break; }
+        if (ev == Ev::Trap) {
+            R.end = SemEnd::Halt; R.why = faultWhy;
+            // `call X; int3`: the original's compiler knew X does not come back
+            if (o.noRetBySummary && !R.calls.empty() && !R.calls.back().tail && faultWhy.find("interrupt 3") != std::string::npos) {
+                auto lc = insns.find(R.calls.back().ip);
+                if (lc != insns.end() && lc->first + lc->second.size == prevIp) { R.why = "noreturn"; R.haltTarget = R.calls.back().target; }
+            }
+            break;
+        }
         if (ev == Ev::Fault) { R.end = SemEnd::Fault; R.why = faultWhy; break; }
         if (ev == Ev::Timestamp) {
             uint64_t t = W.timestamp(R.timestampReads++);
@@ -854,6 +1016,7 @@ void Emu::run() {
         if (ev == Ev::Call) {
             uint64_t ip = evAddr; uint8_t isz = insns[ip].size;
             uint64_t sp = rr(R_RSP);
+            if (o.noRetBySummary && !W.inFrame(sp)) { R.end = SemEnd::Fault; R.why = "a frame of random size (alloca) leaves the stack"; break; }
             if (R.calls.size() >= kMaxCalls) { R.end = SemEnd::Timeout; R.why = "call budget"; break; }
             const InsnInfo& ci = insns[ip];
             uint64_t target = ci.direct;
@@ -862,7 +1025,8 @@ void Emu::run() {
                 if (ci.reg >= 0) target = rr(ci.reg);
                 else if (ci.mem) {
                     uint64_t a = (uint64_t)ci.disp + (ci.ripRel ? ip + isz : 0) + (ci.base >= 0 ? rr(ci.base) : 0) + (ci.index >= 0 ? rr(ci.index) * (uint64_t)ci.scale : 0);
-                    if (a >= 0x0000800000000000ull) { R.end = SemEnd::Fault; R.why = "call operand at a non-canonical address"; break; }
+                    a &= 0x000FFFFFFFFFFFFFull;   // (the emulator's own loads and jumps keep 52 bits of an address: the same here)
+                    if (a >= 0x0000800000000000ull) { noteWild(a); R.end = SemEnd::Fault; R.why = "call operand at a non-canonical address"; break; }
                     if (ci.ripRel && ci.base < 0 && ci.index < 0) {
                         uint32_t slot = im.vaToRva(a);
                         auto ii = slot != 0xFFFFFFFFu ? im.iat.find(slot) : im.iat.end();
@@ -908,7 +1072,7 @@ void Emu::run() {
             // We perform the call by hand -- push the return address and jump -- so OnCode never re-enters this instruction;
             // the callee runs its own code (decoded on demand by followAdopt) and its `ret` brings us back.
             bool followTarget = ci.direct || (o.followIndirect && trva != 0xFFFFFFFFu && im.isExec(trva));
-            if (o.followCalls && (int)followStack.size() < o.followDepth && followTarget && impName.empty()
+            if ((o.followCalls || o.pureCallees.count(target)) && (int)followStack.size() < o.followDepth && followTarget && impName.empty()
                 && trva != 0xFFFFFFFFu && !fn.noRetCallSites.count(ip)
                 && !(trva != 0xFFFFFFFFu && (IsChkstk(im, trva) || IsCookieCheck(im, trva)))) {
                 uint64_t ret = ip + isz, sp2 = sp - 8;
@@ -941,20 +1105,35 @@ void Emu::run() {
                 // across it (`lea r12, [rdx+18h]` after the call) -- that is the compiler's own verified contract
                 if (o.keepByCall && o.sameObjCallees && o.sameObjCallees->count(target)) keep |= ci.keep;
                 m &= ~keep;
+                if (W.clobberAll) m |= 0xFC6u & ~keep;   // rcx rdx r8-r11 (Gpr order: bits 1, 2, 8-11)
             }
             fakeReturn((int)R.calls.size() - 1, m, rs);
+            // a static initialised on first use: `_Init_thread_header(&guard); if (guard == -1) { ... }`. The header makes it -1 for the
+            // thread that is to do it; skipped, no run ever entered the initialisation
+            if (o.noRetBySummary && ci.direct) {
+                const uint64_t g = R.calls.back().a[0], nx = ip + isz; const uint32_t nr = im.vaToRva(nx);
+                if (nr != 0xFFFFFFFFu && im.valid(nr, 71)) for (uint32_t k = 0; k < 64; ++k) {   // (right after the call, or behind what the source sets up there)
+                    if (im.u8(nr + k) != 0x83 || im.u8(nr + k + 1) != 0x3D || im.u8(nr + k + 6) != 0xFF || nx + k + 7 + (int64_t)(int32_t)im.u32(nr + k + 2) != g || !mapPage(g)) continue;
+                    const uint32_t v = 0xFFFFFFFFu; touch(g, 4); U.mem_write(uc, g, &v, 4); break;
+                }
+            }
             if (o.noRetBySummary) {   // machine vs machine: what the skipped callee writes through a pointer into our frame (an out-parameter)
                 const Summary* s = trva != 0xFFFFFFFFu && known ? d.summary(trva, d.maxDepth) : nullptr;
                 const SemCall& c = R.calls.back();
                 int k = (int)R.calls.size() - 1;
                 int np = s && s->known ? (int)std::min<size_t>(s->params.size(), c.a.size()) : 4;   // a[4 + k] = stack argument k
+                for (int j = 0; j < np; ++j) if (W.inFrame(c.a[j]) && c.a[j] >= sp) objects.insert(c.a[j]);
                 for (int j = 0; j < np; ++j) {
                     uint64_t p = c.a[j];
                     if (!W.inFrame(p) || p < sp) continue;
                     // known extent: the callee writes that much; unknown: up to 64 bytes, but never a byte this function already
                     // wrote (its live locals, saved registers, a size field it set: GetSystemInfo's struct, an OVERLAPPED)
                     size_t n = 64; bool skipWritten = true;
-                    if (s && s->known) { if ((size_t)j >= s->params.size() || s->params[j].isFloat || s->params[j].unread) continue; if (s->params[j].extent) { n = std::min<size_t>(s->params[j].extent, 256); skipWritten = false; } }
+                    if (s && s->known) { if ((size_t)j >= s->params.size() || s->params[j].isFloat || s->params[j].unread || s->params[j].readOnly) continue; if (s->params[j].extent) { n = std::min<size_t>(s->params[j].extent, 256); skipWritten = false; } }
+                    // (an object ends where the next one starts: a smart pointer's made-up content ran over the one beside it, on
+                    // the side whose frame has them in that order)
+                    size_t end = 0x400;
+                    if (skipWritten) { auto nx = objects.upper_bound(p); if (nx != objects.end() && *nx - p < end) end = (size_t)(*nx - p); n = std::min(n, end); }
                     mapPage(p); mapPage(p + n - 1);
                     for (size_t b = 0; b < n; ++b) {
                         if (skipWritten && frameWritten.count(p + b)) continue;
@@ -963,8 +1142,19 @@ void Emu::run() {
                         // may have saved a callee-saved register (`mov [rsp+10h], rbx`) -- an over-wide extent clobbered it
                         if (p < W.rsp0() && p + b >= W.rsp0()) break;
                         if (p + b >= W.rsp0() && p + b < W.rsp0() + 8) continue;      // never the return address
-                        uint8_t v = (uint8_t)(W.clob(k, 64 + 8 * j + (int)(b / 8)) >> (8 * (b & 7)));
-                        touch(p + b, 1); U.mem_write(uc, p + b, &v, 1);
+                        uint8_t v = (uint8_t)(W.fillWord(k, 64 + 8 * j + (int)(b / 8)) >> (8 * (b & 7)));
+                        touch(p + b, 1); U.mem_write(uc, p + b, &v, 1); weakFill.erase(p + b); if (o.cmplog && !(b & 7)) R.fillOf[p + b] = SemWorld::FillKey(k, 64 + 8 * j + (int)(b / 8)); if (skipWritten) filled.insert(p + b);
+                    }
+                    // the rest of an object of unknown size: content by its offset in the object, not by its address -- the two sides
+                    // lay their frames out differently. Never over what the function or a modelled fill wrote; the nearest object owns a byte
+                    if (skipWritten) for (size_t b = n; b < end && p + b < W.rsp0(); ++b) {
+                        const uint64_t q = p + b;
+                        if (frameWritten.count(q) || filled.count(q)) continue;
+                        auto w = weakFill.find(q);
+                        if (w != weakFill.end() && w->second > p) continue;
+                        if ((q & 0xFFF) == 0 || b == n) mapPage(q);
+                        uint8_t v = (uint8_t)(W.fillWord(1000 + j, 64 + (int)(b / 8)) >> (8 * (b & 7)));
+                        touch(q, 1); U.mem_write(uc, q, &v, 1); weakFill[q] = p; if (o.cmplog && !(b & 7)) R.fillOf[q] = SemWorld::FillKey(1000 + j, 64 + (int)(b / 8));
                     }
                 }
             }
@@ -1054,13 +1244,15 @@ void Emu::run() {
         R.end = SemEnd::Timeout; R.why = "step budget"; break;
     }
     if (R.end == SemEnd::None) { R.end = SemEnd::Timeout; R.why = "event budget"; }
-    R.steps = steps;
+    R.steps = steps; R.regions = puts; R.table = E.table;
     R.insns = insns.size();
+    if (!E.reach.empty()) { R.insns = E.reach.size(); for (uint64_t a : R.pcs) R.insns += !E.reach.count(a); }
     R.rax = rr(R_RAX);
     R.raxAfterLastCall = raxSinceCall;
     xr(0, R.xmm0);
     for (int g = 0; g < 16; ++g) R.gprEnd[g] = rr(kGpr[g]);
     for (int x = 0; x < 16; ++x) xr(x, R.xmmEnd[x]);
+    for (uint64_t a : written) if (o.coverage && W_inImage(this, a) && im.isExec((uint32_t)(a - im.base))) R.wroteCode = true;
     for (uint64_t a : written) { uint8_t b = 0; U.mem_read(uc, a, &b, 1); R.writes[a] = b; }
 }
 

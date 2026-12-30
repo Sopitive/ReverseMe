@@ -129,6 +129,8 @@ struct Model {
     size_t editsUsed = 0;                               // functions written from the user's edits/<RVA>.c
     std::set<uint32_t> bytesRefs;                       // functions the original-machine-code side (bytes.S) calls: never `static`
     size_t handEdits = 0;                               // ... of them found changed in src/ since the last emit (CaptureHandEdits)
+    size_t editsMerged = 0;                             // ... carried over to changed output by a three-way merge
+    std::vector<uint32_t> editsRedo;                    // auto-fix's own edits that could not be: the new C is used, the edit kept as edits/<RVA>.old.c
     std::vector<uint32_t> editsStale;                   // ... whose edits/<RVA>.base.c no longer matches what emit generates
     std::map<uint32_t, FnFacts> facts;                  // machine-code facts per emitted function (EmitManifest.cpp)
     std::map<uint32_t, std::string> hvaLeft;            // HvaFunctions that are still C after HvaBytes (bytes failed): rva -> why

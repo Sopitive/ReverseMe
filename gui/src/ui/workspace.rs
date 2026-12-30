@@ -113,6 +113,10 @@ fn appearance(ui: &mut Ui, core: &mut Core, acts: &mut Vec<Action>) {
             acts.push(Action::ReadText);
             ui.close_menu();
         }
+        if ui.button("Appearance...").on_hover_text("Themes, colours, corners and spacing").clicked() {
+            core.dialogs.look = true;
+            ui.close_menu();
+        }
         if ui.button("Reset text size   Ctrl+0").clicked() {
             s.font_size = 13.;
         }

@@ -329,8 +329,96 @@ size_t CaptureHandEdits(const std::string& d, uint64_t base) {
     return n;
 }
 
+// ---- carrying an edit over to changed output: base (what emit wrote when the edit began) -> edit and base -> new, merged by line
+static std::vector<std::string> LinesOf(const std::string& t) {
+    std::vector<std::string> v; size_t p = 0;
+    while (p < t.size()) { size_t e = t.find('\n', p); if (e == std::string::npos) e = t.size(); v.push_back(t.substr(p, e - p)); p = e + 1; }
+    while (!v.empty() && v.back().empty()) v.pop_back();
+    return v;
+}
+// a[i] stays b[m[i]] (-1: changed), by the longest common subsequence
+static std::vector<int> KeptLines(const std::vector<std::string>& a, const std::vector<std::string>& b) {
+    std::vector<int> m(a.size(), -1);
+    size_t lo = 0, ea = a.size(), eb = b.size();
+    while (lo < ea && lo < eb && a[lo] == b[lo]) { m[lo] = (int)lo; ++lo; }
+    while (ea > lo && eb > lo && a[ea - 1] == b[eb - 1]) { --ea; --eb; m[ea] = (int)eb; }
+    const size_t n = ea - lo, w = eb - lo;
+    if (!n || !w || n * w > 16000000) return m;
+    std::vector<uint16_t> t((n + 1) * (w + 1), 0);
+    auto at = [&](size_t i, size_t j) -> uint16_t& { return t[i * (w + 1) + j]; };
+    for (size_t i = n; i-- > 0;) for (size_t j = w; j-- > 0;)
+        at(i, j) = a[lo + i] == b[lo + j] ? (uint16_t)(at(i + 1, j + 1) + 1) : std::max(at(i + 1, j), at(i, j + 1));
+    for (size_t i = 0, j = 0; i < n && j < w;) {
+        if (a[lo + i] == b[lo + j]) { m[lo + i] = (int)(lo + j); ++i; ++j; }
+        else if (at(i + 1, j) >= at(i, j + 1)) ++i; else ++j;
+    }
+    return m;
+}
+// false: both changed the same lines (differently)
+static bool Merge3(const std::string& base, const std::string& edit, const std::string& now, std::string& out) {
+    const auto b = LinesOf(base), x = LinesOf(edit), y = LinesOf(now);
+    const auto mx = KeptLines(b, x), my = KeptLines(b, y);
+    out.clear();
+    size_t i = 0, p = 0, q = 0;
+    while (i < b.size() || p < x.size() || q < y.size()) {
+        if (i < b.size() && mx[i] == (int)p && my[i] == (int)q) { out += b[i] + "\n"; ++i; ++p; ++q; continue; }
+        size_t j = i;   // the next line all three share
+        while (j < b.size() && (mx[j] < (int)p || my[j] < (int)q)) ++j;
+        const size_t px = j < b.size() ? (size_t)mx[j] : x.size(), qy = j < b.size() ? (size_t)my[j] : y.size();
+        const std::vector<std::string> cb(b.begin() + i, b.begin() + j), cx(x.begin() + p, x.begin() + px), cy(y.begin() + q, y.begin() + qy);
+        const auto& take = cx == cb || cx == cy ? cy : cx;
+        if (cx != cb && cy != cb && cx != cy) return false;
+        for (auto& l : take) out += l + "\n";
+        i = j; p = px; q = qy;
+    }
+    return true;
+}
+// The declaration lines of a definition (up to its `{`): what callers and the header must agree with.
+static std::string HeadOf(const std::string& def) { size_t p = def.find("\n{"); return def.substr(0, p == std::string::npos ? def.size() : p); }
+// every function the edit calls is still called by that name in the new output (a callee can be renamed, or become an import's name)
+static bool SameCallees(const std::string& edit, const std::string& now) {
+    for (size_t p = 0; (p = edit.find("sub_", p)) != std::string::npos;) {
+        size_t e = p + 4; while (e < edit.size() && isxdigit((unsigned char)edit[e])) ++e;
+        if (now.find(edit.substr(p, e - p)) == std::string::npos) return false;
+        p = e;
+    }
+    return true;
+}
+// auto-fix wrote this edit (its result file holds the same definition): it can be searched for again on the new C
+static bool FromAutoFix(const std::string& d, uint64_t va, const std::string& edit) {
+    char hx[24]; snprintf(hx, sizeof hx, "%llX", (unsigned long long)va);
+    const auto e = LinesOf(edit);
+    for (const char* sub : { "/autovar/", "/autovar-quick/" }) for (const char* ext : { ".c", ".applied.c" }) {
+        std::string t;
+        if (ReadFile(d + sub + hx + ext, t) && LinesOf(DefinitionOf(t)) == e) return true;
+    }
+    return false;
+}
+
+// an auto-fix edit that was merged stays auto-fix's own: its result file follows
+static void TakeOverAutoFix(const std::string& d, uint64_t va, const std::string& edit, const std::string& merged) {
+    if (!FromAutoFix(d, va, edit)) return;
+    char hx[24]; snprintf(hx, sizeof hx, "%llX", (unsigned long long)va);
+    std::string t;
+    for (const char* sub : { "/autovar/", "/autovar-quick/" }) for (const char* ext : { ".c", ".applied.c" })
+        if (ReadFile(d + sub + hx + ext, t) && LinesOf(DefinitionOf(t)) == LinesOf(edit)) WriteFile(d + sub + hx + ext, merged);
+}
+
 void Model::write(const Options& o) {
     std::string d = o.out;
+    std::set<uint32_t> exactNow;   // byte-exact in the last build: their C is right whatever dc prints now
+    {
+        std::string rows;
+        if (ReadFile(d + "/build/rows.json", rows))
+            for (size_t p = 0; (p = rows.find("\"va\"", p)) != std::string::npos;) {
+                const size_t e = std::min(rows.find("\"va\"", p + 4), rows.size());
+                size_t v = rows.find(':', p) + 1; while (v < e && (rows[v] == ' ' || rows[v] == '"')) ++v;
+                const uint64_t va = strtoull(rows.c_str() + v, nullptr, 0);
+                size_t x = rows.find("\"exact_reloc\"", p);
+                if (x < e) { x = rows.find(':', x) + 1; while (rows[x] == ' ') ++x; if (rows[x] == 't' || rows[x] == '1') exactNow.insert((uint32_t)(va - base)); }
+                p = e;
+            }
+    }
     // --target msvc: callees the original's callers keep volatile registers live across (FnFacts::calleeSites) are file-local
     // helpers in the source. MSVC allocates registers ACROSS a call only to a `static` callee of the same file (measured,
     // 19.16 /O1, no /GL: `static` -> rcx/rdx stay live across the call; extern -> rbx/rdi saved). Such a callee whose every
@@ -812,7 +900,21 @@ void Model::write(const Options& o) {
             if (!ReadFile(d + "/edits/" + hx + ".c", ed) || ed.find_first_not_of(" \t\r\n") == std::string::npos) return false;
             std::string bs;
             bool stale = ReadFile(d + "/edits/" + hx + ".base.c", bs) && bs != gen;
-            if (stale) editsStale.push_back(r);
+            if (stale && !(exactNow.count(r) && HeadOf(bs) == HeadOf(gen) && SameCallees(ed, gen))) {
+                // dc prints something else now (a decompiler fix, a callee's new prototype): the edit moves onto it
+                std::string merged;
+                if (Merge3(bs, ed, gen, merged)) {
+                    TakeOverAutoFix(d, base + r, ed, merged);
+                    ed = merged; stale = false; ++editsMerged;
+                    WriteFile(d + "/edits/" + hx + ".c", ed); WriteFile(d + "/edits/" + hx + ".base.c", gen);
+                } else if (FromAutoFix(d, base + r, ed)) {
+                    std::error_code ec;
+                    std::filesystem::rename(d + "/edits/" + hx + ".c", d + "/edits/" + hx + ".old.c", ec);
+                    std::filesystem::remove(d + "/edits/" + hx + ".base.c", ec);
+                    editsRedo.push_back(r);
+                    return false;
+                } else editsStale.push_back(r);
+            } else stale = false;
             ++editsUsed;
             out += std::string("/* RM:edited edits/") + hx + ".c" + (stale ? " -- STALE: dc's output changed since the edit began (edits/" + std::string(hx) + ".base.c is what it was)" : "") + " */\n";
             out += ed;
@@ -1048,6 +1150,8 @@ int Emit(const Ctx& c, int argc, char** argv) {
     if (m.handEdits) printf("  edits: %zu function(s) changed by hand in src/ since the last emit, kept in edits/<RVA>.c\n", m.handEdits);
     if (m.editsUsed) {
         printf("  edits: %zu functions use your version (edits/<RVA>.c)", m.editsUsed);
+        if (m.editsMerged) printf(", %zu merged with changed output", m.editsMerged);
+        if (!m.editsRedo.empty()) printf(", %zu made by auto-fix replaced by new output (kept in edits/<RVA>.old.c; run auto-fix again)", m.editsRedo.size());
         if (!m.editsStale.empty()) {
             printf(", %zu STALE (dc's output changed since the edit began: edits/stale.txt)", m.editsStale.size());
             std::string st;

@@ -18,6 +18,9 @@ namespace emitall {
 
 // MSVC decorates a C-linkage __vectorcall symbol as identifier@@argumentBytes.
 inline std::string CoffSourceName(const std::string& symbol) {
+    // `<name>__rm`: a definition whose signature is not the declared one, compiled under its own name and linked as <name>
+    // (tools/edit_model/autovar.py isolate)
+    if (symbol.size() > 4 && symbol.compare(symbol.size() - 4, 4, "__rm") == 0) return symbol.substr(0, symbol.size() - 4);
     size_t suffix = symbol.find("@@");
     if (suffix == std::string::npos || suffix == 0 || suffix + 2 == symbol.size() ||
         symbol.find_first_not_of("0123456789", suffix + 2) != std::string::npos ||

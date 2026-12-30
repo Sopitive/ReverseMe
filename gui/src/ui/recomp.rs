@@ -8,7 +8,7 @@ use crate::app::recomp::{RecompAct, RecompState};
 use crate::app::slot::Slot;
 use crate::model::diff::EqKind;
 use crate::model::recomp::{self, Auto, Grade, Row, Verdict, View};
-use egui::{Color32, CornerRadius, RichText, Sense, Ui, Vec2};
+use egui::{Color32, RichText, Sense, Ui, Vec2};
 
 pub fn auto_color(p: &Pal, a: Auto) -> Color32 {
     match a {
@@ -59,11 +59,7 @@ pub fn fn_row(ui: &mut Ui, st: &RecompState, rva: u64, acts: &mut Vec<Action>) {
 pub fn show(ui: &mut Ui, l: &mut Loaded, has_src: bool, build: &mut crate::settings::RecompBuild, tools: Option<&std::path::Path>, acts: &mut Vec<Action>) {
     let p = pal(ui.ctx());
     let st = &mut l.extra.recomp;
-    if let Some(run) = &st.auto {
-        if let Ok(mut progress) = run.shared.lock() {
-            crate::app::autovar::merge_results(&mut st.auto_results, std::mem::take(&mut progress.results));
-        }
-    }
+    st.take_auto_results();
     let running = run_panel(ui, &l.extra.recomp, acts);
     auto_panel(ui, &l.extra.recomp, acts);
     if l.extra.recomp.show_setup {
@@ -126,16 +122,19 @@ pub fn show(ui: &mut Ui, l: &mut Loaded, has_src: bool, build: &mut crate::setti
         }
         let auto_busy = st.auto.as_ref().is_some_and(|a| a.shared.lock().map(|g| g.finished.is_none()).unwrap_or(false));
         ui.add_enabled_ui(!running && !auto_busy && d.rows_path.is_some(), |ui| {
+            if ui.button("Library source\u{2026}").on_hover_text("Match the libraries built into this module against their real source: the published one, or your own copy").clicked() {
+                acts.push(Action::Recomp(RecompAct::LibrarySource));
+            }
             ui.menu_button("Auto-fix\u{2026}", |ui| {
                 if ui.button("Quick auto-fix")
-                    .on_hover_text("Try every compiled near miss. Keep byte-match gains without running behavior checks.")
+                    .on_hover_text("Search every function that is not byte-exact, likely wins first. Each fix goes into the source as soon as it is found, once it is byte-exact or closer and still behaves the same.")
                     .clicked()
                 {
                     acts.push(Action::Recomp(RecompAct::AutoFixAll { quick: true }));
                     ui.close_menu();
                 }
                 if ui.button("Auto-fix with behavior checks")
-                    .on_hover_text("Search close matches that already behave the same. Behavior-check partial fixes.")
+                    .on_hover_text("Slower: only close matches that already behave the same, with a behavior check after every step.")
                     .clicked()
                 {
                     acts.push(Action::Recomp(RecompAct::AutoFixAll { quick: false }));
@@ -222,7 +221,7 @@ fn empty(ui: &mut Ui, module: &str, build: &crate::settings::RecompBuild, tools:
                 ui.add_space(12.0);
                 ui.label(RichText::new("Run check does these steps for you; the same from a terminal:").family(medium()));
                 let cmds = format!("reverseme decompile-all {module} --out OUT\nreverseme emit {module} --out OUT --target msvc\nreverseme msvcbuild OUT OUT/build --msvc-ver 14.16\nreverseme bytecmp {module} OUT OUT/build/obj");
-                egui::Frame::new().fill(p.bg).corner_radius(CornerRadius::same(6)).inner_margin(egui::Margin::same(10)).show(ui, |ui| {
+                egui::Frame::new().fill(p.bg).corner_radius(p.r(6)).inner_margin(egui::Margin::same(10)).show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.label(RichText::new(&cmds).monospace().size(12.0));
                 });
@@ -325,7 +324,7 @@ fn ring(ui: &mut Ui, p: &Pal, f: f32) {
 fn breakdown(ui: &mut Ui, p: &Pal, s: &recomp::Stats, only: &mut Option<Auto>) {
     let parts: [(Auto, usize); 8] = [(Auto::Exact, s.exact), (Auto::Regs, s.regs), (Auto::Behaves, s.behaves), (Auto::Differs, s.differs), (Auto::NoCompile, s.no_compile), (Auto::KeptBytes, s.kept_bytes), (Auto::LeftOut, s.left_out), (Auto::NotBuilt, s.not_built)];
     let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 12.0), Sense::hover());
-    ui.painter().rect_filled(rect, CornerRadius::same(6), p.raised);
+    ui.painter().rect_filled(rect, p.r(6), p.raised);
     let total = s.total.max(1) as f32;
     let mut x = rect.left();
     for (a, n) in parts {
@@ -385,6 +384,9 @@ fn auto_panel(ui: &mut Ui, st: &RecompState, acts: &mut Vec<Action>) {
         ui.set_width(w);
         ui.horizontal(|ui| {
             let (title, col) = match &g.finished {
+                None if a.library => ("Matching library source\u{2026}", p.text_strong),
+                Some(Ok(())) if a.library => ("Library source matched", p.good),
+                Some(Err(e)) if a.library && !e.contains("cancelled") => ("Library source could not be matched", p.bad),
                 None if a.quick => ("Quick auto-fix searching\u{2026}", p.text_strong),
                 None => ("Auto-fix (autovar) searching\u{2026}", p.text_strong),
                 Some(Ok(())) => ("Auto-fix finished", p.good),
@@ -409,9 +411,16 @@ fn auto_panel(ui: &mut Ui, st: &RecompState, acts: &mut Vec<Action>) {
             let f = (g.done as f32 / g.total as f32).min(1.0);
             ui.add(egui::ProgressBar::new(f).desired_height(8.0).fill(p.accent));
             ui.label(RichText::new(format!("{} / {} functions ({:.0}%)", g.done, g.total, 100.0 * f)).color(p.muted).small());
-            let pct = 100.0 * g.matches as f64 / g.done.max(1) as f64;
-            let behavior = if a.quick { "Behavior checks off".into() } else { format!("{} behave the same", g.behaves) };
-            ui.label(format!("{} exact candidates ({pct:.1}% of finished) · {} other improvements · {behavior}", g.matches, g.improved));
+        }
+        if g.done > 0 {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new(format!("+{} byte-exact", g.matches)).family(medium()).color(p.good)).on_hover_text(format!("{} bytes of the original's code now come out identical", g.exact_bytes));
+                ui.label(RichText::new(format!("+{} closer", g.improved)).family(medium()).color(p.accent)).on_hover_text("More of the original's bytes match, and it still behaves the same. In the source.");
+                if g.unsafe_ > 0 { ui.label(RichText::new(format!("{} turned down", g.unsafe_)).color(p.muted)).on_hover_text("More bytes matched, but the function did something else than the original: your C was kept"); }
+                if g.failed > 0 { ui.label(RichText::new(format!("{} failed", g.failed)).color(p.bad)).on_hover_text("The search could not run on these; the first reasons are in the log below"); }
+                if g.skipped > 0 { ui.label(RichText::new(format!("{} kept as you edited them", g.skipped)).color(p.warn)).on_hover_text("You changed these while the search was running, so its version was not used"); }
+            });
+            ui.label(RichText::new("Fixes go into the source as they are found. The version each one replaced is kept in edits/.").color(p.muted).small());
         }
         if let Some(Err(e)) = &g.finished {
             if !e.contains("cancelled") {
@@ -453,7 +462,7 @@ fn list(ui: &mut Ui, p: &Pal, base: u64, st: &mut RecompState, open: &mut Option
             let r = &d.rows[st.order[i]];
             let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), row_h), Sense::click());
             let on = sel == Some(r.rva);
-            if on { ui.painter().rect_filled(rect, CornerRadius::same(5), p.sel_bg); } else if resp.hovered() { ui.painter().rect_filled(rect, CornerRadius::same(5), p.hover_bg); }
+            if on { ui.painter().rect_filled(rect, p.r(5), p.sel_bg); } else if resp.hovered() { ui.painter().rect_filled(rect, p.r(5), p.hover_bg); }
             let x = |f: f32| rect.left() + 22.0 + (rect.width() - 22.0) * f;
             let y = rect.center().y;
             let stable = r.verdict() == Verdict::Stable;
@@ -470,8 +479,8 @@ fn list(ui: &mut Ui, p: &Pal, base: u64, st: &mut RecompState, open: &mut Option
                 // a thin similarity bar
                 let bw = (rect.width() - 22.0) * 0.08;
                 let br = egui::Rect::from_min_size(egui::pos2(x(0.72), y - 2.5), Vec2::new(bw, 5.0));
-                ui.painter().rect_filled(br, CornerRadius::same(2), p.raised);
-                ui.painter().rect_filled(egui::Rect::from_min_size(br.min, Vec2::new(bw * sim.clamp(0.0, 1.0), 5.0)), CornerRadius::same(2), if sim >= 0.999 { p.good } else if sim > 0.8 { p.typ } else { p.warn });
+                ui.painter().rect_filled(br, p.r(2), p.raised);
+                ui.painter().rect_filled(egui::Rect::from_min_size(br.min, Vec2::new(bw * sim.clamp(0.0, 1.0), 5.0)), p.r(2), if sim >= 0.999 { p.good } else if sim > 0.8 { p.typ } else { p.warn });
             }
             let (et, ec, _) = eq_text(r);
             if !et.is_empty() { ui.painter().text(egui::pos2(x(0.82), y), egui::Align2::LEFT_CENTER, et, small.clone(), ec.unwrap_or(p.muted)); }
@@ -521,6 +530,12 @@ fn detail(ui: &mut Ui, p: &Pal, base: u64, st: &mut RecompState, acts: &mut Vec<
             if !etip.is_empty() { ui.label(RichText::new(etip).color(p.muted).small()); }
         }
         if !r.why.is_empty() { ui.label(RichText::new(&r.why).color(p.muted).small()); }
+        if let Some(l) = &r.lib {
+            widgets::kv(ui, "Library", RichText::new(&l.lib).color(if l.exact { p.good } else { p.text }), 86.0);
+            widgets::kv(ui, "Source", RichText::new(format!("{}: {}", l.file, l.symbol)).monospace().size(12.0), 86.0);
+            if !l.also.is_empty() { ui.label(RichText::new(format!("Or, with the very same code: {}", l.also.join(", "))).color(p.muted).small()); }
+            ui.label(RichText::new(if l.exact { format!("{} gives exactly these bytes.", if l.built.starts_with("cl ") { format!("This file, built with {},", l.built) } else { "The library you gave".to_string() }) } else { "This is its place in the library, from what calls it, but the bytes differ.".to_string() }).color(p.muted).small());
+        }
         {   // the source file that is compiled (src/<group>.c): edit it there, or in the Visual Studio project
             ui.add_space(4.0);
             ui.horizontal(|ui| {
@@ -765,7 +780,7 @@ fn setup(ui: &mut Ui, b: &mut crate::settings::RecompBuild, tools: Option<&std::
                 ui.add(egui::TextEdit::singleline(&mut b.msvc_cl).hint_text(auto.map(|a| format!("found: {}", a.display())).unwrap_or_else(|| "path to cl.exe or a wine wrapper (cl.sh)".into())).desired_width(380.0));
                 ui.end_row();
                 ui.label(RichText::new("Toolset").color(p.muted));
-                ui.add(egui::TextEdit::singleline(&mut b.msvc_ver).hint_text("wrapper default (14.16 = VS 2017, 14.29 = VS 2019)").desired_width(380.0)).on_hover_text("Match the original's compiler for byte-exact results (Reach and Halo Wars: 14.16)");
+                ui.add(egui::TextEdit::singleline(&mut b.msvc_ver).hint_text("automatic: the original's (14.0 = VS 2015, 14.16 = VS 2017, 14.29 = VS 2019)").desired_width(380.0)).on_hover_text("Match the original's compiler for byte-exact results (Reach and Halo Wars: 14.16)");
                 ui.end_row();
                 ui.label(RichText::new("Flags").color(p.muted));
                 ui.add(egui::TextEdit::singleline(&mut b.msvc_flags).hint_text("empty = the emitted Makefile's calibrated flags (/O1 /Gy /Oi /fp:fast /GF /GS /Ob1 + per-region flags)").desired_width(380.0));
@@ -819,8 +834,8 @@ fn by_size(ui: &mut Ui, p: &Pal, rows: &[Row]) {
             let f = if total == 0 { 0.0 } else { stable as f32 / total as f32 };
             let (r, resp) = ui.allocate_exact_size(Vec2::new(w, 46.0), Sense::hover());
             let bar = egui::Rect::from_min_size(egui::pos2(r.left(), r.top() + 18.0), Vec2::new(w, 8.0));
-            ui.painter().rect_filled(bar, CornerRadius::same(4), p.raised);
-            ui.painter().rect_filled(egui::Rect::from_min_size(bar.min, Vec2::new(w * f, 8.0)), CornerRadius::same(4), p.good);
+            ui.painter().rect_filled(bar, p.r(4), p.raised);
+            ui.painter().rect_filled(egui::Rect::from_min_size(bar.min, Vec2::new(w * f, 8.0)), p.r(4), p.good);
             ui.painter().text(egui::pos2(r.left(), r.top() + 7.0), egui::Align2::LEFT_CENTER, format!("{:.0}%", f * 100.0), egui::FontId::new(13.0, medium()), if total == 0 { p.faint } else { p.text_strong });
             ui.painter().text(egui::pos2(r.left(), r.top() + 38.0), egui::Align2::LEFT_CENTER, label, egui::FontId::proportional(11.0), p.muted);
             resp.on_hover_text(format!("{label} bytes: {total} functions, {stable} stable ({exact} byte-exact)"));

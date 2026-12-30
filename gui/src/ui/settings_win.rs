@@ -52,6 +52,7 @@ pub fn settings(ctx: &Context, core: &mut Core, acts: &mut Vec<Action>) {
         });
         ui.add(egui::Slider::new(&mut s.font_size, 9.0..=30.0).text("Text size"));
         ui.checkbox(&mut s.high_contrast, "Increase contrast");
+        if ui.button("Themes, colours and corners...").clicked() { core.dialogs.look = true; }
         ui.separator();
         ui.label(RichText::new("Keys").strong());
         ui.horizontal(|ui| {

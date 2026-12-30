@@ -36,6 +36,13 @@ std::string ShiftCount(CPrinter& p, const EP& e, bool inArithmetic = false) {
     if (e->op == Op::Shl && (e->a[1]->op != Op::Const || e->a[1]->k >= 8)) return {};
     std::string left = ShiftCount(p, e->a[0], true), right = ShiftCount(p, e->a[1], true);
     if (left.empty() || right.empty()) return {};
+    // `lea ecx, [r8+0FFh]; shl r12, cl`: the byte count minus one, as the source had it. As `n + 255` the count is always past the
+    // width: undefined in C, and MSVC folds the shifted value to 0 (OpenSSL's BN_MONT window table: 8 bytes allocated for all of it)
+    if (e->op == Op::Add && e->a[1]->op == Op::Const && (e->a[1]->k & 0xFF) >= 0x40) {
+        const int c = (int)(int8_t)(uint8_t)e->a[1]->k;
+        const unsigned m = (unsigned)(c < 0 ? -c : c) & 63u;   // (both shift widths divide 64)
+        return m ? "(" + left + (c < 0 ? " - " : " + ") + std::to_string(m) + "U)" : left;
+    }
     const char* op = e->op == Op::Shl ? " << " : e->op == Op::Sub ? " - " : " + ";
     return "(" + left + op + right + ")";
 }
@@ -704,6 +711,7 @@ std::string CPrinter::exprP(const EP& e, int& prec, bool fl) {
     }
     case Op::Call: {
         std::string callee;
+        const bool dropped = voidCall; voidCall = false;   // this call's result is discarded -- not that of a call inside its target (`f(x)->run(x);`)
         const EP& t = A[0];
         int devirtArity = -1;                                   // >=0: devirtualized vtable call, keep this many args (incl. `this`)
         bool vcCall = false;                                    // an indirect call taking a whole xmm register: a __vectorcall pointer
@@ -719,7 +727,7 @@ std::string CPrinter::exprP(const EP& e, int& prec, bool fl) {
           if (callee.empty()) {
             // Hex-Rays style function-pointer cast: (*(RET (__fastcall **)(ARGS))addr)(...)
             ownProto = true;
-            std::string proto = std::string(voidCall ? "void" : e->ty == Ty::Float ? (e->size == 4 ? "float" : "double") : typeName(e->size, false)) + (dec.image().be ? " (*" : " (__fastcall *");
+            std::string proto = std::string(dropped ? "void" : e->ty == Ty::Float ? (e->size == 4 ? "float" : "double") : typeName(e->size, false)) + (dec.image().be ? " (*" : " (__fastcall *");
             std::string at;
             for (size_t i = 1; i < A.size(); ++i) {
                 if (i > 1) at += ", ";

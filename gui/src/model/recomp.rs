@@ -103,6 +103,31 @@ pub enum Verdict {
     Review,
 }
 
+/// A function's place in a library's published source.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LibSource {
+    /// "OpenSSL 1.0.2j"
+    pub lib: String,
+    pub file: String,
+    pub symbol: String,
+    /// Other functions of the library with the very same code: it could be any of them.
+    pub also: Vec<String>,
+    /// "cl 14.0 /O2 /Gs0"
+    pub built: String,
+    /// Compiling it gives the original's bytes (relocations aside). false: this is where it belongs, but the bytes differ.
+    pub exact: bool,
+}
+
+/// `<dir>/library/matches.jsonl`, by rva.
+pub fn library_matches(dir: &Path, image_base: u64) -> HashMap<u64, LibSource> {
+    let t = std::fs::read_to_string(dir.join("library").join("matches.jsonl")).unwrap_or_default();
+    t.lines().filter_map(|l| {
+        let v: Value = serde_json::from_str(l).ok()?;
+        let s = |k: &str| v[k].as_str().unwrap_or("").to_string();
+        Some((num(&v["va"])?.checked_sub(image_base)?, LibSource { lib: format!("{} {}", s("lib"), s("version")).trim().to_string(), file: s("file"), symbol: s("symbol"), also: v["also"].as_array().into_iter().flatten().filter_map(|x| x.as_str().map(String::from)).collect(), built: if s("toolset").is_empty() { "your built library".into() } else { format!("cl {} {}", s("toolset"), s("flags")) }, exact: v["exact"].as_bool().unwrap_or(false) }))
+    }).collect()
+}
+
 #[derive(Clone, Debug)]
 pub struct Row {
     pub rva: u64,
@@ -122,6 +147,8 @@ pub struct Row {
     pub c_hash: String,
     /// Why it was left out / kept as bytes / failed, when known.
     pub why: String,
+    /// The published library source this function was built from, when it was found (`tools/libmatch`).
+    pub lib: Option<Box<LibSource>>,
 }
 
 impl Row {
@@ -281,7 +308,7 @@ pub fn load(dir: &Path, rows_override: Option<&Path>, image_base: u64, names: &d
     let mut rows: HashMap<u64, Row> = HashMap::new();
     let mk = |rva: u64, names: &dyn Fn(u64) -> Option<(String, u64)>| {
         let (name, size) = names(rva).unwrap_or_else(|| (format!("sub_{:X}", image_base + rva), 0));
-        Row { rva, name, size, new_size: 0, auto: Auto::NotBuilt, sim: None, eq: None, grade: None, stale: false, c_hash: String::new(), why: String::new() }
+        Row { rva, name, size, new_size: 0, auto: Auto::NotBuilt, sim: None, eq: None, grade: None, stale: false, c_hash: String::new(), why: String::new(), lib: None }
     };
     if let Ok(t) = std::fs::read_to_string(dir.join("status.jsonl")) {
         for line in t.lines() {
@@ -381,6 +408,16 @@ pub fn load(dir: &Path, rows_override: Option<&Path>, image_base: u64, names: &d
         }
         None => notes.push("no byte comparison (rows.json) found: compile the folder and run tools/emit/bytecmp.py, or choose rows.json".into()),
     }
+    // the library source found for it: the same bytes from the code it was really built from
+    for (rva, lib) in library_matches(dir, image_base) {
+        let r = rows.entry(rva).or_insert_with(|| mk(rva, names));
+        if lib.exact {
+            r.auto = Auto::Exact;
+            r.sim = Some(1.0);
+            r.why = String::new();
+        }
+        r.lib = Some(Box::new(lib));
+    }
     // 5. the C each function has now (grades are tied to it)
     for r in rows.values_mut() {
         if let Ok(t) = std::fs::read_to_string(dir.join("fn").join(format!("{:08X}.c", r.rva))) {
@@ -464,7 +501,7 @@ mod tests {
     use super::*;
 
     fn row(rva: u64, auto: Auto) -> Row {
-        Row { rva, name: format!("f{rva:x}"), size: 10, new_size: 10, auto, sim: Some(0.5), eq: None, grade: None, stale: false, c_hash: "h".into(), why: String::new() }
+        Row { rva, name: format!("f{rva:x}"), size: 10, new_size: 10, auto, sim: Some(0.5), eq: None, grade: None, stale: false, lib: None, c_hash: "h".into(), why: String::new() }
     }
 
     #[test]
@@ -535,5 +572,23 @@ mod tests {
         assert_eq!(back[&0x2000].grade, Grade::NeedsFix);
         assert_eq!(back[&0x2000].note, "x");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A function found in a library's published source is byte-exact whatever its decompiled C does; one only located
+    /// there keeps its own result.
+    #[test]
+    fn library_source_counts() {
+        let d = std::env::temp_dir().join(format!("rm_lib_{}", std::process::id()));
+        std::fs::create_dir_all(d.join("library")).unwrap();
+        let row = |va: u64| serde_json::json!({"va": va, "name": "f", "orig": 40, "new": 44, "exact": false, "exact_reloc": false, "regs_only": false, "sim": 0.6});
+        std::fs::write(d.join("rows.json"), serde_json::json!([row(0x180001000), row(0x180002000), row(0x180003000)]).to_string()).unwrap();
+        let m = |va: &str, exact: bool| serde_json::json!({"va": va, "lib": "OpenSSL", "version": "1.0.2j", "file": "crypto/sha/sha1dgst.c", "symbol": "SHA1_Final", "size": 40, "toolset": "14.0", "flags": "/O2 /Gs0", "exact": exact}).to_string();
+        std::fs::write(d.join("library").join("matches.jsonl"), [m("0x180001000", true), m("0x180002000", false)].join("\n")).unwrap();
+        let names = |_: u64| None;
+        let rows = load(&d, None, 0x180000000, &names).unwrap().rows;
+        assert_eq!(rows.iter().map(|r| r.auto).collect::<Vec<_>>(), [Auto::Exact, Auto::Differs, Auto::Differs]);
+        assert_eq!(rows[0].lib.as_ref().unwrap().lib, "OpenSSL 1.0.2j");
+        assert_eq!(stats(&rows).bytes_stable, 40);
+        std::fs::remove_dir_all(&d).ok();
     }
 }

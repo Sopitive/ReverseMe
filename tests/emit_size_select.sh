@@ -261,15 +261,15 @@ for variant in ('inline', 'outlined', 'vectorcall'):
         assert row['behave'] == 'ok' and row['behave_cov'] == 100, (variant, row)
 PYTEST
 
-# The outlined implementation adds 32 nops. Both sides have the same limit.
-for limit in 1 24; do
+# The outlined implementation adds 32 nops. The rebuilt side may take twice the limit.
+for limit in 1 16; do
     cp outlined/rows.json "outlined/steps-$limit.json"
     RM_BEHAVE_STRICT=1 "$rm_bin" behavecmp select.dll tree outlined/obj --rows "outlined/steps-$limit.json" --all --seeds 4 --jobs 1 --max-steps "$limit"
 done
 python3 - <<'PY'
 import json
 from pathlib import Path
-for limit, verdict in [(1, 'uncheckable'), (24, 'differs')]:
+for limit, verdict in [(1, 'uncheckable'), (16, 'differs')]:
     row, = json.loads(Path(f'outlined/steps-{limit}.json').read_text())
     assert row['behave_max_steps'] == limit and row['behave'] == verdict, row
     assert 'step budget' in row['behave_why'], row

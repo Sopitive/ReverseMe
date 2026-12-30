@@ -49,6 +49,8 @@ pub struct AutoRun {
     /// The function it targets (None = a whole-module batch).
     pub rva: Option<u64>,
     pub quick: bool,
+    /// Matching library source (tools/libmatch), not a search.
+    pub library: bool,
 }
 
 impl Default for RecompState {
@@ -81,6 +83,12 @@ pub enum RecompAct {
     AutoFix(u64),
     /// Run autovar over every not-yet-matching function in the module (uses the byte-comparison rows.json).
     AutoFixAll { quick: bool },
+    /// Fetch and compile the published source of the libraries inside the module, and find their functions in it.
+    MatchLibraries,
+    /// Open the window that says where each library's source comes from.
+    LibrarySource,
+    /// Pick the user's own copy of a library: a folder, or (true) one .lib file.
+    ChooseLibSource(String, bool),
     /// Stop the autovar run.
     CancelAutoFix,
     /// Forget the finished autovar progress panel.
@@ -117,6 +125,33 @@ pub fn source_file_of(dir: &std::path::Path, rva: u64) -> Option<PathBuf> {
         }
     }
     None
+}
+
+/// Every function's emitted source file (`source_file_of` for a whole batch).
+pub fn source_files(dir: &std::path::Path) -> HashMap<u64, PathBuf> {
+    let Some(v) = std::fs::read_to_string(dir.join("groups.json")).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()) else { return HashMap::new() };
+    v.get("functions").and_then(|f| f.as_array()).into_iter().flatten().filter_map(|f| {
+        let rva = u64::from_str_radix(f.get("rva")?.as_str()?.trim_start_matches("0x"), 16).ok()?;
+        Some((rva, dir.join("src").join(format!("{}.c", f.get("group")?.as_str()?))))
+    }).collect()
+}
+
+impl RecompState {
+    /// Take the results a running auto-fix has produced since the last frame: the rows of the functions it changed move to
+    /// their new place, and with them every count and bar on the page.
+    pub fn take_auto_results(&mut self) {
+        let Some(fresh) = self.auto.as_ref().and_then(|a| a.shared.lock().ok().map(|mut g| std::mem::take(&mut g.results))) else { return };
+        if fresh.is_empty() { return; }
+        if let Slot::Ready(d) = &mut self.data {
+            for row in d.rows.iter_mut() {
+                let Some(r) = fresh.get(&row.rva).filter(|r| r.applied && r.safe_to_apply()) else { continue };   // (an older result still in place says nothing new)
+                (row.auto, row.why) = r.as_recheck().auto();
+                row.sim = if r.matched() { Some(1.0) } else { r.score.or(row.sim) };
+                self.dirty = true;
+            }
+        }
+        super::autovar::merge_results(&mut self.auto_results, fresh);
+    }
 }
 
 /// The solution `reverseme project` writes in a results folder, if there is one.
@@ -209,6 +244,9 @@ impl Core {
             }
             RecompAct::AutoFix(rva) => self.start_autovar(Some(rva), false),
             RecompAct::AutoFixAll { quick } => self.start_autovar(None, quick),
+            RecompAct::MatchLibraries => self.start_libmatch(),
+            RecompAct::LibrarySource => self.open_library_sources(),
+            RecompAct::ChooseLibSource(lib, file) => self.choose_library_source(&module, lib, file),
             RecompAct::CancelAutoFix => {
                 if let Some(l) = self.loaded() { if let Some(a) = &l.extra.recomp.auto { a.cancel.cancel(); } }
             }
@@ -341,6 +379,39 @@ impl Core {
         }
     }
 
+    /// Find the functions of public libraries by compiling those libraries' own source (tools/libmatch), then reload.
+    pub fn start_libmatch(&mut self) {
+        let Some(l) = self.loaded() else { return };
+        if l.extra.recomp.auto.as_ref().is_some_and(|a| a.shared.lock().map(|g| g.finished.is_none()).unwrap_or(false)) { return; }
+        let (module, image) = (l.md.name.clone(), l.md.path.clone());
+        let Some(tree) = l.extra.recomp.data.ready().map(|d| d.dir.clone()) else { return };
+        let before = l.extra.recomp.data.ready().map(|d| recomp::stats(&d.rows).exact).unwrap_or(0);
+        let jobs = self.settings.recompile_build.jobs.clamp(1, 16);
+        let found = self.jobs.be.as_ref().and_then(|b| super::recomp_run::find_tools(&b.env.exe)).and_then(|t| super::autovar::python(&t).map(|p| (p, t.join("libmatch").join("libmatch.py")))).filter(|(_, s)| s.is_file());
+        let Some((python, script)) = found else {
+            self.fail(RmError::new("library source", "this needs Python and the shipped tools/libmatch folder next to the reverseme executable"));
+            return;
+        };
+        let args = super::libsrc::match_args(&self.settings.library_sources, &module);
+        let shared: super::autovar::Shared = Default::default();
+        let (s2, m2) = (shared.clone(), module.clone());
+        let cancel = self.jobs.spawn(format!("Library source for {module}"), move |be, c| {
+            let mut cmd = std::process::Command::new(&python);
+            cmd.arg(&script).arg("--module").arg(&image).arg("--tree").arg(&tree).arg("-j").arg(jobs.to_string()).args(&args);
+            super::autovar::stream(&be.env, cmd, &s2, c).map_err(|e| RmError::new("library source", e))
+        }, move |core, r| {
+            if let Some(l) = core.module(&m2) {
+                if let Some(a) = &l.extra.recomp.auto { if let Ok(mut g) = a.shared.lock() { g.finished = Some(r.as_ref().map(|_| ()).map_err(|e| e.message.clone())); } }
+            }
+            match r {
+                Ok(()) => { core.toast(format!("Library source matched ({before} functions were byte-exact before)")); core.load_recomp(); }
+                Err(e) if e.message.contains("cancelled") => core.toast("Cancelled"),
+                Err(e) => core.fail(e),
+            }
+        });
+        if let Some(l) = self.loaded() { l.extra.recomp.auto = Some(AutoRun { shared, cancel, rva: None, quick: false, library: true }); }
+    }
+
     /// Run autovar's variant search: on one function (`Some(rva)`) or every not-yet-matching function (`None`, batch).
     /// Writes candidate C into `<folder>/autovar/`; the results are read back and shown per function.
     pub fn start_autovar(&mut self, rva: Option<u64>, quick: bool) {
@@ -376,9 +447,12 @@ impl Core {
             out_dir: tree.join(if quick { "autovar-quick" } else { "autovar" }),
             base,
             targets: rva.into_iter().collect(),
+            record: rows.clone(),
             rows: rva.is_none().then_some(rows).flatten(),
+            msvc_ver: super::recomp_run::built_toolset(&tree, &self.settings.recompile_build),
             budget_s: if rva.is_some() { 180 } else { 600 },
-            jobs: if rva.is_some() { 1 } else { 4 },
+            // (each worker is one cl at a time: as many as the build itself uses)
+            jobs: if rva.is_some() { 1 } else { self.settings.recompile_build.jobs.clamp(1, 16) as u32 },
             quick,
         };
         let shared: super::autovar::Shared = std::sync::Arc::new(std::sync::Mutex::new(super::autovar::Progress::default()));
@@ -390,6 +464,7 @@ impl Core {
         };
         let cancel = self.jobs.spawn(label, move |be, c| super::autovar::run(&be.env, &python, &script, &cfg, &s2, c).map_err(|e| RmError::new("auto-fix", e)), move |core, r| {
             if let Some(l) = core.module(&m2) {
+                l.extra.recomp.take_auto_results();
                 match &r {
                     Ok(map) => super::autovar::merge_results(&mut l.extra.recomp.auto_results, map.clone()),
                     Err(_) => {}
@@ -409,15 +484,15 @@ impl Core {
                 },
                 Ok(map) => {
                     let failed = map.values().filter(|f| !f.error.is_empty()).count();
-                    let better = map.values().filter(|f| f.error.is_empty() && f.improved()).count();
-                    core.toast(format!("Auto-fix finished: {} function(s), {better} improved{}", map.len(), if failed > 0 { format!(", {failed} failed") } else { String::new() }))
+                    let better = map.values().filter(|f| f.applied && f.safe_to_apply()).count();
+                    core.toast(format!("Auto-fix finished: {} function(s), {better} better versions in the source{}", map.len(), if failed > 0 { format!(", {failed} failed") } else { String::new() }))
                 }
                 Err(e) if e.cancelled || e.message.contains("cancelled") => core.toast("Auto-fix cancelled"),
                 Err(e) => core.fail(e),
             }
         });
         if let Some(l) = self.loaded() {
-            l.extra.recomp.auto = Some(AutoRun { shared, cancel, rva, quick });
+            l.extra.recomp.auto = Some(AutoRun { shared, cancel, rva, quick, library: false });
         }
     }
 
@@ -430,6 +505,9 @@ impl Core {
         let Some(d) = l.extra.recomp.data.ready() else { return };
         let dir = d.dir.clone();
         let rows_path = d.rows_path.clone();
+        let build = self.settings.recompile_build.clone();
+        let Some(l) = self.loaded() else { return };
+        let Some(d) = l.extra.recomp.data.ready() else { return };
         let (name, size, before) = d.rows.iter().find(|r| r.rva == rva).map(|r| (r.name.clone(), r.size, Some(r.auto))).unwrap_or_else(|| (format!("sub_{:X}", base + rva), 0, None));
         if !l.extra.recomp.rechecking.insert(rva) { return; }   // already running for it
         let va = base + rva;
@@ -443,7 +521,8 @@ impl Core {
             // a warm server keeps the original's analysis between rechecks (seconds per function); a one-shot run if it
             // cannot start or dies
             let limit = std::time::Duration::from_secs(900);
-            let out = match super::recomp1_srv::call(&be.env, &module, &args[2..], c, limit) {
+            let ver = super::recomp_run::built_toolset(&dir, &build);
+            let out = match super::recomp1_srv::call(&be.env, &module, &ver, &args[2..], c, limit) {
                 Ok(r) => crate::rm::proc::Output { stdout: r.stdout, stderr: r.stderr },
                 Err(e) if e.cancelled => return Err(e),
                 Err(_) => crate::rm::proc::run_code(&be.env, &args, c, limit, true)?.0,

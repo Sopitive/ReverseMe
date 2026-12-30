@@ -29,15 +29,18 @@ def cl_command(toolset):
         inc = [T + "/14.29/include", T + "/sdk/Include/ucrt", T + "/sdk/Include/um", T + "/sdk/Include/shared"]
         return ["clang-cl", "--target=x86_64-pc-windows-msvc", "-fms-compatibility-version=19.29", "-Wno-everything", "-fuse-ld=lld"] + \
                ["/imsvc" + i for i in inc]
-    sh = os.path.join(tools_dir(), "msvc", "cl_wine.sh")
-    cl = os.path.expanduser("~/tools/msvc/cl.sh")
-    return ["bash", sh]
+    if os.name == "nt":   # the toolset's own cl, else the one of the developer prompt this runs in
+        own = os.path.join(msvc_root(), toolset, "bin", "x64", "cl.exe")
+        return [own if os.path.isfile(own) else "cl.exe"]
+    return ["bash", os.path.join(tools_dir(), "msvc", "cl_wine.sh")]
 
 def cl_env(toolset):
     e = dict(os.environ)
     if toolset != "clang":
         e["RM_MSVC_VER"] = toolset
-        e["RM_MSVC_DIR"] = msvc_root()
+        T = e["RM_MSVC_DIR"] = msvc_root()
+        if os.name == "nt" and os.path.isfile(os.path.join(T, toolset, "bin", "x64", "cl.exe")):
+            e["INCLUDE"] = ";".join(os.path.join(T, *p) for p in ((toolset, "include"), ("sdk", "Include", "ucrt"), ("sdk", "Include", "um"), ("sdk", "Include", "shared")))
     return e
 
 def resolve_sources(rec, root):
@@ -63,10 +66,14 @@ def resolve_sources(rec, root):
         out = [n for n in out if not fnmatch.fnmatch(n, ex)]
     return out
 
+def rel(p, root):
+    try: return os.path.relpath(p, root)
+    except ValueError: return os.path.abspath(p)   # another drive
+
 def compile_all(rec, root, srcs, outdir, toolset, opt, extra, jobs, log, deps=None):
     objdir = os.path.join(outdir, "obj"); os.makedirs(objdir, exist_ok=True)
     flags = ["/nologo", "/c", "/" + opt] + rec.get("cflags", []) + extra
-    flags += ["/I" + os.path.relpath(os.path.join(root, i), root) for i in rec.get("includes", ["."])]
+    flags += ["/I" + rel(os.path.join(root, i), root) for i in rec.get("includes", ["."])]
     flags += ["/I" + os.path.relpath(os.path.join(d, i), root) for d, incs in (deps or []) for i in incs]
     flags += ["/D" + d for d in rec.get("defines", [])]
     bydir = {}
@@ -81,8 +88,8 @@ def compile_all(rec, root, srcs, outdir, toolset, opt, extra, jobs, log, deps=No
     failed, objs = [], {}
     def run(j):
         od, fs = j
-        cmd = cl_command(toolset) + flags + ["/Fo" + os.path.relpath(od, root) + "/"] + [f.replace("/", "\\") for f in fs]
-        r = subprocess.run(cmd, cwd=root, env=cl_env(toolset), capture_output=True, text=True)
+        cmd = cl_command(toolset) + flags + ["/Fo" + rel(od, root) + "/"] + [f.replace("/", "\\") for f in fs]
+        r = subprocess.run(cmd, cwd=root, env=cl_env(toolset), capture_output=True, text=True, errors="replace")
         return j, r
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, jobs)) as ex:
         for j, r in ex.map(run, jobs_l):

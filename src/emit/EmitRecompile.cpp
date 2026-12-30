@@ -514,12 +514,17 @@ int MsvcBuild(const BuildOpts& o) {
         for (auto& e : fs::directory_iterator(o.emit / "src")) {
             if (e.path().extension() != ".c") continue;
             std::string out; bool skipping = false;
-            for (auto line : Lines(ReadAll(e.path()))) {
+            const auto srcLines = Lines(ReadAll(e.path()));
+            std::set<std::string> aside;   // functions whose definition an edit keeps apart as <name>__rm (its own prototype): no `static` of that name exists
+            for (auto& l : srcLines)
+                if (l.compare(0, 8, "#define ") == 0) { size_t q = l.find(' ', 8); if (q != std::string::npos && l.substr(q + 1) == l.substr(8, q - 8) + "__rm") aside.insert(l.substr(8, q - 8)); }
+            for (auto line : srcLines) {
                 // a dropped function emitted `static`: its declaration goes back to a plain one (else C2129 in every caller)
                 const std::string st = "static __declspec(noinline) ";
                 if (line.compare(0, st.size(), st) == 0) {
                     size_t c = line.find("/* 0x");
-                    if (c != std::string::npos && dropped.count(strtoull(line.c_str() + c + 3, nullptr, 16))) line = line.substr(st.size());
+                    size_t q = line.find('(', st.size()), b = q == std::string::npos ? 0 : line.find_last_of(" *", q) + 1;
+                    if ((c != std::string::npos && dropped.count(strtoull(line.c_str() + c + 3, nullptr, 16))) || (q != std::string::npos && aside.count(line.substr(b, q - b)))) line = line.substr(st.size());
                 }
                 uint64_t va;
                 if (FnComment(line, va)) {
@@ -1251,7 +1256,10 @@ int RunRecomp1Verb(const std::string& pePath, const std::string& module, const s
                     if (!(isalpha((unsigned char)l[i]) || l[i] == '_')) continue;
                     size_t j = i; while (j < l.size() && (isalnum((unsigned char)l[j]) || l[j] == '_')) ++j;
                     size_t k = j; while (k < l.size() && l[k] == ' ') ++k;
-                    if (k < l.size() && l[k] == '(') { name = l.substr(i, j - i); break; }
+                    if (k < l.size() && l[k] == '(') {
+                        if (l.compare(i, j - i, "__declspec") == 0) { while (k < l.size() && l[k] != ')') ++k; i = k; continue; }   // __declspec(noreturn): not the name
+                        name = l.substr(i, j - i); break;
+                    }
                     i = j;
                 }
             }
@@ -1260,15 +1268,27 @@ int RunRecomp1Verb(const std::string& pePath, const std::string& module, const s
     }
     // the file's OTHER functions, declared: a static helper of the same grouped file is in no header (externs.h declares
     // only what other files call). `static` goes -- cl rejects a referenced static function this TU never defines (C2129)
+    // A function externs.h declares is left out: that declaration is the one every caller is compiled against, and a
+    // definition whose signature an auto-fix or a person changed (kept apart as <name>__rm) must not contradict it here.
     std::string fileDecls;
     {
-        bool other = false, inSig = false; std::string sig;
+        std::set<std::string> declared;
+        auto fnName = [](const std::string& l) {   // the identifier before the first `(`
+            size_t q = l.find('('); if (q == std::string::npos) return std::string();
+            while (q && l[q - 1] == ' ') --q;
+            size_t b = q; while (b && (isalnum((unsigned char)l[b - 1]) || l[b - 1] == '_')) --b;
+            return l.substr(b, q - b);
+        };
+        for (auto& l : Lines(ReadAll(emit / "externs.h"))) if (!l.empty() && l[0] != '/' && l[0] != '#' && l[0] != ' ' && l.find(';') != std::string::npos) { std::string n = fnName(l); if (!n.empty()) declared.insert(n); }
+        bool other = false, inSig = false; std::string sig, apart;
         for (auto& l : srcLines) {
             // a block boundary: the RM:fn marker, or (a tree without markers) the `/* 0x<VA>  [how] */` header
             uint64_t bv = 0;
             bool boundary = haveMarker ? l.compare(0, 9, "/* RM:fn ") == 0 : FnComment(l, bv);
-            if (boundary) { other = haveMarker ? l != mk : bv != va; inSig = false; sig.clear(); continue; }
+            if (boundary) { other = haveMarker ? l != mk : bv != va; inSig = false; sig.clear(); apart.clear(); continue; }
+            if (!apart.empty() && l[0] != ' ' && l.find(" " + apart + "(") != std::string::npos && l.back() == ';') { if (!declared.count(apart)) fileDecls += l + "\n"; apart.clear(); continue; }   // its original prototype, after the kept-apart definition
             if (!other) continue;
+            if (l.compare(0, 8, "#define ") == 0) { size_t e = l.find(' ', 8); if (e != std::string::npos && l.substr(e + 1) == l.substr(8, e - 8) + "__rm") apart = l.substr(8, e - 8); }
             if (!inSig) {
                 if (l.empty() || l[0] == ' ' || l[0] == '\t' || l[0] == '/' || l[0] == '#' || l[0] == '{' || l[0] == '}' || !l.compare(0, 6, "RM_GS(") || !l.compare(0, 9, "RM_PROBE(")) continue;
                 if (l.find('(') == std::string::npos) continue;
@@ -1278,7 +1298,7 @@ int RunRecomp1Verb(const std::string& pePath, const std::string& module, const s
                 std::string d = sig;
                 for (const char* kw : { "static ", "__declspec(noinline) " }) { size_t q; while ((q = d.find(kw)) != std::string::npos) d.erase(q, strlen(kw)); }
                 while (!d.empty() && (d.back() == '\n' || d.back() == ' ')) d.pop_back();
-                if (!d.empty()) fileDecls += d + ";\n";
+                if (!d.empty() && apart.empty() && !declared.count(fnName(d))) fileDecls += d + ";\n";
                 inSig = false; other = false; continue;
             }
             sig += l + "\n";
@@ -1293,7 +1313,7 @@ int RunRecomp1Verb(const std::string& pePath, const std::string& module, const s
         for (size_t i = 0; i < t.size();) {
             if ((isalpha((unsigned char)t[i]) || t[i] == '_') && (i == 0 || !(isalnum((unsigned char)t[i - 1]) || t[i - 1] == '_'))) {
                 size_t j = i; while (j < t.size() && (isalnum((unsigned char)t[j]) || t[j] == '_')) ++j;
-                std::string w = t.substr(i, j - i); o += w == name ? to : w; i = j;
+                std::string w = t.substr(i, j - i); o += w == name ? to : w == name + "__rm" ? to + "__rm" : w; i = j;
             } else o += t[i++];
         }
         return o;

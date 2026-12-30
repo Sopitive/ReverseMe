@@ -162,7 +162,7 @@ fn row(ui: &mut Ui, text: &str, note: &str, col: egui::Color32, mono: bool) -> e
     let p = pal(ui.ctx());
     let h = ui.spacing().interact_size.y;
     let (r, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), h), egui::Sense::click());
-    if resp.hovered() { ui.painter().rect_filled(r, egui::CornerRadius::same(5), p.hover_bg); }
+    if resp.hovered() { ui.painter().rect_filled(r, p.r(5), p.hover_bg); }
     let font = if mono { super::theme::mono(ui.ctx()) } else { egui::FontId::proportional(egui::TextStyle::Body.resolve(ui.style()).size - 0.5) };
     let note_w = if note.is_empty() { 0.0 } else { 110.0 };
     let col = if resp.hovered() { p.text_strong } else { col };
@@ -199,7 +199,7 @@ fn sdk_strip(ui: &mut Ui, l: &Loaded, acts: &mut Vec<Action>) {
     // where the code comes from: one stacked bar by share of code, then the libraries as chips
     super::widgets::section(ui, "Where the code comes from");
     let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 10.0), egui::Sense::hover());
-    ui.painter().rect_filled(rect, egui::CornerRadius::same(5), p.raised);
+    ui.painter().rect_filled(rect, p.r(5), p.raised);
     let mut x = rect.left();
     for s in &stats {
         let w = rect.width() * (s.pct_code / 100.0).clamp(0.0, 1.0);

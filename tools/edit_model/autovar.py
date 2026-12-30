@@ -8,6 +8,7 @@ matched gets worse, still behaves like the original), and repeat -- singles firs
 compiled without harm -- until the function matches or every combination for every piece has been tried.
 
 Variant families (each a text -> text transform):
+  args     an argument the original passes and the C does not (sized delete), or the other way round
   ret      this function's return type (every integer width / sign; byte returns also drop dc's `x & ~0xFF | c`)
   local    a local's or parameter's integer type
   callee   a called function's parameter type (applied to every call of it here)
@@ -21,12 +22,13 @@ Variant families (each a text -> text transform):
   fp-varargs restore Win64 floating-point variadic register pairs
   tail-scope end an out-parameter temporary before a tail call
   fence    restore a stack-based store fence
+  flags    compile the function for speed (/O2) when the module's flags are for size, and the other way round
   compare  vary the load order of a comparison between two pointer parameters
 
   autovar.py --module reach_tag_test.exe --tree <emit dir> 0x140A75880 ...
   autovar.py --module reach_tag_test.exe --tree <emit dir> --rows rows.json --max-insns 200 -j 6
 """
-import argparse, itertools, json, os, re, sys, time
+import argparse, glob, hashlib, itertools, json, os, re, subprocess, sys, time
 from concurrent.futures import ProcessPoolExecutor, as_completed
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -36,6 +38,11 @@ import localfix as lf
 INT_TYPES = ['char', 'unsigned __int8', '__int16', 'unsigned __int16', 'int', 'unsigned int', '__int64', 'unsigned __int64']
 INTISH = re.compile(r'^(?:(?:unsigned|signed)\s+)?(?:char|short|int|long|long long|__int8|__int16|__int32|__int64)$|^_(?:BYTE|WORD|DWORD|QWORD|BOOL\d)$')
 BATCH = 48
+ENGINE = 3   # raised when the search learns something new: --resume then tries again what an older search gave up on
+# edits that cannot change what the C does (how it is optimised, where a scope ends): the only ones a function gets whose behaviour
+# could not be shown to be the original's. `local v4 as char` cut a vtable pointer to a byte in one the check could not run
+HARMLESS = {'flags', 'scope', 'fence'}
+BEHAVES = {'differs': 0, 'uncheckable': 1, 'partial': 2, 'ok': 3}
 
 # ------------------------------------------------------------------------------------------------------- generators
 def sig_index(L):
@@ -48,7 +55,7 @@ def gen_ret(text, own):
     m = re.match(r'(.*?)(\s+(?:__fastcall|__cdecl|__stdcall)?\s*%s\s*\()' % re.escape(own), L[si]) if own else None
     if not m: return
     pre = m.group(1); keep = ''
-    mm = re.match(r'((?:RM_\w+\s+)*)(.*)$', pre)   # RM_NOGS / RM_GS(...) markers stay in front
+    mm = re.match(r'((?:RM_\w+\s+|extern "C"\s+)*)(.*)$', pre)   # RM_NOGS / RM_GS(...) markers stay in front
     keep, cur = mm.group(1), mm.group(2).strip()
     if cur == 'void' or cur.endswith('*') or cur in ('float', 'double'): return
     for t in INT_TYPES:
@@ -485,6 +492,230 @@ def prefer_speed(candidate):
     return '\n'.join(lines).rstrip('\n') + '\n#pragma optimize("", on)\n'
 
 
+def prefer_size(candidate):
+    return prefer_speed(candidate).replace('#pragma optimize("t", on)', '#pragma optimize("s", on)', 1)
+
+
+def other_optimization(a, text):
+    """The function under the optimisation goal its file is NOT built with. One image mixes both: every static library
+    keeps the flags it was built with, and a function built for speed repeats its epilogue, unrolls and aligns."""
+    return prefer_size(text) if a.speed_default else prefer_speed(text)
+
+
+def isolate(a, ext, original, text, own, own_file):
+    """A definition whose return or parameter types changed no longer agrees with its declaration in externs.h, and every
+    other caller is compiled against that: the whole file would be rejected (C2556 / C2668) and the function lost. Compile
+    it as <own>__rm and let the linker resolve <own> to it: same code, no caller sees the difference."""
+    lo, ln = original.split('\n'), text.split('\n'); so, sn = sig_index(lo), sig_index(ln)
+    if so is None or sn is None or lo[so] == ln[sn] or '#define %s ' % own in text: return text
+    # a helper private to its file: its callers see it as `static` and keep registers across it, which an alias cannot give
+    if re.search(r'\bstatic\b', lo[so]): return None
+    head = next((i for i, l in enumerate(ln) if i and not re.match(r'/\*.*\*/$|RM_PROBE\(|RM_EHA$|RM_GS_STRICT|RM_GS\([^)]*\)$', l)), sn)
+    ln[sn] = ('' if os.path.splitext(os.path.basename(own_file or ''))[0] in a.c_files else 'extern "C" ') + re.sub(r'\bstatic\s+', '', ln[sn])   # (externs.h declares <own> with C linkage; <own>__rm it does not know)
+    out = ln[:head] + ['#pragma comment(linker, "/alternatename:%s=%s__rm")' % (own, own), '#define %s %s__rm' % (own, own)]
+    out += '\n'.join(ln[head:]).rstrip('\n').split('\n') + ['#undef ' + own]
+    if not ext.by.get(own):   # only its own file calls it, and declared it by defining it
+        out.append(re.sub(r'\bstatic\s+|^(?:RM_\w+(?:\([^)]*\))?\s+)+', '', lo[so].rstrip()) + ';')
+    return '\n'.join(out) + '\n'
+
+
+CALL = re.compile(r'(?<![\w.>])([A-Za-z_]\w*)\s*(?=\()')
+ARG_REG = {'ecx': 0, 'rcx': 0, 'edx': 1, 'rdx': 1, 'dl': 1, 'r8d': 2, 'r8': 2, 'r9d': 3, 'r9': 3}
+NOT_CALLS = {'if', 'while', 'for', 'switch', 'return', 'sizeof', 'LODWORD', 'HIDWORD', 'LOBYTE', 'HIBYTE'}
+
+def gen_arg_count(text, h, lo, hi):
+    """The original loads an argument the C does not pass (`operator delete(p, size)`: `mov edx, 38h` before the call), or
+    does not load one the C passes (a trailing 0): call with that many arguments, through a cast of the function."""
+    miss = [m for l in h['listing'].split('\n') for m in [re.match(r'-.*?\bmov (edx|r8d|r9d), (0x[0-9a-f]+|\d+)\s*(?:;|$)', l.strip())] if m]
+    zero = [m for l in h['listing'].split('\n') for m in [re.match(r'-.*?\bxor (edx|r8d|r9d), \1\b', l.strip())] if m]
+    extra = any(re.match(r'\+.*?\bxor (edx|r8d|r9d), \1\b', l.strip()) for l in h['listing'].split('\n'))
+    if not (miss or zero or extra): return
+    L = text.split('\n')
+    for i in range(max(0, lo - 3), min(len(L), hi + 2)):
+        for m in CALL.finditer(L[i]):
+            if m[1] in NOT_CALLS or m[1].startswith('_') or not L[i].startswith(' '): continue
+            args, end = split_args(L[i], m.end())
+            if args is None: continue
+            args = [x.strip() for x in args if x.strip()]
+            def call(new, i=i, m=m, end=end, line=L[i]):
+                kinds = ', '.join('__int64' for _ in new) or 'void'
+                y = line[:m.start()] + '((__int64 (__fastcall *)(%s))%s)(%s)' % (kinds, m[1], ', '.join('(__int64)(%s)' % x for x in new)) + line[end + 1:]
+                return replace_lines(i, [line], [y])
+            for r, v in [(x[1], x[2]) for x in miss] + [(x[1], '0') for x in zero]:
+                if ARG_REG[r] == len(args): yield ('args', 'L%d pass %s to %s as argument %d' % (i + 1, v, m[1], len(args) + 1)), call(args + [v])
+            if extra:
+                k = len(args)
+                while k and re.fullmatch(r'(?:\([\w *]+\))?\(?0(?:i64|LL|u|U)?\)?', args[k - 1]):
+                    k -= 1
+                    yield ('args', 'L%d call %s with %d arguments' % (i + 1, m[1], k)), call(args[:k])
+
+def gen_return_same(text):
+    """`if ( p ) { ...; return p; } return 0;`: the original returns p on both paths (it is 0 there anyway)."""
+    L = text.split('\n')
+    names = set(re.findall(r'if \( (\w+) (?:!=|==) 0 \)', text))
+    for i, l in enumerate(L):
+        m = re.match(r'(\s*return )(\([^;]*\)\()?0\)?;$', l)
+        if not m: continue
+        for n in sorted(names):
+            same = next((x.strip() for x in L if re.match(r'\s*return (?:\([\w *]+\))?\(?%s\)?;$' % re.escape(n), x)), None)
+            if same: yield ('ret', 'L%d return %s for 0' % (i + 1, n)), replace_lines(i, [l], [re.match(r'\s*', l)[0] + same])
+
+
+def gen_one_exit(text):
+    """`if ( p ) { ...; return p; } return 0;` printed for a function with one exit: `if ( p ) { ... } return p;`, or with the
+    0 assigned (`else p = 0;`)."""
+    L = text.split('\n')
+    for i in range(3, len(L) - 1):
+        if not (re.match(r'\s*return (?:\([^;]*\)\()?0\)?;$', L[i]) and L[i - 1].strip() == '}'): continue
+        m = re.match(r'\s*return (?:\([\w *]+\))?\(?(\w+)\)?;$', L[i - 2])
+        if not m or m[1].isdigit(): continue
+        ind = re.match(r'\s*', L[i])[0]; ret = ind + L[i - 2].strip(); old = L[i - 2:i + 1]
+        yield ('exit', 'L%d one return of %s' % (i + 1, m[1])), replace_lines(i - 2, old, [L[i - 1], ret])
+        yield ('exit', 'L%d one return, %s = 0 otherwise' % (i + 1, m[1])), replace_lines(i - 2, old, [L[i - 1], ind + 'else %s = 0;' % m[1], ret])
+    for i in range(len(L) - 4):                            # and the other way: `if (c) v = A; else v = B; return v;` with two exits
+        a, b, z = (re.fullmatch(p, L[i + k]) for k, p in ((1, r'\s+(\w+) = (.*);'), (3, r'\s+(\w+) = (.*);'), (4, r'\s*return (?:\([\w *]+\))?\(?(\w+)\)?;')))
+        if L[i].strip().startswith('if (') and L[i + 2].strip() == 'else' and a and b and z and a[1] == b[1] == z[1]:
+            ind = re.match(r'\s*', L[i])[0]
+            yield ('exit', 'L%d return from both branches' % (i + 1)), replace_lines(i, L[i:i + 5], [L[i], '%s  return %s;' % (ind, a[2]), '%sreturn %s;' % (ind, b[2])])
+
+
+INDIRECT = re.compile(r'\(\*\((\w[\w ]*\**) \((?:__fastcall|__cdecl) \*\*\)\(([^()]*)\)\)')
+
+def statement_start(L, i):
+    """A line before which a declaration or statement may go: not the body of a brace-less if / else / loop."""
+    p = L[i - 1].strip() if i else ''
+    return L[i][:1] == ' ' and (p in ('{', '}', '') or p.endswith(';')) and not L[i].strip().startswith(('else', 'while', '}'))
+
+def gen_call_pointer(text, h, lo, hi):
+    """The original loads the function pointer before the arguments (`mov rax, [..]` ... `call rax`): fetch it first."""
+    if not re.search(r'^[-~]\s*L\d+\s+(?:call|jmp) r\w+\s*(?:$|\|)', h['listing'], re.M): return
+    L = text.split('\n')
+    for i in range(max(0, lo - 2), min(len(L), hi + 1)):
+        for m in INDIRECT.finditer(L[i]):
+            if not statement_start(L, i): continue
+            j, depth = m.end(), 1                          # the address expression, to the `)` that closes `(*`
+            while j < len(L[i]) and depth: depth += {'(': 1, ')': -1}.get(L[i][j], 0); j += 1
+            if depth or L[i][j:j + 1] != '(': continue
+            f = 'rm_fn_%d' % (i + 1); ind = re.match(r'\s*', L[i])[0]
+            if f in text: continue
+            load = '%s%s (__fastcall *%s)(%s) = %s;' % (ind, m[1], f, m[2], L[i][m.start() + 1:j - 1])
+            new = L[i][:m.start()] + f + L[i][j:]
+            yield ('callptr', 'L%d load the function pointer first' % (i + 1)), replace_lines(i, [L[i]], [load, new])
+            yield ('callptr', 'L%d load the function pointer first, kept apart' % (i + 1)), replace_lines(i, [L[i]], [load + ' _ReadWriteBarrier();', new])
+
+
+LOADED = re.compile(r'(\*\([\w ]+\*+\)\([^()]*\)|\*\([\w ]+\*+\)\w+|\*\w+|\b\w+(?:->\w+)*\[[^\[\]]+\]|\b\w+->\w+(?:\.\w+)*) (?:==|!=|<=|>=|<|>|&) ')
+
+def gen_loaded_first(text, h, lo, hi):
+    """The original loads a value into a register and then compares it, where the C compares it in memory."""
+    if not re.search(r'\|\s+(?:cmp|test) (?:byte|word|dword|qword) ptr \[', h['listing']): return
+    L = text.split('\n')
+    for i in range(max(0, lo - 2), min(len(L), hi + 1)):
+        for m in LOADED.finditer(L[i]):
+            v = 'rm_load_%d_%d' % (i + 1, m.start())
+            if v in text or not statement_start(L, i): continue
+            ind = re.match(r'\s*', L[i])[0]
+            yield ('load', 'L%d load %s before comparing' % (i + 1, m[1])), replace_lines(
+                i, [L[i]], ['%sauto %s = %s; _ReadWriteBarrier();' % (ind, v, m[1]), L[i][:m.start(1)] + v + L[i][m.end(1):]])
+
+
+LOOP_END = re.compile(r'^(\s*(?:for \( [^;]*; |(?:\} )?while \( ))(?:\(__int64\))?([A-Za-z_]\w*) != (?:\(__int64\))?([A-Za-z_]\w*)(?= &&|;| \))')
+
+def gen_loop_bound(text, win):
+    """A loop to an end address (`cmp rbx, rdi; jne`). cl counts the rounds first where it can (`(end - begin + 7) >> 3`), and
+    no other type of the two changes that; written as an exclusive or it leaves the compare alone."""
+    L = text.split('\n')
+    for i, l in enumerate(L):
+        m = LOOP_END.match(l)
+        if not m or l.strip() not in win: continue
+        yield ('loop', 'L%d end of the loop not counted' % (i + 1)), replace_lines(i, [l], ['%s((__int64)%s ^ (__int64)%s) != 0%s' % (m[1], m[2], m[3], l[m.end():])])
+
+
+def gen_narrow_param(text, own):
+    """A parameter narrower than the C says (`mov ebx, edx`, `movzx ebx, dl`). It is often only passed along by calls that do
+    not take it (dc sees the untouched register as an argument), so those stop passing it."""
+    L = text.split('\n'); si = sig_index(L)
+    if si is None: return
+    names = [re.search(r'(\w+)\s*$', x)[1] for x in re.search(r'\((.*)\)', L[si])[1].split(',') if re.search(r'\w+\s+\**\w+\s*$', x)] if '(' in L[si] else []
+    for n, (i, cur, kind) in decl_types(text).items():
+        if kind != 'param' or n not in names or not names.index(n): continue
+        k = names.index(n)
+        def drop(x, k=k, n=n):
+            X = x.split('\n')
+            for q in range(si + 1, len(X)):
+                for m in reversed(list(CALL.finditer(X[q]))):
+                    if m[1] in NOT_CALLS or m[1].startswith('_') or X[q][:1] != ' ': continue
+                    args, end = split_args(X[q], m.end())
+                    if not args or len(args) <= k or [y.strip() for y in args[k:]] != names[k:len(args)]: continue
+                    keep = [y.strip() for y in args[:k]]
+                    X[q] = X[q][:m.start()] + '((__int64 (__fastcall *)(%s))%s)(%s)' % (', '.join('__int64' for _ in keep), m[1], ', '.join('(__int64)(%s)' % y for y in keep)) + X[q][end + 1:]
+            return '\n'.join(X)
+        for t in ('int', 'unsigned int', 'char', 'unsigned __int8', 'bool', '__int64'):
+            def f(x, t=t, cur=cur, n=n, k=k):
+                y = drop(x).split('\n')
+                if t != cur: y[si] = re.sub(r'(?<=[(,])(\s*)%s(\s+)%s\b' % (re.escape(cur), n), r'\g<1>%s\g<2>%s' % (t, n), y[si])
+                y = '\n'.join(y)
+                return y if y != x else x
+            if t != cur or drop(text) != text: yield ('narrow', 'param %s as %s, not passed along' % (n, t)), f
+            if t != cur:
+                yield ('narrow', 'param %s as %s, for speed' % (n, t)), lambda x, f=f: prefer_speed(f(x))
+                yield ('narrow', 'param %s as %s, for size' % (n, t)), lambda x, f=f: prefer_size(f(x))
+
+
+def gen_cleanup_scope(text, h):
+    """C++ code whose unwinding state dc has no object for: `mov [rsp+20h], -2` at the top and a `nop` after a call mark a
+    scope that ends there. An object with an empty destructor around those statements gives the same state."""
+    if not re.search(r'^-\s*L\d+\s+(?:nop\b|mov qword ptr \[r[sb]p [+-] \w+\], (?:0xfffffffffffffffe|-2)\b)', h['listing'], re.M): return
+    L = text.split('\n'); si = sig_index(L)
+    if si is None: return
+    calls = [i for i in range(si + 2, len(L)) if re.match(r'\s+[^;]*[\w)]\(.*\);$', L[i]) and not L[i].strip().startswith(('else', 'while', 'if')) and not re.match(r'\s+(?:return|goto|case)\b|\s+__RM_', L[i])]
+    n = 'rm_scope_%d' % text.count('struct rm_scope_')
+    guard = 'struct %s { ~%s() { _ReadWriteBarrier(); } } %s_;' % (n, n, n)
+    for x, i in enumerate(calls[:12]):
+        ind = re.match(r'\s*', L[i])[0]
+        if not statement_start(L, i):                      # the body of an `if` without braces
+            yield ('scope', 'L%d in a C++ scope' % (i + 1)), replace_lines(i, [L[i]], [ind + '{ ' + guard, L[i], ind + '}'])
+            continue
+        for j in calls[x:x + 4]:
+            block = L[i:j + 1]
+            if any(re.match(r'\s*', y)[0] != ind or not y.rstrip().endswith(';') for y in block): break
+            yield ('scope', 'L%d-%d in a C++ scope' % (i + 1, j + 1)), replace_lines(i, block, [ind + '{ ' + guard, *block, ind + '}'])
+    for i in range(si + 2, len(L)):                        # the whole tail returns through it
+        m = re.match(r'(\s+)return (.*\w\)?\(.*\));$', L[i])
+        if m and statement_start(L, i): yield ('scope', 'L%d return in a C++ scope' % (i + 1)), replace_lines(i, [L[i]], ['%s{ %s return %s; }' % (m[1], guard, m[2])])
+
+
+def gen_cleanup_pointer(text, h):
+    """The same, for unwinding that needs a value: it is stored to the stack where it becomes known (`new T(..)`: the memory to
+    free when the constructor throws). An object holding that value from there on."""
+    if not re.search(r'^-\s*L\d+\s+mov qword ptr \[r[sb]p [+-] \w+\], r\w+\b', h['listing'], re.M) or not re.search(r'RM_EHA|rm_scope_', text): return
+    L = text.split('\n'); si = sig_index(L)
+    if si is None: return
+    n = 'rm_hold_%d' % text.count('struct rm_hold_')
+    hold = lambda v: '  struct %s { void *volatile p; ~%s() { _ReadWriteBarrier(); } } %s_ = { (void *)(%s) };' % (n, n, n, v)
+    for m in re.finditer(r'(\w+)\s*(?=[,)])', re.search(r'\((.*)\)', L[si])[0] if '(' in L[si] else ''):
+        body = si + 2
+        while body < len(L) and re.match(r'\s+[\w ]+[ *]+\w+(?:\[\w+\])*;$', L[body]): body += 1
+        if m[1] != 'void': yield ('scope', 'a C++ object holding %s' % m[1]), replace_lines(body, L[body:body + 1], [hold(m[1]), *L[body:body + 1]])
+    for i in range(si + 2, len(L) - 1):
+        m = re.match(r'  (\w+) = .*;$', L[i])
+        if m: yield ('scope', 'L%d a C++ object holding %s' % (i + 1, m[1])), replace_lines(i, [L[i]], [L[i], hold(m[1])])
+
+
+def gen_varargs(text, h):
+    """The original stores its register arguments at the top (`mov [rsp+18h], r8`): it takes `...`."""
+    homed = [int(x, 16) for x in re.findall(r'^-\s*L\d+\s+mov qword ptr \[rsp \+ (0x10|0x18|0x20)\], (?:rdx|r8|r9)\b', h['listing'], re.M)]
+    L = text.split('\n'); si = sig_index(L)
+    if si is None or 0x20 not in homed or '...' in L[si]: return
+    m = re.match(r'(.*?\w\()(.*)\)$', L[si])
+    if not m: return
+    ps = [x.strip() for x in m[2].split(',') if x.strip() and x.strip() != 'void']
+    for k in range(max(1, min(homed) // 8 - 1), min(4, len(ps) + 1)):
+        gone = [re.search(r'(\w+)$', x)[1] for x in ps[k:]]
+        if any(re.search(r'\b%s\b' % g, '\n'.join(L[si + 1:])) for g in gone): continue
+        yield ('varargs', 'takes ... after %d parameters' % k), replace_lines(si, [L[si]], [m[1] + ', '.join(ps[:k]) + ', ...)'])
+
+
 def gen_global(text, own):
     yield from gen_boolean_return(text)
     L = text.split('\n')
@@ -783,6 +1014,8 @@ def variants(text, h, ext, own):
     yield from gen_fp_varargs(text, h, lo, hi, ext, own)
     yield from gen_stack_float(text, h)
     yield from gen_tail_scope(text, h)
+    yield from gen_arg_count(text, h, lo, hi)
+    yield from gen_return_same(text)
     yield from gen_line_rules(text, lo, hi)
     yield from gen_store_order(text, lo, hi)
     yield from gen_store_shapes(text, lo, hi)
@@ -793,6 +1026,14 @@ def variants(text, h, ext, own):
     yield from gen_fence(text, h, lo, hi)
     yield from gen_clear_store(text, h)
     yield from gen_indexed_store(text, h, lo, hi)
+    yield from gen_one_exit(text)
+    yield from gen_call_pointer(text, h, lo, hi)
+    yield from gen_loaded_first(text, h, lo, hi)
+    yield from gen_narrow_param(text, own)
+    yield from gen_loop_bound(text, win)
+    yield from gen_cleanup_scope(text, h)
+    yield from gen_cleanup_pointer(text, h)
+    yield from gen_varargs(text, h)
 
 # ----------------------------------------------------------------------------------------------------------- search
 def compile_all(a, va, texts):
@@ -800,8 +1041,25 @@ def compile_all(a, va, texts):
     for i in range(0, len(texts), BATCH): out += lf.recomp(a.module, a.tree, va, texts[i:i + BATCH])
     return out
 
-def fix_one(a, va):
-    try: rec = fix_one_(a, va)
+def context_key(a):
+    """What a search result depends on besides the function's own C: the engine, the toolset and the tree's flags."""
+    try: make = open(os.path.join(a.tree, 'Makefile'), encoding='utf-8', errors='replace').read()
+    except OSError: make = ''
+    keep = [l for l in make.split('\n') if re.match(r'(?:MSVC_VER|MSVC_CL_BUILD|CFLAGS) \?=|obj/src/.*FILE_', l)]
+    return '%d|%s|%s' % (ENGINE, os.environ.get('RM_MSVC_VER', ''), '\n'.join(keep))
+
+def c_language_files(a):
+    """The source files (stems) the tree's Makefile compiles as C; everything else is C++."""
+    try: make = open(os.path.join(a.tree, 'Makefile'), encoding='utf-8', errors='replace').read()
+    except OSError: return set()
+    return set(re.findall(r'^obj/src/(.+)\.obj: FILE_LANG = .*(?:MSVC_LANG_C|/TC)', make, re.M))
+
+def text_key(a, text):
+    """The C a result belongs to (a definition's text; layout around it does not count)."""
+    return hashlib.sha1((a.context + '\0' + text.strip()).encode('latin1', 'replace')).hexdigest()[:16]
+
+def fix_one(a, va, behaved=None):
+    try: rec = fix_one_(a, va, behaved)
     except BaseException as e:   # one function's failure never ends the run
         print('0x%X FAILED %s: %s' % (va, type(e).__name__, str(e)[:200]), flush=True)
         rec = {'va': '0x%X' % va, 'name': '', 'start': None, 'best': None, 'compiled': 0, 'error': '%s: %s' % (type(e).__name__, str(e)[:200])}
@@ -813,7 +1071,7 @@ def fix_one(a, va):
     except OSError: pass
     return rec
 
-def fix_one_(a, va):
+def fix_one_(a, va, behaved=None):
     ext = lf.Externs(a.tree); ext.load_file(a.tree, va)
     text = lf.region_of(a.tree, va)
     own = next((m.group(1) for l in text.split('\n')[1:] for m in [re.search(r'\b([A-Za-z_]\w*)\s*\(', l)] if m and not l.startswith('RM_GS(')), '')
@@ -821,10 +1079,12 @@ def fix_one_(a, va):
     own = m.group(1) if m else own
     base = lf.recomp(a.module, a.tree, va, [text])[0]
     def score(result):
-        return {k: result[k] for k in ('verdict', 'edits', 'matching_bytes') if k in result}
+        return {k: result[k] for k in ('verdict', 'edits', 'matching_bytes', 'score') if k in result}
 
-    rec = {'va': '0x%X' % va, 'name': own, 'start': score(base), 'steps': [], 'compiled': 0}
+    rec = {'va': '0x%X' % va, 'name': own, 'start': score(base), 'steps': [], 'compiled': 0, 'key': text_key(a, text)}
     say = lambda s: print('0x%X %s' % (va, s), flush=True)
+    if base['verdict'] == 'compile-error':
+        rec['compile_error'] = (base.get('error') or '')[:400]; say('its C does not compile: %s' % rec['compile_error'])
     if base['verdict'] in lf.DONE or base['verdict'] == 'compile-error':
         rec['best'] = rec['start']; return rec
     quick = getattr(a, 'quick', False)
@@ -857,7 +1117,27 @@ def fix_one_(a, va):
     def rank(result):
         return (result['verdict'] not in lf.DONE, -result['matching_bytes'] if quick else result['edits'], result['edits'])
 
-    t0 = time.time(); skipped = set()
+    t0 = time.time(); skipped = set(); moved_since = False
+    trail = [(text, base, 0)]   # every state the search moved to, for the behaviour check at the end of a quick search
+    # loops cl would count first: a wrong optimisation goal can look better than such a loop does
+    t2 = text
+    for d, f in list(gen_loop_bound(text, text)): t2 = f(t2)
+    if t2 != text:
+        j = lf.recomp(a.module, a.tree, va, [t2])[0]; rec['compiled'] += 1
+        if j and j['verdict'] != 'compile-error' and (j['verdict'] in lf.DONE or (better_bytes(j, base) and j['edits'] < base['edits'])) and acceptable(t2, j):
+            say('  %s: %d edits' % (d[1], j['edits']))
+            rec['steps'].append({'piece': None, 'by': d[1], 'family': 'loop', 'edits': [base['edits'], j['edits']], 'tried': 1})
+            text, base = t2, j; trail.append((text, base, len(rec['steps'])))
+    # the optimisation goal first: under the wrong one no change of the C can match
+    if not re.search(r'^\s*#\s*pragma\s+optimize\b', text, re.M):
+        t2 = other_optimization(a, text)
+        if t2 != text:
+            j = lf.recomp(a.module, a.tree, va, [t2])[0]; rec['compiled'] += 1
+            if j and j['verdict'] != 'compile-error' and (j['verdict'] in lf.DONE or (better_bytes(j, base) if quick else j['edits'] < base['edits'])) and acceptable(t2, j):
+                by = 'built for size' if a.speed_default else 'built for speed'
+                rec['steps'].append({'piece': None, 'by': by, 'family': 'flags', 'edits': [base['edits'], j['edits']], 'tried': 1})
+                say('  %s: %d edits' % (by, j['edits']))
+                text, base = t2, j; trail.append((text, base, len(rec['steps'])))
     def global_pass(text, base):
         """every subset (up to 3) of the whole-function restructures; kept on a lower total + same behaviour"""
         gl = list(gen_global(text, own)) + list(gen_ifelse(text, 1, len(text.split('\n'))))
@@ -883,10 +1163,13 @@ def fix_one_(a, va):
         return text, base, False
     for _ in range(6):
         text, base, moved = global_pass(text, base)
+        if moved: trail.append((text, base, len(rec['steps'])))
         if not moved or base['verdict'] in lf.DONE: break
     while base['verdict'] not in lf.DONE:
         if time.time() - t0 > a.budget_s: say('  budget of %ds spent' % a.budget_s); rec['budget'] = True; break
         hs = [h for h in base.get('hunks', []) if h['listing'] not in skipped]
+        if not hs and skipped and moved_since and base['edits'] <= 6:   # nearly there: what could not be helped before may be now
+            skipped.clear(); moved_since = False; continue
         if not hs: break
         h = hs[0]
         vs = list(variants(text, h, ext, own))
@@ -920,12 +1203,38 @@ def fix_one_(a, va):
             rec['steps'].append({'piece': [h['lo'], h['hi']], 'by': d[1], 'family': d[0], 'edits': [base['edits'], j['edits']], 'tried': tried})
             say('  piece L%s-%s: %s -> %d edits (%d tried)' % (h['lo'], h['hi'], d[1], j['edits'], tried))
             text, base = t2, j
+            trail.append((text, base, len(rec['steps']))); moved_since = True
             if base['verdict'] not in lf.DONE:
-                text, base, _ = global_pass(text, base)
+                text, base, moved = global_pass(text, base)
+                if moved: trail.append((text, base, len(rec['steps'])))
         else:
             skipped.add(h['listing'])
             say('  piece L%s-%s: nothing of %d variants helped' % (h['lo'], h['hi'], tried))
+    # a quick search only looks at bytes, a full one lets a step of an untestable function through. Before the result may replace the C, it must behave at least as well as the C it
+    # replaces: step back to the last state that does (a byte-exact one needs no check)
+    if a.behave and text != original and base['verdict'] not in lf.DONE:
+        if behaved not in BEHAVES: behaved, _ = lf.behave(a.module, a.tree, va, original)
+        text, base = original, trail[0][1]
+        for t2, j, done in reversed(trail[1:]):
+            verdict, _ = lf.behave(a.module, a.tree, va, t2)
+            # (a registers-only difference counts as right by itself: what replaces it must be proven, not just partly run)
+            need = 'ok' if trail[0][1]['verdict'] == 'regs_only' and j['verdict'] != 'regs_only' else behaved
+            proven = verdict == 'ok' or all(s['family'] in HARMLESS for s in rec['steps'][:done])
+            if BEHAVES.get(verdict, 0) >= BEHAVES[need] and proven:
+                text, base, accepted_behavior = t2, j, verdict
+                break
+            rec['unsafe'] = rec.get('unsafe', 0) + 1
+        if text == original: say('  the byte gains changed what it does: kept the original C')
     rec['best'] = score(base)
+    if text != original:
+        apart = isolate(a, ext, original, text, own, lf.source_file_of(os.path.join(a.tree, 'manifest.jsonl'), va))
+        if apart is None:
+            text, rec['best'], rec['isolate'] = original, rec['start'], 'a file-private function keeps its signature'
+        elif apart != text:
+            j = lf.recomp(a.module, a.tree, va, [apart])[0]
+            if j and rank(j) == rank(base): text = apart
+            else: text, rec['best'], rec['isolate'] = original, rec['start'], (j or {}).get('error', 'different code')
+    rec['result_key'] = text_key(a, text)
     if accepted_behavior:
         rec['best']['behavior'] = accepted_behavior
     rec['quick'] = quick
@@ -936,8 +1245,13 @@ def fix_one_(a, va):
         with open(candidate_path + '.tmp', 'w', encoding='latin1', errors='replace') as candidate_file:
             candidate_file.write(text)
         os.replace(candidate_path + '.tmp', candidate_path)
-    elif os.path.exists(candidate_path):
-        os.unlink(candidate_path)
+    elif os.path.exists(candidate_path):   # no result of this run; when it is the C now in place, <VA>.applied.c goes on saying whose edit that is
+        with open(candidate_path, encoding='latin1') as kept: earlier = kept.read()
+        if split_region(earlier)[1].strip() == split_region(original)[1].strip(): os.replace(candidate_path, candidate_path[:-2] + '.applied.c')
+        else: os.unlink(candidate_path)
+    # what the search started from: whoever applies the result can tell that nobody edited the function meanwhile
+    with open(os.path.join(a.out_dir, '%X.start.c' % va), 'w', encoding='latin1', errors='replace') as start_file:
+        start_file.write(original)
     json.dump(rec, open(os.path.join(a.out_dir, '%X.json' % va), 'w'), indent=1)
     say('DONE %s/%d -> %s/%d, %d compiled, %ds' % (rec['start']['verdict'], rec['start']['edits'], base['verdict'], base['edits'], rec['compiled'], rec['seconds']))
     return rec
@@ -956,8 +1270,130 @@ def pick(cands, base, text, acceptable, rank, better_bytes):
     return None
 
 
-def completed_addresses(summary):
-    """Read checkpoints, dropping only an interrupted final write."""
+def sweep(a):
+    """Build the whole tree once under the other optimisation goal and compare it (seconds, against hours of one-function
+    compiles): which functions that alone fixes, and how close the others get. {va: row}, empty when the build fails."""
+    work = os.path.join(a.tree, 'build', 'sweep'); rows = os.path.join(work, 'rows.json')
+    flags = ' '.join({'/O1': '/O2', '/O2': '/O1'}.get(f, f) for f in a.cflags)
+    if flags == ' '.join(a.cflags): return {}
+    print('Trying %s on the whole module' % ('/O1' if a.speed_default else '/O2'), flush=True)
+    os.makedirs(work, exist_ok=True)
+    for cmd in ([lf.RM, 'msvcbuild', a.tree, work, '--jobs', str(max(a.j, 4)), '--flags', flags],
+                [lf.RM, 'bytecmp', a.module, a.tree, os.path.join(work, 'obj'), '--rows', rows]):
+        r = subprocess.run(cmd, capture_output=True, text=True, errors='replace')
+        if r.returncode:
+            print('  sweep skipped: %s' % (r.stderr.strip().split('\n')[-1][:200]), flush=True)
+            return {}
+    try: return {int(r['va']): r for r in json.load(open(rows))}
+    except (OSError, ValueError): return {}
+
+
+def compiler_made(a):
+    """Functions no source line stands for: C++ cleanup and catch code cut out of its function (from the unwind data)."""
+    r = subprocess.run([lf.RM, 'sdk', 'funclets', a.module, '--csv'], capture_output=True, text=True, errors='replace')
+    try: base = int(json.load(open(os.path.join(a.tree, 'meta.json')))['base'], 16)
+    except (OSError, ValueError, KeyError): return set()
+    out = set()
+    for l in r.stdout.split('\n')[1:]:
+        if re.match(r'0x[0-9A-Fa-f]+,', l): out.add(base + int(l.split(',')[0], 16))
+    return out
+
+
+def repair(a):
+    """An earlier version changed the signature of file-private functions too, and the compiler then rejects their whole file.
+    Put back the C each one had (edits/<RVA>.base.c)."""
+    try: base = int(json.load(open(os.path.join(a.tree, 'meta.json')))['base'], 16)
+    except (OSError, ValueError, KeyError): return
+    for kept in glob.glob(os.path.join(a.tree, 'edits', '*.base.c')):
+        edit = kept[:-7] + '.c'
+        try: now, before = (open(p, encoding='latin1', newline='').read() for p in (edit, kept))
+        except OSError: continue
+        if not return_type_only(now, before): continue
+        va = base + int(os.path.basename(edit)[:-2], 16)
+        path = os.path.join(a.tree, lf.source_file_of(os.path.join(a.tree, 'manifest.jsonl'), va) or '')
+        src = open(path, encoding='latin1', newline='').read() if os.path.isfile(path) else ''
+        if src.count(now.strip()) != 1: continue
+        with open(path + '.tmp', 'w', encoding='latin1', newline='') as f: f.write(src.replace(now.strip(), before.strip()))
+        os.replace(path + '.tmp', path); os.replace(edit, edit[:-2] + '.old.c'); os.remove(kept)
+        print('0x%X: put back its earlier C (its new return type contradicts its declaration)' % va, flush=True)
+    for path in glob.glob(os.path.join(a.tree, 'src', '*.c')):
+        text = new = open(path, encoding='latin1', newline='').read()
+        for name in re.findall(r'^#define (\w+) \1__rm$', text, re.M):
+            if not re.search(r'^static [^;{}\n]*\b%s\(' % name, text, re.M): continue
+            apart = re.search(r'^(?:#pragma optimize\("\w", on\)\n)?#pragma comment\(linker, "/alternatename:%s=%s__rm"\)\n(?:.*\n)*?#undef %s\n(?:[^\n]*\b%s\([^\n]*;\n)?' % ((name,) * 4), new, re.M)
+            va = apart and [int(x, 16) for x in re.findall(r'^/\* RM:fn 0x([0-9A-F]+) \*/$', new[:apart.start()], re.M)][-1:]
+            if not va: continue
+            kept = os.path.join(a.tree, 'edits', '%08X' % (va[0] - base))
+            try: old = open(kept + '.base.c', encoding='latin1', newline='').read()
+            except OSError: continue
+            new = new[:apart.start()] + old.rstrip('\n') + '\n' + new[apart.end():]
+            with open(kept + '.c', 'w', encoding='latin1', newline='') as f: f.write(old)
+            print('0x%X: put back its earlier C (a file-private function keeps its signature)' % va[0], flush=True)
+        if new != text:
+            with open(path + '.tmp', 'w', encoding='latin1', newline='') as f: f.write(new)
+            os.replace(path + '.tmp', path)
+
+
+ANNOTATION = re.compile(r'/\* .*\*/$|RM_PROBE\(|RM_EHA$|RM_GS\(|RM_GS_STRICT_ON$')
+
+def return_type_only(edit, before):
+    """The edit changes nothing but the return type: every other file declares the old one, and C++ rejects the definition."""
+    e, b = edit.strip().split('\n'), before.strip().split('\n')
+    sig = re.compile(r'^(.*?)\b(__fastcall|__cdecl|__stdcall|__vectorcall)\b(.*)$')
+    m, n = sig.match(e[0]), sig.match(b[0])
+    return bool(m and n and m.group(1) != n.group(1) and m.group(3) == n.group(3) and e[1:] == b[1:])
+
+
+def split_region(text):
+    """(annotation lines, definition, what follows it) of a function's region -- the emitter's own rule (EmitWrite.cpp DefinitionOf)."""
+    ls = text.split('\n'); i = 0
+    while i < len(ls) and ANNOTATION.match(ls[i]): i += 1
+    j = next((k for k in range(i, len(ls)) if ls[k] == 'RM_GS_STRICT_OFF'), len(ls))
+    return ls[:i], '\n'.join(ls[i:j]), ls[j:]
+
+
+def unproven(a, va):
+    """Did a search put more into this function than edits that cannot change what it does?"""
+    for d in ('autovar', 'autovar-quick'):
+        try: steps = json.load(open(os.path.join(a.tree, d, '%X.json' % va))).get('steps') or []
+        except (OSError, ValueError, AttributeError): continue
+        if any(s.get('family') not in HARMLESS for s in steps): return True
+    return False
+
+
+def undo_wrong(a, rows):
+    """Earlier results that do not do what the original does (the behaviour check has become stricter since): put back the C each
+    started from. Only what auto-fix itself wrote: an edit a person made or changed stays. Returns the functions to search again."""
+    try: base = int(json.load(open(os.path.join(a.tree, 'meta.json')))['base'], 16)
+    except (OSError, ValueError, KeyError): return set()
+    read = lambda p: open(p, encoding='latin1', newline='').read()
+    undone = set()
+    for r in rows:
+        if r.get('exact_reloc') or r.get('exact') or r.get('regs_only') or r.get('behave') not in BEHAVES or r['behave'] == 'ok': continue
+        va = int(r['va'])
+        if r['behave'] != 'differs' and not unproven(a, va): continue
+        edit = os.path.join(a.tree, 'edits', '%08X' % (va - base))
+        try: now, before = read(edit + '.c'), read(edit + '.base.c')
+        except OSError: continue
+        mine = False
+        for d, name in ((d, n) for d in ('autovar', 'autovar-quick') for n in ('%X.c', '%X.applied.c')):
+            try: mine = mine or split_region(read(os.path.join(a.tree, d, name % va)))[1].strip() == now.strip()
+            except OSError: pass
+        path = os.path.join(a.tree, lf.source_file_of(os.path.join(a.tree, 'manifest.jsonl'), va) or '')
+        if not mine or not os.path.isfile(path): continue
+        src = read(path)
+        if src.count(now.strip()) != 1: continue
+        with open(path + '.tmp', 'w', encoding='latin1', newline='') as f: f.write(src.replace(now.strip(), before.strip()))
+        os.replace(path + '.tmp', path)
+        os.replace(edit + '.c', edit + '.old.c'); os.remove(edit + '.base.c')
+        undone.add(va)
+    if undone: print('%d earlier results do not behave like the original: put back the C they started from' % len(undone), flush=True)
+    return undone
+
+
+def completed_addresses(summary, current=None):
+    """Read checkpoints, dropping only an interrupted final write. With `current` (va -> key of its C now) a function is
+    done only if that C is what the search started from or what it ended with."""
     done = set()
     with open(summary, 'rb+') as history:
         while True:
@@ -976,12 +1412,22 @@ def completed_addresses(summary):
                 history.truncate()
                 break
             if not record.get('error') and record.get('start'):
-                done.add(int(record['va'], 16))
+                va = int(record['va'], 16)
+                if (record.get('best') or {}).get('verdict') == 'compile-error':   # nothing was searched
+                    done.discard(va)
+                elif current is None or (record.get('key') and current(va) in (record['key'], record.get('result_key'))):
+                    done.add(va)
+                else:
+                    done.discard(va)
             if not line.endswith(b'\n'):
                 history.write(b'\n')
                 break
     return done
 
+
+def stop_workers():
+    import multiprocessing
+    for p in multiprocessing.active_children(): p.kill()
 
 def main():
     ap = argparse.ArgumentParser()
@@ -993,17 +1439,31 @@ def main():
     ap.add_argument('--no-pairs', dest='pairs', action='store_false'); ap.add_argument('--pair-pool', type=int, default=24)
     ap.add_argument('--max-pairs', type=int, default=200)
     ap.add_argument('--no-behave', dest='behave', action='store_false'); ap.add_argument('--out-dir')
-    ap.add_argument('--quick', action='store_true', help='search all nonexact compiled rows without behavior checks, keeping only byte-score gains')
+    ap.add_argument('--quick', action='store_true', help='search all nonexact compiled rows by bytes alone, and check behavior once, on the result')
     ap.add_argument('--vas-file', help='a file of addresses (whitespace separated)')
     ap.add_argument('--resume', action='store_true', help='skip functions already in <out-dir>/summary.jsonl')
     ap.add_argument('--budget-s', type=int, default=600, help='stop searching a function after this many seconds (default 600)')
     a = ap.parse_args()
     a.tree = os.path.abspath(os.path.expanduser(a.tree))
     a.out_dir = a.out_dir or os.path.join(a.tree, 'autovar-quick' if a.quick else 'autovar')
-    vas = [int(v, 0) for v in a.vas]
+    make = os.path.join(a.tree, 'Makefile')
+    try: a.cflags = next((l[10:].split() for l in open(make, encoding='utf-8', errors='replace') if l.startswith('CFLAGS ?= ')), [])
+    except OSError: a.cflags = []
+    a.speed_default = '/O2' in a.cflags
+    a.c_files = c_language_files(a)
+    a.context = context_key(a)
+    if a.quick: repair(a)
+    vas = [int(v, 0) for v in a.vas]; behaved = {}; library = set(); undone = set()
+    try:   # functions whose published source already gives the original's bytes (tools/libmatch): nothing left to search
+        for l in open(os.path.join(a.tree, 'library', 'matches.jsonl')):
+            m = json.loads(l)
+            if m.get('exact'): library.add(int(m['va'], 16))
+    except OSError: pass
     if a.rows:
+        if a.quick: undone = undo_wrong(a, json.load(open(a.rows)))
         for r in json.load(open(a.rows)):
-            if r.get('exact_reloc') or r.get('exact') or not (r.get('ni_orig') or 0):
+            behaved[int(r['va'])] = None if int(r['va']) in undone else r.get('behave')
+            if r.get('exact_reloc') or r.get('exact') or not (r.get('ni_orig') or 0) or int(r['va']) in library:
                 continue
             if a.quick or (r.get('behave') in ('ok', 'partial') and (r.get('sim') or 0) >= a.min_sim
                            and r['ni_orig'] <= a.max_insns):
@@ -1013,22 +1473,41 @@ def main():
     vas = list(dict.fromkeys(vas))
     summary = os.path.join(a.out_dir, 'summary.jsonl')
     if a.resume and os.path.exists(summary):
-        done_ = completed_addresses(summary)
-        vas = [v for v in vas if v not in done_]
+        def current(va):
+            try: return text_key(a, lf.region_of(a.tree, va))
+            except BaseException: return None
+        done_ = completed_addresses(summary, current)
+        vas = [v for v in vas if v not in done_ or v in undone]
     if a.limit: vas = vas[:a.limit]
     print('%d functions' % len(vas), flush=True)
+    if a.rows and len(vas) >= 200:
+        # likely wins first: what the other optimisation goal alone fixes, then the closest and smallest
+        made = compiler_made(a); other = sweep(a); mine = {int(r['va']): r for r in json.load(open(a.rows))}
+        def order(va):
+            o, m = other.get(va, {}), mine.get(va, {})
+            sim = max(o.get('sim') or 0, m.get('sim') or 0)
+            # last: what only the compiler itself writes, C++ cleanup code and `this` adjusting jumps
+            settled = m.get('sim') == 1 and m.get('ni_orig') == m.get('ni_new') and (m.get('ni_orig') or 0) <= 4 and m.get('orig') != m.get('new')
+            settled = settled or (m.get('ni_orig') or 9) <= 2 or va in made
+            return (settled, not o.get('exact_reloc'), round((1 - sim) * (m.get('ni_orig') or 0)), m.get('ni_orig') or 0)
+        vas.sort(key=order)
     os.makedirs(a.out_dir, exist_ok=True)
     with open(summary, 'a') as log:
+        tally = {'done': 0, 'failed': 0}
         def done(rec):
-            record = json.dumps({k: rec.get(k) for k in ('va', 'name', 'start', 'best', 'compiled', 'seconds', 'steps', 'error')})
+            tally['done'] += 1; tally['failed'] += bool(rec.get('error'))
+            if tally['done'] == tally['failed'] == 24:   # nothing works: say why now, not after thousands of functions
+                print('stopped: the first 24 functions all failed: %s' % rec['error'], file=sys.stderr, flush=True)
+                stop_workers(); os._exit(1)
+            record = json.dumps({k: rec.get(k) for k in ('va', 'name', 'start', 'best', 'compiled', 'seconds', 'steps', 'error', 'key', 'result_key', 'unsafe')})
             log.write(record + '\n')
             log.flush()
             print('[autovar-result] ' + record, flush=True)
         if a.j <= 1:
-            for v in vas: done(fix_one(a, v))
+            for v in vas: done(fix_one(a, v, behaved.get(v)))
         else:
             with ProcessPoolExecutor(a.j) as ex:
-                pending = [ex.submit(fix_one, a, va) for va in vas]
+                pending = [ex.submit(fix_one, a, va, behaved.get(va)) for va in vas]
                 for future in as_completed(pending):
                     done(future.result())
 

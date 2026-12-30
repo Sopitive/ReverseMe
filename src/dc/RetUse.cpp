@@ -344,6 +344,13 @@ struct Mod {
                 }
             }
             if (k) callDefs[root].push_back({ at + d.size, k });
+            // through a pointer in data (`call [malloc_ex_func]`): what this code does with the result it does with the result of the
+            // function the pointer starts with
+            if (d.slot != 0xFFFFFFFFu && !im.iat.count(d.slot) && im.valid(d.slot, 8)) {
+                const Section* sec = im.sectionOf(d.slot);
+                const uint32_t fr = sec && !sec->exec() ? im.vaToRva(im.u64(d.slot)) : 0xFFFFFFFFu;
+                if (fr != 0xFFFFFFFFu && isEntry(fr)) sites.push_back({ root, fr, at + d.size });
+            }
         }
         if ((d.k == IK::Call || d.k == IK::Jmp) && d.target != 0xFFFFFFFFu && im.isExec(d.target)) {
             if (d.k == IK::Call) {

@@ -252,3 +252,24 @@ fn group_by_library_clusters_the_main_list_and_collapsing_hides_only_its_rows() 
     assert_eq!(l.list.grouped.len(), total_before - 9, "collapsing openssl hides its 9 rows but keeps its header");
     assert!(l.list.grouped.iter().any(|it| matches!(it, GroupRow::Header { lib: 1, count: 9, .. })), "the header still reports the full count");
 }
+
+/// Recompile > Library source: a copy given for a library is what the match is told, and it survives closing the window.
+#[test]
+fn library_sources_are_chosen_per_library() {
+    use crate::app::libsrc::{match_args, LibWin};
+    let mut h = harness();
+    let module = h.core.loaded().unwrap().md.name.clone();
+    let run = |sdk: &str, members: u64, version: &str| crate::app::extra::SdkRun { sdk: sdk.into(), kind: "sdk".into(), members, bytes: 500, runs: vec![], verdict: "embedded".into(), seeds: 3, version: version.into(), version_evidence: String::new(), version_ref_dir: String::new() };
+    h.core.loaded().unwrap().extra.sdk.runs = Slot::Ready(vec![run("openssl", 9290, "1.0.2j (confirmed)"), run("havok", 3051, "unknown"), run("fmod", 1865, "unknown")]);
+    let dir = std::env::temp_dir().to_string_lossy().into_owned();
+    h.core.settings.library_sources = vec![crate::settings::LibSource { module: "another.dll".into(), lib: "havok".into(), path: dir.clone(), flags: "/O2 /GS-".into(), off: false }];
+    h.core.dialogs.library_sources = Some(LibWin { published: vec![("openssl".into(), "1.0.2".into())], add: String::new() });
+    for _ in 0..3 { h.frame(); }
+    if let Some(d) = std::env::var_os("RM_SHOT_DIR") { h.shot(std::path::Path::new(&d), "library-source"); }
+    assert!(h.core.dialogs.library_sources.is_some());
+    assert!(match_args(&h.core.settings.library_sources, &module).is_empty(), "nothing is written down before a match");
+    h.click_text("Match");
+    h.frame();
+    assert_eq!(match_args(&h.core.settings.library_sources, &module), ["--own".to_string(), format!("havok={dir}"), "--flags".into(), "havok=/O2 /GS-".into()]);
+    assert!(h.core.dialogs.library_sources.is_none(), "it closes and the progress shows in the tab");
+}

@@ -21,6 +21,8 @@ pub struct Harness {
     pub modifiers: egui::Modifiers,
     /// Text the app asked the clipboard to hold, most recent last.
     pub copied: Vec<String>,
+    /// Every text of the last frame and where it is.
+    pub texts: Vec<(String, egui::Rect)>,
 }
 
 impl Harness {
@@ -30,7 +32,7 @@ impl Harness {
         crate::ui::theme::install_fonts(&ctx);
         let (tx, rx) = channel();
         let core = Core::new(settings, cfg_dir, tx, ctx.clone());
-        Harness { ctx, core, rx, mem: Default::default(), raster: Raster::new(size.0, size.1, egui::Color32::BLACK), size, t0: Instant::now(), pending: vec![], modifiers: egui::Modifiers::NONE, copied: vec![] }
+        Harness { ctx, core, rx, mem: Default::default(), raster: Raster::new(size.0, size.1, egui::Color32::BLACK), size, t0: Instant::now(), pending: vec![], modifiers: egui::Modifiers::NONE, copied: vec![], texts: vec![] }
     }
 
     pub fn frame(&mut self) {
@@ -50,6 +52,15 @@ impl Harness {
             }
         }
         self.raster.apply_textures(&out.textures_delta);
+        fn texts(s: &egui::Shape, v: &mut Vec<(String, egui::Rect)>) {
+            match s {
+                egui::Shape::Text(t) => v.push((t.galley.text().to_string(), t.visual_bounding_rect())),
+                egui::Shape::Vec(x) => x.iter().for_each(|s| texts(s, v)),
+                _ => {}
+            }
+        }
+        self.texts.clear();
+        for s in &out.shapes { texts(&s.shape, &mut self.texts); }
         let prims = self.ctx.tessellate(out.shapes, 1.0);
         let bg = self.ctx.style().visuals.panel_fill;
         self.raster.clear(bg);

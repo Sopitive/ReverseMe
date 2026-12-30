@@ -1,6 +1,7 @@
 //! The visual system: colour tokens (light / dark / follow system), fonts, widget styling, and the
 //! zoomable code font. Every surface, border and accent in the UI comes from `Pal`, so the two themes
 //! stay consistent and custom-painted widgets (ui/widgets.rs) match egui's own.
+use super::look::mix;
 use crate::model::lex::Kind;
 use crate::settings::{Settings, ThemeChoice};
 use egui::{Color32, Context, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Shadow, Stroke, TextStyle};
@@ -9,6 +10,9 @@ use std::sync::Arc;
 #[derive(Clone, Copy)]
 pub struct Pal {
     pub dark: bool,
+    /// Corners: 0 square, 1 as designed (`r()`). And the gap between panels.
+    pub round: f32,
+    pub gap: f32,
     // ---- code (syntax) colours
     pub keyword: Color32,
     pub typ: Color32,
@@ -54,14 +58,14 @@ pub struct Pal {
     pub link2: Color32,
 }
 
+/// The palette `apply` worked out; before the first one, the standard one.
 pub fn pal(ctx: &Context) -> Pal {
-    let dark = ctx.style().visuals.dark_mode;
-    let contrast = ctx.data(|d| d.get_temp::<bool>(egui::Id::new("rm-contrast"))).unwrap_or(false);
-    palette(dark, contrast)
+    ctx.data(|d| d.get_temp::<Pal>(egui::Id::new("rm-pal"))).unwrap_or_else(|| pal_for(ctx.style().visuals.dark_mode))
 }
 
-fn palette(dark: bool, contrast: bool) -> Pal {
-    let mut p = pal_for(dark);
+fn palette(dark: bool, s: &Settings) -> Pal {
+    let mut p = s.look.palette(s.look.name(dark), dark);
+    let contrast = s.high_contrast;
     if contrast {
         let (bg, panel, strong, text, muted, edge) = if dark {
             (Color32::BLACK, c(9,12,17), Color32::WHITE, c(246,248,252), c(197,207,224), c(112,130,154))
@@ -88,7 +92,7 @@ fn ca(r: u8, g: u8, b: u8, a: u8) -> Color32 {
 pub fn pal_for(dark: bool) -> Pal {
     if dark {
         Pal {
-            dark,
+            dark, round: 1.0, gap: 6.0,
             keyword: c(198, 146, 233),
             typ: c(86, 200, 182),
             local: c(152, 205, 255),
@@ -126,7 +130,7 @@ pub fn pal_for(dark: bool) -> Pal {
         }
     } else {
         Pal {
-            dark,
+            dark, round: 1.0, gap: 6.0,
             keyword: c(150, 40, 190),
             typ: c(20, 120, 140),
             local: c(24, 52, 140),
@@ -166,6 +170,10 @@ pub fn pal_for(dark: bool) -> Pal {
 }
 
 impl Pal {
+    /// A corner radius, as round as the user wants them.
+    pub fn r(&self, n: u8) -> CornerRadius { CornerRadius::same(self.r8(n)) }
+    pub fn r8(&self, n: u8) -> u8 { (n as f32 * self.round).round() as u8 }
+
     pub fn kind(&self, k: Kind) -> Color32 {
         match k {
             Kind::Keyword => self.keyword,
@@ -218,19 +226,19 @@ pub fn char_w(ctx: &Context, font: &FontId) -> f32 {
 
 fn visuals(p: &Pal) -> egui::Visuals {
     let mut v = if p.dark { egui::Visuals::dark() } else { egui::Visuals::light() };
-    let r4 = CornerRadius::same(4);
-    let r6 = CornerRadius::same(6);
+    let r4 = p.r(4);
+    let r6 = p.r(6);
     v.panel_fill = p.panel;
     v.window_fill = p.surface;
     v.extreme_bg_color = if p.dark { p.bg } else { p.surface }; // text edits, scroll tracks
-    v.faint_bg_color = if p.dark { c(27, 30, 37) } else { c(243, 245, 248) }; // striped rows
+    v.faint_bg_color = mix(p.panel, p.text, 0.016); // striped rows
     v.code_bg_color = p.raised;
     v.hyperlink_color = p.accent;
     v.warn_fg_color = p.warn;
     v.error_fg_color = p.bad;
     v.window_stroke = Stroke::new(1.0, p.border);
-    v.window_corner_radius = CornerRadius::same(10);
-    v.menu_corner_radius = CornerRadius::same(8);
+    v.window_corner_radius = p.r(10);
+    v.menu_corner_radius = p.r(8);
     v.window_shadow = Shadow { offset: [0, 8], blur: 24, spread: 0, color: Color32::from_black_alpha(if p.dark { 110 } else { 40 }) };
     v.popup_shadow = Shadow { offset: [0, 4], blur: 14, spread: 0, color: Color32::from_black_alpha(if p.dark { 100 } else { 34 }) };
     v.selection.bg_fill = p.sel_bg;
@@ -255,14 +263,14 @@ fn visuals(p: &Pal) -> egui::Visuals {
     w.inactive.corner_radius = r6;
     w.inactive.expansion = 0.0;
     // hovered
-    w.hovered.bg_fill = if p.dark { c(50, 57, 69) } else { c(222, 227, 236) };
+    w.hovered.bg_fill = mix(p.raised, p.text, 0.065);
     w.hovered.weak_bg_fill = w.hovered.bg_fill;
     w.hovered.bg_stroke = Stroke::new(1.0, p.border_strong);
     w.hovered.fg_stroke = Stroke::new(1.0, p.text_strong);
     w.hovered.corner_radius = r6;
     w.hovered.expansion = 0.0;
     // pressed / dragged
-    w.active.bg_fill = if p.dark { c(58, 66, 80) } else { c(210, 216, 228) };
+    w.active.bg_fill = mix(p.raised, p.text, 0.12);
     w.active.weak_bg_fill = w.active.bg_fill;
     w.active.bg_stroke = Stroke::new(1.0, p.accent);
     w.active.fg_stroke = Stroke::new(1.0, p.text_strong);
@@ -294,13 +302,18 @@ pub fn apply(ctx: &Context, s: &Settings) {
     let z = s.font_size.clamp(8.0, 32.0);
     // Visuals and spacing only change with the theme or the text size; rebuilding them every frame is wasted work.
     let key = egui::Id::new("rm-style-key");
-    let want = (dark, (z * 10.0) as i32, s.high_contrast);
-    if ctx.data(|d| d.get_temp::<(bool, i32, bool)>(key)) == Some(want) {
+    let want = {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        (dark, (z * 10.0) as i32, s.high_contrast, &s.look).hash(&mut h);
+        h.finish()
+    };
+    if ctx.data(|d| d.get_temp::<u64>(key)) == Some(want) {
         return;
     }
     ctx.data_mut(|d| d.insert_temp(key, want));
-    ctx.data_mut(|d| d.insert_temp(egui::Id::new("rm-contrast"), s.high_contrast));
-    let p = palette(dark, s.high_contrast);
+    let p = palette(dark, s);
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new("rm-pal"), p));
     ctx.set_visuals(visuals(&p));
     ctx.style_mut(|st| {
         st.text_styles.insert(TextStyle::Body, FontId::proportional(z + 0.5));
@@ -308,9 +321,9 @@ pub fn apply(ctx: &Context, s: &Settings) {
         st.text_styles.insert(TextStyle::Small, FontId::proportional(z - 1.5));
         st.text_styles.insert(TextStyle::Heading, FontId::new(z + 8.0, medium()));
         st.text_styles.insert(TextStyle::Monospace, FontId::monospace(z));
-        st.spacing.item_spacing = egui::vec2(8.0, 5.0);
-        st.spacing.button_padding = egui::vec2(10.0, 4.0);
-        st.spacing.interact_size.y = (z + 12.0).max(22.0);
+        st.spacing.item_spacing = if s.look.compact { egui::vec2(6.0, 2.0) } else { egui::vec2(8.0, 5.0) };
+        st.spacing.button_padding = if s.look.compact { egui::vec2(7.0, 2.0) } else { egui::vec2(10.0, 4.0) };
+        st.spacing.interact_size.y = if s.look.compact { (z + 7.0).max(18.0) } else { (z + 12.0).max(22.0) };
         st.spacing.menu_margin = egui::Margin::same(6);
         st.spacing.window_margin = egui::Margin::same(14);
         st.spacing.indent = 16.0;

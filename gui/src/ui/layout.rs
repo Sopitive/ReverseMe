@@ -77,6 +77,8 @@ pub fn draw(ctx: &Context, core: &mut Core, mem: &mut UiMem) {
     dialogs::about(ctx, core);
     super::copy_dialog::show(ctx, core, &mut acts);
     settings_win::settings(ctx, core, &mut acts);
+    super::look_win::show(ctx, core);
+    super::libsrc_win::show(ctx, core, &mut acts);
     settings_win::locate(ctx, core, &mut acts);
     palette::show(ctx, core, &mut acts);
     palette::reader(ctx, core);
@@ -275,6 +277,7 @@ fn menu(ctx: &Context, core: &mut Core, mem: &mut UiMem, acts: &mut Vec<Action>)
                     }
                     core.settings_dirty = true;
                 }
+                if ui.button("Appearance...").on_hover_text("Themes, colours, corners and spacing").clicked() { core.dialogs.look = true; ui.close_menu(); }
                 ui.checkbox(&mut mem.workspace.focus, "Focus mode   F11");
                 if ui.add_enabled(!core.settings.layout.is_empty(), egui::Button::new("Reset window layout")).on_hover_text("Panels and tabs back to where they were at first. Drag a tab to move it; right-click it for more").clicked() { core.settings.layout.clear(); core.settings_dirty = true; mem.docks.reset(); ui.close_menu(); }
             });
@@ -302,6 +305,10 @@ fn menu(ctx: &Context, core: &mut Core, mem: &mut UiMem, acts: &mut Vec<Action>)
             });
             ui.menu_button("Help", |ui| {
                 if ui.button("Help and shortcuts   F1").clicked() { acts.push(Action::ShowHelp("shortcuts".into())); ui.close_menu(); }
+                if cfg!(target_os = "linux") && ui.button("Add to the app menu").on_hover_text("Puts ReverseMe and its icon in your desktop's menu and taskbar, for you only. Reopen the window to see it there.").clicked() {
+                    add_to_menu(core);
+                    ui.close_menu();
+                }
                 if ui.button("About").clicked() { core.dialogs.about = true; ui.close_menu(); }
             });
             }
@@ -323,7 +330,7 @@ pub(super) fn search_field(ui: &mut egui::Ui, acts: &mut Vec<Action>) {
     let (r, resp) = ui.allocate_exact_size(size, egui::Sense::click());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Search everywhere"));
     let fill = if resp.hovered() { p.hover_bg } else { p.surface };
-    ui.painter().rect(r, egui::CornerRadius::same(6), fill, egui::Stroke::new(if resp.has_focus() {2.0_f32} else {1.0_f32}, if resp.has_focus() { p.accent } else if resp.hovered() { p.border_strong } else { p.border }), egui::StrokeKind::Inside);
+    ui.painter().rect(r, p.r(6), fill, egui::Stroke::new(if resp.has_focus() {2.0_f32} else {1.0_f32}, if resp.has_focus() { p.accent } else if resp.hovered() { p.border_strong } else { p.border }), egui::StrokeKind::Inside);
     let fs = egui::TextStyle::Body.resolve(ui.style()).size - 1.0;
     super::widgets::paint_icon(ui.painter(), egui::Rect::from_center_size(egui::pos2(r.left() + 16.0, r.center().y), egui::vec2(18.0, 18.0)), super::widgets::Icon::Search, p.muted);
     ui.painter().text(egui::pos2(r.left() + 30.0, r.center().y), egui::Align2::LEFT_CENTER, if r.width() < 48. + 14. * fs { "Search" } else { "Search everything\u{2026}" }, egui::FontId::proportional(fs), p.muted);
@@ -492,6 +499,11 @@ fn panel_boxes(ui: &mut egui::Ui, s: &mut crate::settings::Settings) -> bool {
     ch | ui.checkbox(&mut s.show_bottom, "Console").changed()
 }
 
+pub fn add_to_menu(core: &mut Core) {
+    let (text, bad) = match crate::appicon::add_to_menu() { Ok(()) => ("ReverseMe is in the app menu. The taskbar icon shows from the next start.".to_string(), false), Err(e) => (format!("Not added to the app menu: {e}"), true) };
+    core.toasts.push(crate::app::core::Toast { text, at: std::time::Instant::now(), bad });
+}
+
 fn pane_title(l: &crate::app::core::Loaded, t: Pane) -> String {
     match t {
         Pane::Functions => "Functions".into(),
@@ -520,26 +532,39 @@ fn pane_title(l: &crate::app::core::Loaded, t: Pane) -> String {
     }
 }
 
+/// What shows between the panels: a little darker than they are.
+fn gap_color(p: &super::theme::Pal) -> egui::Color32 {
+    if p.gap < 2.0 { return p.border; }
+    let k = if p.dark { 0.62 } else { 0.93 };
+    let f = |x: u8| (x as f32 * k).round() as u8;
+    egui::Color32::from_rgb(f(p.bg.r()), f(p.bg.g()), f(p.bg.b()))
+}
+
 fn dock_style(ctx: &Context, p: &super::theme::Pal) -> egui_dock::Style {
     let mut s = egui_dock::Style::from_egui(&ctx.style());
     s.tab_bar.bg_fill = p.panel;
     s.tab_bar.hline_color = p.border;
     s.tab_bar.height = (ctx.style().text_styles[&egui::TextStyle::Body].size + 14.0).round();
-    s.tab_bar.corner_radius = egui::CornerRadius::ZERO;
+    // side by side without a gap, panels are square: they share a line
+    let round = if p.gap < 2.0 { 0 } else { p.r8(8) };
+    let top = egui::CornerRadius { nw: round, ne: round, sw: 0, se: 0 };
+    s.tab_bar.corner_radius = top;
+    s.dock_area_padding = Some(egui::Margin::same(if p.gap < 2.0 { 0 } else { p.gap as i8 }));
     let t = &mut s.tab;
     for (x, bg, fg) in [(&mut t.active, p.surface, p.text), (&mut t.inactive, p.panel, p.muted), (&mut t.focused, p.surface, p.accent), (&mut t.hovered, p.hover_bg, p.text),
                         (&mut t.active_with_kb_focus, p.surface, p.text), (&mut t.inactive_with_kb_focus, p.panel, p.text), (&mut t.focused_with_kb_focus, p.surface, p.accent)] {
-        x.bg_fill = bg; x.text_color = fg; x.outline_color = p.border; x.corner_radius = egui::CornerRadius::ZERO;
+        x.bg_fill = bg; x.text_color = fg; x.outline_color = p.border; x.corner_radius = top;
     }
     t.tab_body.bg_fill = p.bg;
     t.tab_body.stroke = egui::Stroke::NONE;
-    t.tab_body.corner_radius = egui::CornerRadius::ZERO;
+    t.tab_body.corner_radius = egui::CornerRadius { nw: 0, ne: 0, sw: round, se: round };
     t.tab_body.inner_margin = egui::Margin::same(6);
-    s.separator.width = 1.0;
-    s.separator.extra_interact_width = 6.0;
-    s.separator.color_idle = p.border;
+    s.separator.width = p.gap;
+    s.separator.extra_interact_width = (8.0 - p.gap).max(2.0);
+    s.separator.color_idle = gap_color(p);
     s.separator.color_hovered = p.border_strong;
     s.separator.color_dragged = p.accent;
+    s.overlay.hovered_leaf_highlight.corner_radius = p.r(8);
     s.overlay.selection_color = p.accent.gamma_multiply(0.35);
     s
 }
@@ -574,7 +599,7 @@ fn main_panes(ctx: &Context, core: &mut Core, mem: &mut UiMem, acts: &mut Vec<Ac
     let name = l.md.name.clone();
     let area = ctx.available_rect();
     let share = |v: f32, whole: f32| (v / whole.max(1.0)).clamp(0.1, 0.45);
-    let shares = super::dock::Shares { left: share(core.settings.left_width, area.width()), right: share(core.settings.right_width, area.width()), bottom: share(core.settings.bottom_height, area.height()) };
+    let shares = super::dock::Shares { left: share(core.settings.left_width + 12.0, area.width()), right: share(core.settings.right_width, area.width()), bottom: share(core.settings.bottom_height, area.height()) };
     let dock = mem.docks.of(&name);
     dock.sync(&l.tabs, l.tabs.get(l.active).copied(), panels, shares);
     if let Some((new, old)) = l.beside.take() { dock.place_beside(new, old); }
@@ -596,10 +621,13 @@ fn main_panes(ctx: &Context, core: &mut Core, mem: &mut UiMem, acts: &mut Vec<Ac
 
     let p = pal(ctx);
     let mut v = Viewer { l, hexed: &mut core.hexed, settings: &mut core.settings, comment_buf: &mut mem.comment_buf, console_server: &mut mem.console_server, log: &mut core.log, server_log, tools: tools.as_deref(), focus_filter, acts, moves: vec![] };
-    egui::CentralPanel::default().frame(egui::Frame::new().fill(p.bg)).show(ctx, |ui| {
+    egui::CentralPanel::default().frame(egui::Frame::new().fill(gap_color(&p))).show(ctx, |ui| {
         egui_dock::DockArea::new(&mut dock.state).id(egui::Id::new(("dock", &name))).style(dock_style(ctx, &p))
             .show_leaf_close_all_buttons(false).show_leaf_collapse_buttons(false).show_secondary_button_hint(false).secondary_button_on_modifier(false).secondary_button_context_menu(false)
             .window_bounds(area).show_inside(ui, &mut v);
+        if p.gap >= 2.0 { for n in dock.state.main_surface().iter() {
+            if let egui_dock::Node::Leaf { rect, .. } = n { ui.painter().rect_stroke(*rect, p.r(8), egui::Stroke::new(1.0, p.border), egui::StrokeKind::Inside); }
+        } }
     });
     let moves = std::mem::take(&mut v.moves);
     let moved = !moves.is_empty();

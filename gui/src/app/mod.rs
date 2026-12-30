@@ -33,6 +33,7 @@ pub mod languages;
 pub mod lib_apply;
 pub mod lib_state;
 pub mod libs;
+pub mod libsrc;
 pub mod link;
 pub mod misc;
 pub mod nav;

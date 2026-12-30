@@ -216,6 +216,7 @@ struct ParamInfo { int slot = 0; bool isFloat = false; uint8_t size = 8; int var
     // (`mov edx, [rcx]`), and a narrower prototype made the rebuilt caller pass `(char)x`.
     bool cNarrow = false;  // ... except where the callers themselves write only that many bits (`mov dl, 1`: CallersSetArgNarrow)
     uint16_t extent = 0;   // a pointer parameter: the function (and what it passes it to) reads / writes only [p, p + extent) (0 = unknown; PtrParams.cpp InferParamExtents)
+    bool readOnly = false; // ... and only reads there (set with a known extent)
     uint8_t cw() const { return !isFloat && size < 4 && !cNarrow ? 4 : size; }
 };
 

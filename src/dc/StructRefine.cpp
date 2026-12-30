@@ -8,6 +8,7 @@
 #include "dc/Struct.h"
 #include "dc/Passes.h"
 #include <functional>
+#include <map>
 
 namespace dc {
 
@@ -612,8 +613,12 @@ const Stmt* LastStmt(const Node& n, int* idx) {
     for (int i = (int)st.size() - 1; i >= 0; --i) if (st[i].k != SK::Nop) { if (idx) *idx = i; return &st[i]; }
     return nullptr;
 }
-void MakeFors(Node& n) {
-    for (auto& k : n.kids) MakeFors(k);
+// (a block printed in two places -- a shared `p += 2` before the loop, copied into another switch arm that then jumps to the
+//  loop's head -- keeps its statements in both: the header takes them out of the block by number, and the other copy lost its
+//  assignment. Expat's UTF-16 scanner jumped into the loop without the step)
+void CountBlocks(const Node& n, std::map<int, int>& c) { if (n.k == NK::Block) ++c[n.block]; for (auto& k : n.kids) CountBlocks(k, c); }
+void MakeFors(Node& n, const std::map<int, int>& shown) {
+    for (auto& k : n.kids) MakeFors(k, shown);
     if (n.k != NK::Seq) return;
     for (size_t i = 1; i < n.kids.size(); ++i) {
         Node& w = n.kids[i];
@@ -628,6 +633,7 @@ void MakeFors(Node& n) {
         bool rd = false;
         ForEachVar(step->val, [&](int v) { if (WebOf(v) == wv) rd = true; });
         if (!rd) continue;
+        if (shown.at(n.kids[i - 1].block) > 1 || shown.at(w.kids[0].kids.back().block) > 1) continue;
         w.k = NK::For;
         w.aux = { n.kids[i - 1].block, ii, w.kids[0].kids.back().block, si };
     }
@@ -683,7 +689,7 @@ void RefineAst(const Function& fn, Node& root, const std::vector<char>& gotoTarg
     }
     Flatten(root);
     if (fn.foldTailReturn) { FoldTailReturn(const_cast<Function&>(fn), root); Flatten(root); }
-    if (!getenv("REVERSEME_DC_NOFOR")) MakeFors(root);
+    if (!getenv("REVERSEME_DC_NOFOR")) { std::map<int, int> shown; CountBlocks(root, shown); MakeFors(root, shown); }
     if (getenv("REVERSEME_DC_SHAPES")) DbgShapes(fn, root);
 }
 
