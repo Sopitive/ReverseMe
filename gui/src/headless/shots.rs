@@ -238,7 +238,7 @@ pub fn run(out: &std::path::Path, module: &str, func: &str, exe: &str) -> i32 {
 
 /// A results folder for the module on screen: every function decompiled, a tenth of each kind of build result, two grades and
 /// one behaviour difference -- enough to draw every part of the Recompile tab.
-fn recompile_fixture(dir: &std::path::Path, md: &crate::model::ModuleData) -> std::io::Result<()> {
+pub(super) fn recompile_fixture(dir: &std::path::Path, md: &crate::model::ModuleData) -> std::io::Result<()> {
     std::fs::create_dir_all(dir.join("fn"))?;
     let (mut status, mut rows, mut compile, mut blobs, mut equiv) = (String::new(), vec![], String::new(), vec![], String::new());
     let mut grades = serde_json::Map::new();

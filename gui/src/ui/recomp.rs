@@ -56,8 +56,17 @@ pub fn fn_row(ui: &mut Ui, st: &RecompState, rva: u64, acts: &mut Vec<Action>) {
     });
 }
 
+/// The list and the details never get less height than this: on a small window, or under open messages, the page scrolls instead.
+const MIN_BODY_H: f32 = 360.0;
+
 pub fn show(ui: &mut Ui, l: &mut Loaded, has_src: bool, build: &mut crate::settings::RecompBuild, tools: Option<&std::path::Path>, acts: &mut Vec<Action>) {
+    let view_h = ui.available_height();
+    egui::ScrollArea::vertical().id_salt("recomp-page").auto_shrink([false, false]).show(ui, |ui| page(ui, view_h, l, has_src, build, tools, acts));
+}
+
+fn page(ui: &mut Ui, view_h: f32, l: &mut Loaded, has_src: bool, build: &mut crate::settings::RecompBuild, tools: Option<&std::path::Path>, acts: &mut Vec<Action>) {
     let p = pal(ui.ctx());
+    let top = ui.cursor().top();
     let st = &mut l.extra.recomp;
     st.take_auto_results();
     let running = run_panel(ui, &l.extra.recomp, acts);
@@ -182,16 +191,17 @@ pub fn show(ui: &mut Ui, l: &mut Loaded, has_src: bool, build: &mut crate::setti
     });
     ui.add_space(4.0);
     // ---- list + detail
+    let body_h = (view_h - (ui.cursor().top() - top) - 4.0).max(MIN_BODY_H);
     let detail_w = 340.0_f32.min(ui.available_width() * 0.4);
     let mut open: Option<u64> = None;
     ui.horizontal_top(|ui| {
         let list_w = ui.available_width() - detail_w - 10.0 - 4.0 * ui.spacing().item_spacing.x;
-        ui.allocate_ui_with_layout(Vec2::new(list_w, ui.available_height()), egui::Layout::top_down(egui::Align::Min), |ui| {
+        ui.allocate_ui_with_layout(Vec2::new(list_w, body_h), egui::Layout::top_down(egui::Align::Min), |ui| {
             list(ui, &p, l.md.image_base, st, &mut open);
         });
         ui.add_space(10.0);
-        ui.allocate_ui_with_layout(Vec2::new(detail_w, ui.available_height()), egui::Layout::top_down(egui::Align::Min), |ui| {
-            detail(ui, &p, l.md.image_base, st, acts, &mut open);
+        ui.allocate_ui_with_layout(Vec2::new(detail_w, body_h), egui::Layout::top_down(egui::Align::Min), |ui| {
+            egui::ScrollArea::vertical().id_salt("recomp-detail").auto_shrink([false, false]).max_height(body_h).show(ui, |ui| detail(ui, &p, l.md.image_base, st, acts, &mut open));
         });
     });
     keys(ui, st, acts, &mut open);
@@ -427,9 +437,14 @@ fn auto_panel(ui: &mut Ui, st: &RecompState, acts: &mut Vec<Action>) {
                 ui.label(RichText::new(e).color(p.bad).small());
             }
         }
-        // the last few lines of output (what it is trying now, or the DONE summary)
-        for line in g.log.iter().rev().take(5).rev() {
+        // the last few lines of output: what it is trying now; once it has ended, on request
+        let lines = |ui: &mut Ui, n: usize| for line in g.log.iter().rev().take(n).rev() {
             ui.label(RichText::new(line).color(p.muted).monospace().small());
+        };
+        if running { lines(ui, 5); } else if !g.log.is_empty() {
+            egui::CollapsingHeader::new(RichText::new("Show output").small()).id_salt("autofix-log").show(ui, |ui| {
+                egui::ScrollArea::vertical().id_salt("autofix-log-lines").max_height(180.0).stick_to_bottom(true).show(ui, |ui| lines(ui, 200));
+            });
         }
     });
     ui.add_space(8.0);
@@ -457,7 +472,7 @@ fn list(ui: &mut Ui, p: &Pal, base: u64, st: &mut RecompState, open: &mut Option
     }
     let sel = st.sel;
     let mut clicked = None;
-    egui::ScrollArea::vertical().id_salt("recomp-list").auto_shrink([false, false]).show_rows(ui, row_h, st.order.len(), |ui, range| {
+    egui::ScrollArea::vertical().id_salt("recomp-list").auto_shrink([false, false]).max_height(ui.available_height()).show_rows(ui, row_h, st.order.len(), |ui, range| {
         for i in range {
             let r = &d.rows[st.order[i]];
             let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), row_h), Sense::click());
@@ -699,9 +714,8 @@ fn run_panel(ui: &mut Ui, st: &RecompState, acts: &mut Vec<Action>) -> bool {
             ui.label(format!("{same} behave the same ({pct:.1}% of {checked} checked) · {partial} partial · {differs} differ · {unchecked} uncheckable · {total} queued"));
             if g.reused > 0 { ui.label(format!("{} results reused: that code has not changed since it was last checked", g.reused)); }
         }
-        ui.add_space(6.0);
-        // steps
-        for (i, s) in g.steps.iter().enumerate() {
+        // steps: once everything went well they are history, shown with the output
+        let steps = |ui: &mut Ui| for (i, s) in g.steps.iter().enumerate() {
             ui.horizontal(|ui| {
                 let (r, _) = ui.allocate_exact_size(Vec2::splat(18.0), Sense::hover());
                 match s.state {
@@ -732,7 +746,9 @@ fn run_panel(ui: &mut Ui, st: &RecompState, acts: &mut Vec<Action>) -> bool {
                     ui.add(egui::Label::new(RichText::new(&s.detail).color(p.muted).small()).truncate());
                 }
             });
-        }
+        };
+        let went_well = matches!(&g.outcome, Some(Ok(_)));
+        if !went_well { ui.add_space(6.0); steps(ui); }
         if let Some(Err(e)) = &g.outcome {
             if e != "cancelled" {
                 ui.add_space(4.0);
@@ -740,7 +756,8 @@ fn run_panel(ui: &mut Ui, st: &RecompState, acts: &mut Vec<Action>) -> bool {
             }
         }
         ui.add_space(4.0);
-        egui::CollapsingHeader::new(RichText::new("Show output").small()).id_salt("recomp-log").show(ui, |ui| {
+        egui::CollapsingHeader::new(RichText::new(if went_well { "Show steps and output" } else { "Show output" }).small()).id_salt("recomp-log").show(ui, |ui| {
+            if went_well { steps(ui); ui.add_space(4.0); }
             egui::ScrollArea::vertical().max_height(180.0).stick_to_bottom(true).show(ui, |ui| {
                 for line in g.log.iter().rev().take(200).rev() {
                     ui.label(RichText::new(line).monospace().size(11.0).color(p.muted));
