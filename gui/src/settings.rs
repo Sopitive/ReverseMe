@@ -51,8 +51,10 @@ pub struct RecompBuild {
     pub compiler: RecompCompiler,
     /// The cl to run (a wine wrapper script, or cl.exe); empty = found automatically.
     pub msvc_cl: String,
-    /// Toolset version the wine wrapper selects (14.16 = VS 2017, 14.29 = VS 2019); empty = the wrapper's default.
+    /// Toolset version the wine wrapper selects (14.0 = VS 2015, 14.16 = VS 2017, 14.29 = VS 2019); empty = the original's.
     pub msvc_ver: String,
+    /// `msvc_ver` was written by a version where empty means automatic (older ones filled in 14.16 by themselves).
+    pub msvc_ver_auto: bool,
     /// cl flags; empty = tools/msvc/build.py's defaults.
     pub msvc_flags: String,
     pub clang: String,
@@ -66,12 +68,12 @@ impl Default for RecompBuild {
     fn default() -> Self {
         let home_cl = dirs::home_dir().map(|h| h.join("tools").join("msvc"));
         let has_msvc = home_cl.as_ref().is_some_and(|d| d.join("cl.sh").is_file());
-        let ver = if home_cl.as_ref().is_some_and(|d| d.join("14.16").is_dir()) { "14.16" } else { "" };
         let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
         RecompBuild {
             compiler: if has_msvc || cfg!(windows) { RecompCompiler::Msvc } else { RecompCompiler::Clang },
             msvc_cl: String::new(),
-            msvc_ver: ver.into(),
+            msvc_ver: String::new(),
+            msvc_ver_auto: false,
             msvc_flags: String::new(),
             clang: "clang".into(),
             python: if cfg!(windows) { "python".into() } else { "python3".into() },
@@ -94,9 +96,25 @@ pub struct RecompSrc {
     pub equiv: String,
 }
 
+/// Where the source of a library inside a module comes from, when it is not simply the published one.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct LibSource {
+    pub module: String,
+    /// The library's name as detection gives it (havok, openssl, ...), or the user's own.
+    pub lib: String,
+    /// The user's copy: a folder with source and / or .lib files, or one .lib. Empty: the published source, if there is one.
+    pub path: String,
+    /// cl flags for that source (empty: the usual ones are tried).
+    pub flags: String,
+    /// Leave this library alone.
+    pub off: bool,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(default)]
 pub struct Settings {
+    pub library_sources: Vec<LibSource>,
     pub recompile: Vec<RecompSrc>,
     pub recompile_build: RecompBuild,
     pub reverseme_path: String,
@@ -104,6 +122,7 @@ pub struct Settings {
     pub store_mode: StoreMode,
     pub scratch_dir: String,
     pub theme: ThemeChoice,
+    pub look: crate::ui::look::Look,
     pub font_size: f32,
     pub high_contrast: bool,
     pub call_timeout_secs: u64,
@@ -149,6 +168,7 @@ impl Default for Settings {
             store_mode: StoreMode::Real,
             scratch_dir: base.join("scratch-annotations").to_string_lossy().into_owned(),
             theme: ThemeChoice::System,
+            look: Default::default(),
             font_size: 13.0,
             high_contrast: false,
             ghidra_home: String::new(),
@@ -178,6 +198,7 @@ impl Default for Settings {
             // new installs follow IDA's keys (X = xrefs), the layout most analysts know; an existing settings.json keeps
             // whatever it saved, so nobody's keys change under them
             keymap: Keymap::Ida,
+            library_sources: vec![],
             recompile: vec![],
             recompile_build: RecompBuild::default(),
         }
@@ -204,7 +225,15 @@ impl Settings {
         std::fs::read(dir.join("settings.json"))
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
+            .map(Settings::migrate)
             .unwrap_or_default()
+    }
+    /// Older versions wrote 14.16 into the toolset setting by themselves; now empty means the original's own.
+    fn migrate(mut self) -> Settings {
+        let b = &mut self.recompile_build;
+        if !b.msvc_ver_auto && b.msvc_ver == "14.16" { b.msvc_ver.clear(); }
+        b.msvc_ver_auto = true;
+        self
     }
     pub fn save(&self, dir: &std::path::Path) -> std::io::Result<()> {
         let data = serde_json::to_vec_pretty(self).unwrap_or_default();

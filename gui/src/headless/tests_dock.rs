@@ -182,3 +182,49 @@ fn side_panels_are_chosen_and_placed_one_by_one() {
     h.frame();
     assert!(dock(&mut h).has(Pane::Side(SideTab::Calls)));
 }
+
+#[test]
+fn the_look_can_be_changed_and_is_kept() {
+    use crate::settings::ThemeChoice;
+    use crate::ui::look::{Corners, Look, PRESETS};
+    let mut h = harness();
+    h.core.settings.theme = ThemeChoice::Dark;
+    h.core.settings.look.set(true, "accent", egui::Color32::from_rgb(230, 120, 60));
+    h.core.dialogs.look = true;
+    for _ in 0..3 { h.frame(); }
+    shot(&mut h, "look-window");
+    h.core.dialogs.look = false;
+    h.core.settings.look = Look::default();
+    for t in PRESETS {
+        h.core.settings.theme = if t.dark { h.core.settings.look.dark = t.name.into(); ThemeChoice::Dark } else { h.core.settings.look.light = t.name.into(); ThemeChoice::Light };
+        for _ in 0..2 { h.frame(); }
+        let at = leaf(&mut h, Pane::Console).center();
+        let bg = h.core.settings.look.palette(t.name, t.dark).bg;
+        let got = h.pixel(at.x as i32, at.y as i32 + 40);   // the software renderer may be off by one
+        assert!([bg.r(), bg.g(), bg.b()].iter().zip(got).all(|(a, b)| a.abs_diff(b) <= 1), "{}: {got:?} {bg:?}", t.name);
+        shot(&mut h, &format!("look-{}", t.name.to_lowercase().replace(' ', "-")));
+    }
+    // without gaps the panels meet; every setting survives the file
+    h.core.settings.look.gaps = false;
+    h.core.settings.look.corners = Corners::Square;
+    h.core.settings.look.compact = true;
+    for _ in 0..3 { h.frame(); }
+    let (a, b) = (leaf(&mut h, Pane::Functions), leaf(&mut h, Pane::Doc(TabKind::Function(FN_RVA))));
+    assert!(b.left() - a.right() <= 1.5, "{a:?} {b:?}");
+    shot(&mut h, "look-flat");
+    let back: crate::settings::Settings = serde_json::from_str(&serde_json::to_string(&h.core.settings).unwrap()).unwrap();
+    assert!(back.look == h.core.settings.look && back.look != Look::default());
+}
+
+#[test]
+fn the_start_screen_shows_the_icon() {
+    let mut s = Settings::default();
+    s.reverseme_path = "/nonexistent/reverseme".into();
+    s.theme = crate::settings::ThemeChoice::Dark;
+    let mut h = Harness::new(dirs::cache_dir().unwrap_or_default().join("reverseme-gui2/unit-tests/start/cfg"), s, (1300, 800));
+    h.core.dialogs.locate = false;
+    for _ in 0..3 { h.frame(); }
+    shot(&mut h, "start");
+    let blue = (0..800).flat_map(|y| (0..700).map(move |x| (x, y))).filter(|(x, y)| { let c = h.pixel(*x, *y); c[2] > 200 && c[0] < 140 && c[1] < 190 }).count();
+    assert!(blue > 300, "{blue}");
+}

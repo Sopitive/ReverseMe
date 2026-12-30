@@ -163,6 +163,9 @@ bool Decompiler::analyze(uint32_t rva, Function& fn, std::string& err, int depth
     }
     pm("signature");
     { std::string imp = ImportThunkTarget(fn); fn.importSig = imp.empty() ? nullptr : ImportSummary(imp);
+      // an import thunk returns what its import returns, whatever its callers were seen to do with it (`call pow; call [llround]`: the
+      // result goes from call to call in xmm0 and no instruction reads it; as void, the C rounded 0.0)
+      if (fn.importSig && fn.importSig->retSize) (fn.importSig->retFloat ? fn.retFltUnread : fn.retIntUnread) = false;
       if (getenv("REVERSEME_DC_TRACE")) fprintf(stderr, "[dc] thunk 0x%X -> '%s' sig %d\n", rva, imp.c_str(), fn.importSig ? (int)fn.importSig->params.size() : -1); }
     InferSignature(fn); stage("signature");
     {   // a pure `jmp [__imp_X]` thunk to an import whose prototype is known (ImportSummary: the CRT math functions): its own

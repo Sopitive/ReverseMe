@@ -42,6 +42,7 @@ struct Out {
     std::ostringstream body;
     std::map<int, int> labelNo;
     std::set<int> labelPrinted;
+    std::set<std::pair<int, int>> runSkips;   // printed as part of a memcpy / memset, in the copy of the block being printed (a block can be printed twice)
     std::set<std::pair<int, int>> skipStmt;   // (block, stmt) printed in a `for` header instead
     void collectSkips(const Node& n) {
         if (n.k == NK::For) { skipStmt.insert({ n.aux[0], n.aux[1] }); skipStmt.insert({ n.aux[2], n.aux[3] }); }
@@ -489,7 +490,7 @@ struct Out {
         if (!movsd || len < 12 || run.size() < 2) return "";
         // the source: a run whose loads read what an earlier store of the run wrote is no copy (overlap)
         if (ExprEq(db, sb) && !(s0 + len <= d0 || d0 + len <= s0)) return "";
-        for (size_t k = 1; k < run.size(); ++k) skipStmt.insert({ b, (int)run[k] });
+        for (size_t k = 1; k < run.size(); ++k) runSkips.insert({ b, (int)run[k] });
         auto at = [&](const EP& base, int64_t off) {
             EP a = off ? Mk(Op::Add, 8, { base, Cst((uint64_t)off, 8) }) : base;
             if (a->op == Op::Global && !P.dec.image().isExec((uint32_t)a->k)) return "&" + P.dataName((uint32_t)a->k, (int)len);
@@ -526,7 +527,7 @@ struct Out {
             run.push_back(j); len += s.size;
         }
         if (run.empty()) return "";
-        for (size_t k = 1; k < run.size(); ++k) skipStmt.insert({ b, (int)run[k] });
+        for (size_t k = 1; k < run.size(); ++k) runSkips.insert({ b, (int)run[k] });
         EP a = d0 ? Mk(Op::Add, 8, { db, Cst((uint64_t)d0, 8) }) : db;
         return "memset((void *)(" + P.addrExpr(a, 2) + "), 0, " + std::to_string(len) + ");";
     }
@@ -539,12 +540,13 @@ struct Out {
             return;
         case NK::Block:
             if (P.gotoT[n.block] && !labelPrinted.count(n.block)) { labelPrinted.insert(n.block); addSrc(fn.b[n.block].start, Prov()); raw(label(n.block) + ":"); }
+            runSkips.clear();
             for (size_t si = 0; si < fn.b[n.block].st.size(); ++si) {
                 const Stmt& s = fn.b[n.block].st[si];
                 // a scoped C++ frame object: `{` and its declaration before its constructor, `}` after its destructor
                 if (s.ehOpen && scopeDecl) { line(ind, "{"); ++scopeInd; line(ind, scopeDecl(s.ehOpen - 1)); }
                 bool close = s.ehClose && scopeDecl;
-                if (skipStmt.count({ n.block, (int)si })) { if (close) { --scopeInd; line(ind, "}"); } continue; }
+                if (skipStmt.count({ n.block, (int)si }) || runSkips.count({ n.block, (int)si })) { if (close) { --scopeInd; line(ind, "}"); } continue; }
                 std::string t = DcVariant("no-copyrun") ? std::string() : copyRun(n.block, si);
                 // (zeroRun -- register-stored zeros as memset -- measured -1,151 on reach as a general rule: the `memset` variant only)
                 if (t.empty() && DcVariant("memset")) t = zeroRun(n.block, si);

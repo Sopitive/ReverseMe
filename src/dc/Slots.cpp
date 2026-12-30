@@ -296,6 +296,9 @@ void ConvertStackSlots(Function& fn, const SummaryFn& sum, bool preserveHome) {
         while (j < acc.size() && acc[j].off < hi) { if (acc[j].off != lo) multi = true; hi = std::max<int64_t>(hi, acc[j].off + acc[j].size); ++j; }
         uint8_t sz = 0; for (size_t k = i; k < j; ++k) sz = std::max(sz, acc[k].size);
         bool mixedWide = false; for (size_t k = i; k < j; ++k) if (sz > 8 && acc[k].size != sz) mixedWide = true;
+        // the return address, only read (`mov rdx, [rsp+68h]` at entry rsp: MSVC's _ReturnAddress(), handed to the debug containers'
+        // lock constructors): it stays that read. As a slot it printed as an uninitialised local
+        if (lo == 0 && hi == 8 && !escaped(0, 8) && std::none_of(acc.begin() + i, acc.begin() + j, [](const Access& a) { return a.store; })) { i = j; continue; }
         // A load from untouched Win64 shadow space reads bytes supplied by the caller.
         // Keep its entry-RSP offset instead of promoting the read to an undefined local.
         if (preserveHome && lo >= 8 && hi <= 0x28 && !escaped(lo, hi - lo) &&

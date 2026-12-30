@@ -21,6 +21,11 @@ impl Harness {
         self.mouse_down(p);
         self.mouse_up(p);
     }
+    /// Click the last drawn thing with exactly this text.
+    pub fn click_text(&mut self, text: &str) {
+        let at = self.texts.iter().rev().find(|(t, _)| t == text).unwrap_or_else(|| panic!("{text:?} is not on screen")).1.center();
+        self.click(at);
+    }
     /// Press at `a`, move through a few points, release at `b`.
     pub fn drag(&mut self, a: Pos2, b: Pos2) {
         self.mouse_down(a);

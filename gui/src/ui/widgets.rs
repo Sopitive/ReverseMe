@@ -18,7 +18,7 @@ pub fn segmented(ui: &mut Ui, selected: usize, items: &[(&str, &str)]) -> Option
     let h = galleys.iter().map(|g| g.size().y).fold(0.0, f32::max) + pad.y * 2.0;
     let w: f32 = galleys.iter().map(|g| g.size().x + pad.x * 2.0).sum::<f32>() + 4.0;
     let (outer, _) = ui.allocate_exact_size(Vec2::new(w, h + 4.0), Sense::hover());
-    ui.painter().rect(outer, CornerRadius::same(8), p.surface, Stroke::new(1.0, p.border), StrokeKind::Inside);
+    ui.painter().rect(outer, p.r(8), p.surface, Stroke::new(1.0, p.border), StrokeKind::Inside);
     let mut x = outer.left() + 2.0;
     let mut clicked = None;
     for (i, (g, (_, tip))) in galleys.into_iter().zip(items).enumerate() {
@@ -29,7 +29,7 @@ pub fn segmented(ui: &mut Ui, selected: usize, items: &[(&str, &str)]) -> Option
         if resp.has_focus() { ui.painter().rect_stroke(r.expand(1.), 5., Stroke::new(2., p.text_strong), StrokeKind::Outside); }
         let on = i == selected;
         let fill = if on { p.accent } else if resp.hovered() { p.hover_bg } else { Color32::TRANSPARENT };
-        ui.painter().rect_filled(r, CornerRadius::same(6), fill);
+        ui.painter().rect_filled(r, p.r(6), fill);
         let col = if on { p.accent_text } else if resp.hovered() { p.text_strong } else { p.muted };
         ui.painter().galley_with_override_text_color(r.center() - g.size() / 2.0, g, col);
         let resp = if tip.is_empty() { resp } else { resp.on_hover_text(*tip) };
@@ -84,10 +84,10 @@ pub fn tab(ui: &mut Ui, active: bool, title: &str, closable: bool, tip: &str) ->
     if resp.has_focus() { ui.painter().rect_stroke(r, 4., Stroke::new(2., p.text_strong), StrokeKind::Outside); }
     let hovered = resp.hovered();
     if active {
-        ui.painter().rect_filled(r, CornerRadius { nw: 6, ne: 6, sw: 0, se: 0 }, p.surface);
+        ui.painter().rect_filled(r, CornerRadius { nw: p.r8(6), ne: p.r8(6), sw: 0, se: 0 }, p.surface);
         ui.painter().line_segment([r.left_bottom() + Vec2::new(0.0, -1.0), r.right_bottom() + Vec2::new(0.0, -1.0)], Stroke::new(2.0, p.accent));
     } else if hovered {
-        ui.painter().rect_filled(r, CornerRadius { nw: 6, ne: 6, sw: 0, se: 0 }, p.hover_bg);
+        ui.painter().rect_filled(r, CornerRadius { nw: p.r8(6), ne: p.r8(6), sw: 0, se: 0 }, p.hover_bg);
     }
     let col = if active { p.text_strong } else if hovered { p.text } else { p.muted };
     ui.painter().galley_with_override_text_color(egui::pos2(r.left() + 12.0, r.center().y - g.size().y / 2.0), g, col);
@@ -97,7 +97,7 @@ pub fn tab(ui: &mut Ui, active: bool, title: &str, closable: bool, tip: &str) ->
         let cresp = ui.interact(cr, resp.id.with("close"), Sense::click());
         cresp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, format!("Close {title}")));
         if active || hovered || cresp.hovered() || cresp.has_focus() {
-            if cresp.hovered() { ui.painter().rect_filled(cr, CornerRadius::same(4), p.raised); }
+            if cresp.hovered() { ui.painter().rect_filled(cr, p.r(4), p.raised); }
             paint_icon(ui.painter(), cr.shrink(1.0), Icon::Close, if cresp.hovered() { p.text_strong } else { p.muted });
         }
         let cresp = cresp.on_hover_text("Close (middle-click also closes)");
@@ -215,7 +215,7 @@ pub fn icon_button_colored(ui: &mut Ui, icon: Icon, tip: &str, color: Option<Col
     let p = pal(ui.ctx());
     let s = ui.spacing().interact_size.y;
     let (r, resp) = ui.allocate_exact_size(Vec2::new(s, s), Sense::click());
-    if resp.hovered() { ui.painter().rect_filled(r, CornerRadius::same(6), p.hover_bg); }
+    if resp.hovered() { ui.painter().rect_filled(r, p.r(6), p.hover_bg); }
     let col = color.unwrap_or(if resp.hovered() { p.text_strong } else { p.muted });
     paint_icon(ui.painter(), r, icon, col);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tip));
@@ -237,13 +237,13 @@ pub fn menu_chevron<R>(ui: &mut Ui, label: &str, add_contents: impl FnOnce(&mut 
 /// The accent-filled `Button` for a dialog's main action, for `ui.add` / `ui.add_enabled`.
 pub fn primary(ctx: &egui::Context, text: &str) -> egui::Button<'static> {
     let p = pal(ctx);
-    egui::Button::new(RichText::new(text.to_string()).color(p.accent_text).family(medium())).fill(p.accent).corner_radius(CornerRadius::same(6))
+    egui::Button::new(RichText::new(text.to_string()).color(p.accent_text).family(medium())).fill(p.accent).corner_radius(p.r(6))
 }
 
 /// A primary (accent-filled) button: the one main action of a dialog or screen.
 pub fn primary_button(ui: &mut Ui, text: &str) -> Response {
     let p = pal(ui.ctx());
-    ui.add(egui::Button::new(RichText::new(text).color(p.accent_text).family(medium())).fill(p.accent).corner_radius(CornerRadius::same(6)))
+    ui.add(egui::Button::new(RichText::new(text).color(p.accent_text).family(medium())).fill(p.accent).corner_radius(p.r(6)))
 }
 
 /// A key drawn as a keycap (status-bar hints, help).
@@ -252,7 +252,7 @@ pub fn kbd(ui: &mut Ui, key: &str) {
     let font = FontId::monospace(text_size(ui) - 3.0);
     let g = ui.painter().layout_no_wrap(key.to_string(), font, p.text);
     let (r, _) = ui.allocate_exact_size(Vec2::new(g.size().x + 10.0, g.size().y + 4.0), Sense::hover());
-    ui.painter().rect(r, CornerRadius::same(4), p.raised, Stroke::new(1.0, p.border_strong), StrokeKind::Inside);
+    ui.painter().rect(r, p.r(4), p.raised, Stroke::new(1.0, p.border_strong), StrokeKind::Inside);
     ui.painter().galley_with_override_text_color(r.center() - g.size() / 2.0, g, p.text);
 }
 
@@ -303,7 +303,7 @@ pub fn kv(ui: &mut Ui, key: &str, value: impl Into<egui::WidgetText>, key_w: f32
 
 /// A card: a rounded `surface` frame with a hairline border.
 pub fn card(p: &Pal) -> egui::Frame {
-    egui::Frame::new().fill(p.surface).stroke(Stroke::new(1.0, p.border)).corner_radius(CornerRadius::same(10)).inner_margin(egui::Margin::same(16))
+    egui::Frame::new().fill(p.surface).stroke(Stroke::new(1.0, p.border)).corner_radius(p.r(10)).inner_margin(egui::Margin::same(16))
 }
 
 /// Right-click > Number as: the formats of model/numfmt.rs with their keys (H / _ / R / B), and back to the default.

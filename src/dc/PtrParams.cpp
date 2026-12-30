@@ -264,7 +264,7 @@ void InferPointerParams(Function& fn, const SummaryFn& sum) {
 // what callees do with it (their own extents) -- or 0 for anything else (stored, returned, indexed, phi'd, an unknown
 // callee).
 void InferParamExtents(Function& fn, const SummaryFn& sum) {
-    for (auto& p : fn.params) p.extent = 0;
+    for (auto& p : fn.params) { p.extent = 0; p.readOnly = false; }
     for (size_t pi = 0; pi < fn.params.size(); ++pi) {
         ParamInfo& P = fn.params[pi];
         if (P.isFloat || P.size != 8 || P.var < 0) continue;
@@ -285,7 +285,7 @@ void InferParamExtents(Function& fn, const SummaryFn& sum) {
                 int64_t o; if (s.k == SK::Assign && s.dst >= 0 && !D.count(s.dst) && pat(s.val, o)) { D[s.dst] = o; ch = true; } } }
             if (!ch) break;
         }
-        int64_t ext = 0; bool bad = false;
+        int64_t ext = 0; bool bad = false, wrote = false;
         auto note = [&](int64_t lo, int64_t sz) { if (lo < 0 || sz <= 0 || lo + sz > 0xFFFF) bad = true; else ext = std::max(ext, lo + sz); };
         std::function<void(const EP&)> visit = [&](const EP& e) {
             if (!e || bad) return;
@@ -299,7 +299,7 @@ void InferParamExtents(Function& fn, const SummaryFn& sum) {
                         size_t slot = j - 1;
                         uint16_t ce = cs && cs->known && slot < cs->params.size() ? cs->params[slot].extent : 0;
                         if (!ce) { bad = true; return; }
-                        note(o, ce);
+                        note(o, ce); wrote |= !cs->params[slot].readOnly;
                     } else visit(e->a[j]);
                 }
                 return;
@@ -313,17 +313,17 @@ void InferParamExtents(Function& fn, const SummaryFn& sum) {
                 if (bad) break;
                 if (s.k == SK::Nop) continue;
                 if (s.k == SK::Phi) { for (int a : s.phi) if (D.count(a)) bad = true; continue; }
-                if (s.k == SK::Asm) { for (auto& u : s.uses) visit(u); continue; }
+                if (s.k == SK::Asm) { wrote = true; for (auto& u : s.uses) visit(u); continue; }
                 int64_t o;
                 if (s.k == SK::Assign && s.dst >= 0 && D.count(s.dst) && pat(s.val, o)) continue;   // a copy p + c (followed through D)
-                if (s.k == SK::Store) { if (pat(s.addr, o)) note(o, s.size); else visit(s.addr); visit(s.val); continue; }
+                if (s.k == SK::Store) { if (pat(s.addr, o)) { note(o, s.size); wrote = true; } else visit(s.addr); visit(s.val); continue; }
                 if (s.val) visit(s.val);   // (a call statement's value is the Call itself; its args / candidate lists repeat it)
             }
             if (bad) break;
             visit(B.t.cond); visit(B.t.retVal); visit(B.t.retXmm); visit(B.t.idx);
             if (B.t.k == TK::TailCall || B.t.k == TK::IndirJmp) bad = true;   // passed on where this cannot see
         }
-        if (!bad && ext > 0) P.extent = (uint16_t)ext;
+        if (!bad && ext > 0) { P.extent = (uint16_t)ext; P.readOnly = !wrote; }
         if (getenv("REVERSEME_DC_TRACE")) fprintf(stderr, "[dc] param extent 0x%X a%zu: %s\n", fn.rva, pi + 1, bad ? "unknown" : std::to_string(ext).c_str());
     }
 }

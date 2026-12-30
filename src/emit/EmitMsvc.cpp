@@ -564,6 +564,12 @@ static std::string CastLineExtras(const std::string& l, const std::map<std::stri
             size_t b = q;
             while (b > 0 && o[b - 1] != '(' && o[b - 1] != ' ') --b;
             std::string w = o.substr(b, q - b);
+            if (w.size() > 2 && w[0] == '&' && w[1] == 'v' && w.find_first_not_of("0123456789", 2) == std::string::npos) {   // `&v20 != v5`
+                size_t e = p + 4; while (e < o.size() && (isalnum((unsigned char)o[e]) || o[e] == '_')) ++e;
+                auto v = vars.find(o.substr(p + 4, e - p - 4));
+                if (v != vars.end() && (e >= o.size() || o[e] == ' ' || o[e] == ')')) { o.insert(b, "(" + v->second + ")"); p += v->second.size() + 2; }
+                continue;
+            }
             if (w.find_first_of(")]") != std::string::npos) continue;   // `(v12 + 0x64) ==`: the operand is a parenthesised expression, not v12
             if (!vars.count(w) && b >= 3 && (o.compare(b - 3, 3, " + ") == 0 || o.compare(b - 3, 3, " - ") == 0)) {
                 size_t b2 = b - 3;
@@ -1210,6 +1216,13 @@ MsvcBuildGuess GuessMsvcBuild(const std::string& pePath) {
         g.ver = best >= 25000 && best < 27500 ? "14.16" : best >= 27500 && best < 30400 ? "14.29" : best >= 30400 ? "14.3x" : "";
         snprintf(w, sizeof w, "Rich header: cl build %u (%u objects)", best, n);
         g.why = w;
+        if (best >= 23026 && best < 25000) {   // VS 2015 (14.0): its own toolset when installed, else the nearest newer one
+            const char* h = getenv("HOME"); const char* d = getenv("RM_MSVC_DIR"); std::error_code ec;
+            std::filesystem::path root = d && *d ? std::filesystem::path(d) : std::filesystem::path(h ? h : "") / "tools" / "msvc";
+            bool have = std::filesystem::exists(root / "14.0" / "bin" / "x64" / "cl.exe", ec);
+            g.ver = have ? "14.0" : "14.16";
+            if (!have) g.why += ": VS 2015, not installed (tools/msvc/get_vs2015.sh), 14.16 used instead";
+        }
     }
     uint32_t pdRva = pe.dir[3][0], pdSize = pe.dir[3][1], multi = 0, any = 0;
     for (uint32_t k = 0; k + 12 <= pdSize; k += 12) {

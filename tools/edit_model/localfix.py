@@ -23,25 +23,59 @@ training data for a small model later). A match here still needs the grouped msv
 import argparse, json, os, re, subprocess, sys, tempfile, time, urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..', 'permute'))
-from permute import region_of
+from region import region_of, source_file_of
 
 RM = os.environ.get('RM_BIN') or os.path.expanduser('~/repos/reverseme/build/reverseme')
 DONE = ('exact', 'exact_reloc')
 
 # ---------------------------------------------------------------------------------------------------------- recomp1
+class Server:
+    """A warm `recomp1 <module> --serve` process (one per worker): the module and the original's callee analysis stay
+    loaded, so a behaviour check after the first costs a fraction of a second. Protocol: see gui/src/app/recomp1_srv.rs."""
+    live = {}
+
+    def __init__(self, module):
+        self.p = subprocess.Popen([RM, 'recomp1', module, '--serve'], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  stderr=subprocess.DEVNULL, text=True, errors='replace')
+        self.answer()
+
+    def answer(self):
+        out = []
+        for line in self.p.stdout:
+            if line.startswith('\x1e'): return ''.join(out)
+            out.append(line)
+        raise OSError('the recomp1 server stopped')
+
+    def call(self, args):
+        self.p.stdin.write('\t'.join(args) + '\n'); self.p.stdin.flush()
+        return self.answer()
+
+def run_recomp1(module, args):
+    """stdout and error text of one recomp1 request: the warm server, or a one-shot run when it cannot answer."""
+    if not any('\t' in x or '\n' in x for x in args):
+        try:
+            if module not in Server.live: Server.live[module] = Server(module)
+            out = Server.live[module].call(args)
+            if '{' in out: return out, ''
+        except OSError:
+            dead = Server.live.pop(module, None)
+            if dead: dead.p.kill(); dead.p.wait()
+    r = subprocess.run([RM, 'recomp1', module] + args, capture_output=True, text=True, errors='replace')
+    return r.stdout, r.stderr
+
 def recomp(module, tree, va, texts):
     tmp = tempfile.mkdtemp(prefix='lf_%X_' % va); paths = []
     for i, t in enumerate(texts):
         p = os.path.join(tmp, 'c%d.c' % i); open(p, 'w', encoding='latin1', errors='replace').write(t); paths.append(p)
-    cmd = [RM, 'recomp1', module, tree, '0x%X' % va, '--json', '--lines']
-    for p in paths: cmd += ['--cand', p]
-    r = subprocess.run(cmd, capture_output=True, text=True, errors='replace')
+    args = [tree, '0x%X' % va, '--json', '--lines']
+    for p in paths: args += ['--cand', p]
+    out, err = run_recomp1(module, args)
     res = [None] * len(texts)
-    for l in r.stdout.splitlines():
+    for l in out.splitlines():
         if l.startswith('{'): j = json.loads(l); res[j['cand']] = j
     for p in paths: os.remove(p)
     os.rmdir(tmp)
-    if all(x is None for x in res): raise SystemExit('recomp1 failed for 0x%X: %s' % (va, r.stderr.strip()[-400:]))
+    if all(x is None for x in res): raise SystemExit('recomp1 failed for 0x%X: %s' % (va, err.strip()[-400:]))
     return res
 
 def behave(module, tree, va, text):
@@ -49,11 +83,11 @@ def behave(module, tree, va, text):
     side is settled once per process)."""
     tmp = tempfile.mkdtemp(prefix='lb_%X_' % va); p = os.path.join(tmp, 'c.c')
     open(p, 'w', encoding='latin1', errors='replace').write(text)
-    r = subprocess.run([RM, 'recomp1', module, tree, '0x%X' % va, '--json', '--behave', '--cand', p], capture_output=True, text=True, errors='replace')
+    out, err = run_recomp1(module, [tree, '0x%X' % va, '--json', '--behave', '--cand', p])
     os.remove(p); os.rmdir(tmp)
-    for l in r.stdout.splitlines():
+    for l in out.splitlines():
         if l.startswith('{'): j = json.loads(l); return j.get('behave', 'uncheckable'), j.get('behave_why', j.get('error', ''))
-    return 'uncheckable', r.stderr.strip()[-200:]
+    return 'uncheckable', err.strip()[-200:]
 
 # ---------------------------------------------------------------------------------------------------- function data
 class Externs:

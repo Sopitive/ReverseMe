@@ -1,3 +1,6 @@
 rmtarget.exe
 rwcalls.exe
 ptracer_any.so
+spin.exe
+spin_mt.exe
+waits.exe

@@ -49,7 +49,7 @@ Start a query with `>` to show only commands. A function tab groups **Code**, **
 and **Graph** beside the representation selector. Use **Inputs** to review assumptions and **Options**
 for additional view and copy actions.
 
-Open **Aa** to adjust text and contrast. **Ctrl+0** resets text size. **Ctrl+Shift+U** opens a
+Open **Aa** to adjust text and contrast, or **View > Appearance** for themes and colours. **Ctrl+0** resets text size. **Ctrl+Shift+U** opens a
 selectable text snapshot of the focused code or assembly. Press Escape to close the reader.
 See the [design notes and screenshots](../GUI_RESEARCH.md) for examples.
 
@@ -395,6 +395,29 @@ stale). *Rebuild & check* compiles the source as it is now, compares it, and run
 (no decompile, no emit: seconds instead of minutes). *Build DLL* compiles and links `build/rebuilt/<module>`;
 *Show DLL in folder* when it is done.
 
+**Auto-fix** (needs Python): *Quick auto-fix* tries other ways to write the C of every function that is not byte-exact, the
+likely wins first. A better version goes into `src/` as soon as it is found, once it is byte-exact, or closer and still
+behaves the same, and the tiles and the list move with it. The version it replaced stays in `edits/`. A function you edit
+while it runs is left as you wrote it. *Cancel* keeps what was found.
+
+**Library source**: much of a program can be libraries whose real source exists. *Library source...* lists the libraries found
+in the module. *Match* compiles their source with the compilers the original was built with (its Rich header names them),
+tries the usual flags on a sample, builds the rest with the best, and looks for every function in the module. One counts as
+byte-exact when every byte outside its relocated addresses is the same and what it calls agrees with the other matches; its
+details then name the library, file and function. Where several functions of a library have the very same code, all are named.
+
+* *Published source* is downloaded from the project's own site (now: OpenSSL 1.0.2; needs `perl` and `make`).
+* **Your own copy**, for a library that is not public or a version you have: *Choose folder...* takes a folder with source,
+  `.lib` / `.obj` files or both, *Choose .lib...* one built library. Built files are used as they are, so they need no
+  compiler. For source, the include folders are worked out; give `/D`, `/I` or other cl flags if it needs them. x64 code
+  only, and not built with `/GL`. Your files are only read: nothing is copied into the results folder or sent anywhere.
+* *Another library* adds one that was not detected.
+
+A match says what a function is and that its source gives the same bytes. The rebuilt DLL still compiles the decompiled C for
+it. The results are in `library/matches.jsonl`. From a terminal:
+`python3 tools/libmatch/libmatch.py --module <image> --tree <results folder> --own havok=<folder>`.
+A program from 2015-2017 may need Visual Studio 2015's compiler: `tools/msvc/get_vs2015.sh` installs it on Linux.
+
 **Folder and project**: *Open folder* opens the results folder in the file manager; *Make project* writes a Visual Studio
 solution for it (`reverseme project`: the same build as its Makefile, plus `compile_commands.json` for clangd editors) and
 opens it, *Open project* once it exists (an MSVC emit writes it itself). The selected function's *Open C file* opens its
@@ -513,9 +536,15 @@ Tab and Space are the same in all three.
 
 Everything is a visible setting (no environment variables): path of `reverseme`, project
 folder (holds `.reverseme`: file list, index, annotations), where names go (project store or a
-scratch folder), theme (system/light/dark), text size, command timeout. Settings and the last
+scratch folder), look, text size, command timeout. Settings and the last
 session are stored as JSON in the OS config dir (`reverseme-gui/settings.json`), written
 atomically. If `reverseme` cannot be found a dialog lists where it looked and lets you pick it.
+
+**Look** (View > Appearance): pick a dark and a light theme (Visual Studio, One Dark, Nord, Dracula, Gruvbox, Solarized,
+GitHub and the standard ones), and change any colour of the interface or the code; "Undo" next to a colour brings the
+theme's own back. Corners go from square to rounder, panels stand apart or share a line, and *Compact* fits more on the
+screen. Changes show at once. **Save as a theme file** writes the colours to a small JSON file that others can open with
+**Open a theme file**. `reverseme-live` uses the same look the next time it starts; light or dark is its own setting.
 
 ## Testing without a window
 

@@ -778,6 +778,13 @@ void ResolveCalls(Function& fn, const SummaryFn& sum) {
                 }
             }
             int dst = -1;
+            // a call through a pointer in data whose known functions return nothing, and this code reads the result: the pointer's type
+            // returns it (OpenSSL's `malloc_ex_func`: its default was printed void -- nothing calls it directly -- and the realloc
+            // around it tested `if ( 0 != 0 )`)
+            if (S == &tblSum && !rsz && raxDef >= 0) {
+                if (resUse.empty()) computeOwnUse(resUse, false);
+                if (resUse[raxDef]) rsz = 8;
+            }
             if (rsz) dst = rf ? xmmDef : raxDef;
             std::vector<EP> ops; ops.push_back(ci->target); for (auto& a : args) ops.push_back(a);
             EP call = Mk(Op::Call, rsz ? rsz : 8, ops, ci->targetRva);
@@ -1887,7 +1894,19 @@ Summary InferSignature(Function& fn) {
         // parameter slot means the spilled home slot is a local (`mov [rsp+20h], r9d` reused as an out value)
         for (int i = 4; i < kSlots && spilled; ++i) if (slotVar[i] >= 0) spilled = false;
         // ... and its variadic register arguments only through the spills (`cmp [g], rdx` reads a parameter)
-        for (int i = (int)(off - 8) / 8; i < 4 && spilled; ++i) if (slotVar[i] >= 0 && U.uses[slotVar[i]] > 1) spilled = false;
+        // (one still in its register at a call, listed as that call's argument in the same position, is not read here: pn_data_scan's
+        //  r9 at its `call pn_data_vscan(data, fmt, ap)` -- as four fixed parameters, every caller lost its fifth argument and up)
+        auto leftover = [&](int v, int i) {
+            int n = 0;
+            std::function<void(const EP&)> go = [&](const EP& e) {
+                if (!e) return;
+                if (e->op == Op::Call && (int)e->a.size() > i + 1) { EP x = e->a[i + 1]; while (x->op == Op::Low) x = x->a[0]; if (x->op == Op::Var && (int)x->k == v) ++n; }
+                for (auto& k : e->a) go(k);
+            };
+            for (auto& B : fn.b) { if (B.dead) continue; for (auto& s : B.st) { go(s.val); go(s.addr); } go(B.t.cond); go(B.t.retVal); go(B.t.retXmm); go(B.t.idx); }
+            return n;
+        };
+        for (int i = (int)(off - 8) / 8; i < 4 && spilled; ++i) if (slotVar[i] >= 0 && (int)U.uses[slotVar[i]] - leftover(slotVar[i], i) > 1) spilled = false;
         if (spilled) {
             S.variadic = true; n = std::min(n, (int)(off - 8) / 8);
             // the spills of the variadic register arguments into their home slots are va_start's work in C

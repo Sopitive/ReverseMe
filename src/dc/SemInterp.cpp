@@ -35,6 +35,9 @@ static uint32_t SmallFloat(uint64_t h) {   // a float in [-64, 64) with a few fr
 uint64_t SemWorld::value(uint64_t key) const {
     uint64_t h = Mix(key ^ (seed * 0xD1B54A32D192ED03ull));
     uint64_t r = Mix(h);
+    // A linked world (the top bits of its seed): every word is a pointer into one small block whose low half reads as a small number,
+    // so objects, lists and trees hold together and counts stay short. 2: a quarter of the words are 0 or 1 instead.
+    if (const unsigned linked = (unsigned)(seed >> 60)) return linked == 2 && (h & 3) == 0 ? (h >> 2) & 1 : kHeap + (r & 0xFFF8);
     // (h & 15) picks the kind of word; every kind but two is `(r & mask) + base`: no 16-way branch to mispredict on every word
     static constexpr uint64_t mask[14] = { 0xF, 0xF, 0xF, 0xF, 0, 0, 0, 0, 0x3FFFF8, 0x3FFFF8, 0x3FFFF8, 0x3FFFF8, 0xFFFFFFFF, 0xFFFF };
     static constexpr uint64_t base[14] = { 0, 0, 0, 0,  0, 0,  0xFFFFFFFF,  1,  kHeap, kHeap, kHeap, kHeap,  0, 0 };   // small int, 0, -1 (32 bits), 1,
@@ -57,6 +60,7 @@ uint8_t SemWorld::initByte(uint64_t addr) const {
     if (!poke.empty()) { auto it = poke.find(addr); if (it != poke.end()) return it->second; }
     if (addr == rsp0() || (addr > rsp0() && addr < rsp0() + 8)) return (uint8_t)(kRetMagic >> ((addr - rsp0()) * 8));
     if (im && addr >= im->base && addr - im->base < im->img.size() && !seededImageByte(addr)) return im->img[addr - im->base];
+    if (saltedAt(addr)) return (uint8_t)(Mix((addr >> 3) * 0x2545F4914F6CDD1Dull + seed + salt * 0x9E3779B97F4A7C15ull) >> ((addr & 7) * 8));
     return (uint8_t)(cell(addr >> 3) >> ((addr & 7) * 8));
 }
 void SemWorld::fill(uint64_t addr, uint8_t* out, size_t n) const {
@@ -81,6 +85,7 @@ void SemWorld::fill(uint64_t addr, uint8_t* out, size_t n) const {
                 memcpy(o, im->img.data() + rva, k); a += k; continue;
             }
         }
+        if (saltedAt(a)) { *o = initByte(a); ++a; continue; }
         uint64_t c = cell(a >> 3);
         if ((a & 7) || end - a < 8) { *o = (uint8_t)(c >> ((a & 7) * 8)); ++a; continue; }
         memcpy(o, &c, 8); a += 8;
@@ -96,7 +101,10 @@ uint64_t SemWorld::callRet(int k) const {
     if (!retPoke.empty()) { auto it = retPoke.find(k); if (it != retPoke.end()) return it->second; }
     return value(0xCA11000000ull + (uint64_t)k);
 }
-uint64_t SemWorld::clob(int k, int loc) const { return Mix(seed ^ 0xC10B000000ull ^ ((uint64_t)k << 8) ^ (uint64_t)loc) | 0x8000000000000001ull; }
+uint64_t SemWorld::clob(int k, int loc) const {
+    if (ptrFill && loc >= 64) return kHeap + 0x5000000 + (Mix(seed ^ 0xF177ull ^ ((uint64_t)k << 8) ^ (uint64_t)loc) & 0x3FFFF0);
+    if (loc >= 64 && seed >> 60) return value(0xF177000000ull ^ ((uint64_t)k << 8) ^ (uint64_t)loc);
+    return Mix(seed ^ (loc < 64 ? salt * 0xA24BAED4963EE407ull : 0) ^ 0xC10B000000ull ^ ((uint64_t)k << 8) ^ (uint64_t)loc) | 0x8000000000000001ull; }   // (64..: what a callee writes through a pointer: a value, not junk)
 
 void SemWorld::init(const Image* image, uint64_t s) {
     im = image; seed = s;

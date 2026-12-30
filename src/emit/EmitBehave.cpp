@@ -115,7 +115,7 @@ bool ReadModule(const std::string& pePath, Module& m) {
 // Link one function section at its original address: the section, then every local section it references (transitively),
 // with each relocation resolved to the original's address for that symbol. False (why) when a symbol has no address.
 bool Link(const Coff& c, int fsec, uint64_t va0, const Module& m, const std::unordered_map<std::string, uint32_t>& syms, const std::set<uint32_t>& funcStarts,
-          std::vector<uint8_t>& out, uint32_t& codeLen, std::vector<uint32_t>& thunkOffs, std::string& why, std::set<uint64_t>* sameObj = nullptr) {
+          std::vector<uint8_t>& out, uint32_t& codeLen, std::vector<uint32_t>& thunkOffs, std::string& why, std::set<uint64_t>* sameObj = nullptr, std::vector<uint32_t>* outJumps = nullptr) {
     std::map<int, uint64_t> place;   // section -> VA
     std::vector<int> order{ fsec };
     place[fsec] = va0;
@@ -190,7 +190,11 @@ bool Link(const Coff& c, int fsec, uint64_t va0, const Module& m, const std::uno
             case 0x4: case 0x5: case 0x6: case 0x7: case 0x8: case 0x9: {
                 int64_t v = (int64_t)(t + a32) - (int64_t)(P + 4 + (r.type - 4));
                 if (v != (int32_t)v) { why = "rel32 out of range for " + y.name; return false; }
-                int32_t w = (int32_t)v; memcpy(out.data() + at, &w, 4); break; }
+                int32_t w = (int32_t)v; memcpy(out.data() + at, &w, 4);
+                // `jmp f` to another function (a tail call): the rebuilt code may lie over f
+                uint64_t real;   // (one of the module's own functions, not a helper compiled beside this one and placed after it)
+                if (outJumps && si == fsec && r.off && out[at - 1] == 0xE9 && y.sec - 1 != fsec && ext(y, real)) outJumps->push_back((uint32_t)(at - 1));
+                break; }
             case 0xB: { uint32_t v = (uint32_t)(t + a32); memcpy(out.data() + at, &v, 4); break; }   // SECREL: TLS offsets (rm_tls_*)
             default: why = "relocation type " + std::to_string(r.type); return false;
             }
@@ -359,7 +363,7 @@ struct BehaveEnv { std::string pePath; Module m; std::unordered_map<std::string,
 class VerdictCache {
 public:
     // Bump when Link, Structural or the meaning of a verdict changes (src/dc is covered by its own content hash).
-    static constexpr const char* kVersion = "1";
+    static constexpr const char* kVersion = "3";
     VerdictCache(const std::string& pePath, const std::set<uint32_t>& funcStarts, const std::map<uint64_t, std::string>& memBuiltins) {
         for (char** e = environ; e && *e; ++e)   // a debugging switch changes what is computed: neither read nor write
             for (const char* k : { "REVERSEME_DC_", "REVERSEME_SEM_", "RM_BEHAVE_" }) if (strncmp(*e, k, strlen(k)) == 0) return;
@@ -516,15 +520,15 @@ int BehaveOne(BehaveEnv& env, const std::string& objData, const std::string& sym
     if (sec < 0) { why = "no function " + sym + " in the object"; return 2; }
     uint32_t rva = (uint32_t)(va - env.m.base);
     bool added = env.syms.emplace(sym, rva).second;
-    std::vector<uint8_t> bytes; uint32_t codeLen = 0; std::vector<uint32_t> thunkOffs; std::set<uint64_t> sameObj;
+    std::vector<uint8_t> bytes; uint32_t codeLen = 0; std::vector<uint32_t> thunkOffs, outJumps; std::set<uint64_t> sameObj;
     int code;
-    if (!Link(c, sec, va, env.m, env.syms, env.funcStarts, bytes, codeLen, thunkOffs, why, &sameObj)) code = 2;
+    if (!Link(c, sec, va, env.m, env.syms, env.funcStarts, bytes, codeLen, thunkOffs, why, &sameObj, &outJumps)) code = 2;
     else {
         std::string swhy, st = Structural(env.oimg.at(rva, origLen), bytes.data(), codeLen, va, swhy);
         if (!st.empty()) { code = 0; why = st == "identical" ? "STRUCT identical" : "STRUCT renamed"; }
         else {
             auto t0 = std::chrono::steady_clock::now();
-            code = dcbridge::BehaveCheck(env.pePath, rva, origLen, bytes, codeLen, thunkOffs, seeds, why, &env.funcStarts, &sameObj);
+            code = dcbridge::BehaveCheck(env.pePath, rva, origLen, bytes, codeLen, thunkOffs, seeds, why, &env.funcStarts, &sameObj, dc::SemOptions{}.maxSteps, &outJumps);
             env.cache->put(env.cache->key(rva, origLen, bytes, codeLen, thunkOffs, sameObj, seeds, dc::SemOptions{}.maxSteps), code, why);
             if (getenv("REVERSEME_BEHAVE_TIME")) fprintf(stderr, "[behave] check %.2f s\n", std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
         }
@@ -578,7 +582,22 @@ int RunBehaveVerb(const std::string& pePath, const std::string& module, int argc
     if (!LoadBehaveEnv(pePath, emit, env)) return 2;
     Module& m = env.m; auto& syms = env.syms; auto& funcStarts = env.funcStarts; auto& byRva = env.byRva;
     // rows.json (bytecmp): one object per line
-    std::vector<std::string> rowLines = Lines(ReadAll(rowsPath));
+    std::string rowText = ReadAll(rowsPath);
+    if (rowText.find("\"va\":") != std::string::npos && rowText.find("\"va\": ") == std::string::npos) {   // written compactly (the app does): one row a line, `"key": value`
+        std::string t; t.reserve(rowText.size() + rowText.size() / 4);
+        bool str = false;
+        for (size_t i = 0; i < rowText.size(); ++i) {
+            const char c = rowText[i];
+            t += c;
+            if (str) { if (c == '\\' && i + 1 < rowText.size()) t += rowText[++i]; else if (c == '"') str = false; continue; }
+            if (c == '"') str = true;
+            else if (c == ':') t += ' ';
+            else if (c == ',') t += i && rowText[i - 1] == '}' ? '\n' : ' ';
+            else if (c == '[') t += '\n';
+        }
+        rowText = t;
+    }
+    std::vector<std::string> rowLines = Lines(rowText);
     if (rowLines.empty()) { fprintf(stderr, "[ERROR] behavecmp: no rows in %s (run bytecmp first)\n", rowsPath.string().c_str()); return 2; }
     auto field = [](const std::string& l, const char* k) -> std::string {
         std::string key = std::string("\"") + k + "\": ";
@@ -610,6 +629,7 @@ int RunBehaveVerb(const std::string& pePath, const std::string& module, int argc
             items.push_back(it);
         }
     }
+    if (want.empty() && !missing && rowText.find("\"exact\": false") != std::string::npos) { fprintf(stderr, "[ERROR] behavecmp: cannot read the rows of %s\n", rowsPath.string().c_str()); return 2; }
     OrigImage& oimg = env.oimg;
     fprintf(stderr, "[behave] %zu functions to run against the original (%d seeds each, %d jobs, %llu instructions per run)\n", items.size(), seeds, jobs, (unsigned long long)maxSteps);
     // results: va -> (code, why); workers write `va\tcode\twhy` lines, the parent merges
@@ -644,14 +664,14 @@ int RunBehaveVerb(const std::string& pePath, const std::string& module, int argc
             const Item& it = items[queue[q]];
             fprintf(out, "S\t%llu\n", (unsigned long long)it.va); fflush(out);
             if (it.obj != lastObj) { c = Coff(); c.d = ReadAll(objs[it.obj]); ParseCoff(c); lastObj = it.obj; }
-            std::vector<uint8_t> bytes; uint32_t codeLen = 0; std::vector<uint32_t> thunkOffs; std::string why;
+            std::vector<uint8_t> bytes; uint32_t codeLen = 0; std::vector<uint32_t> thunkOffs, outJumps; std::string why;
             int code;
             std::set<uint64_t> sameObj;   // callees cl compiled in the same object: it knows their register use (it may keep rdx across them)
-            if (!Link(c, it.sec, it.va, m, syms, funcStarts, bytes, codeLen, thunkOffs, why, &sameObj)) code = 2;
+            if (!Link(c, it.sec, it.va, m, syms, funcStarts, bytes, codeLen, thunkOffs, why, &sameObj, &outJumps)) code = 2;
             else {
                 std::string key = env.cache->key((uint32_t)(it.va - m.base), it.orig, bytes, codeLen, thunkOffs, sameObj, seeds, maxSteps);
                 if (run) {
-                    code = dcbridge::BehaveCheck(pePath, (uint32_t)(it.va - m.base), it.orig, bytes, codeLen, thunkOffs, seeds, why, &funcStarts, &sameObj, maxSteps);
+                    code = dcbridge::BehaveCheck(pePath, (uint32_t)(it.va - m.base), it.orig, bytes, codeLen, thunkOffs, seeds, why, &funcStarts, &sameObj, maxSteps, &outJumps);
                     env.cache->put(key, code, why);
                 } else {
                     std::string swhy;

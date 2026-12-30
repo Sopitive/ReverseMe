@@ -29,6 +29,7 @@
 #include "dc/Dc.h"
 #include <cstdint>
 #include <map>
+#include <unordered_map>
 #include <memory>
 #include <set>
 #include <string>
@@ -44,8 +45,16 @@ struct SemWorld {
     static constexpr uint64_t kRetMagic = 0x00007FFFFFFF0000ull;
 
     uint64_t seed = 1;
+    // Another salt gives other junk where the program has none of its own: the registers a call leaves clobbered and the frame before
+    // anything is stored there. What the ORIGINAL computes differently under another salt comes from an uninitialized value.
+    uint64_t salt = 0;
+    bool ptrFill = false;      // what a skipped callee writes through a pointer into our frame are heap pointers (a smart pointer it returns)
+    bool clobberAll = false;   // a call leaves junk in every volatile register, also the ones its callee is known not to touch
     const Image* im = nullptr;
     std::map<uint64_t, uint8_t> poke;   // bytes set on purpose (guided seeds: a constant the code compares with), over the seeded ones
+    std::map<uint64_t, uint64_t> fillPoke;   // a word a skipped callee writes through a pointer, set on purpose (FillKey -> value)
+    static uint64_t FillKey(int k, int loc) { return (uint64_t)(uint32_t)k << 32 | (uint32_t)loc; }
+    uint64_t fillWord(int k, int loc) const { if (!fillPoke.empty()) { auto it = fillPoke.find(FillKey(k, loc)); if (it != fillPoke.end()) return it->second; } return clob(k, loc); }
     std::map<int, uint64_t> retPoke;    // call k's result set on purpose (guided seeds: `if (f() == 0) return`)
     uint64_t gpr[16] = {};          // entry registers (rsp is fixed)
     uint64_t xmm[16][2] = {};
@@ -61,6 +70,9 @@ struct SemWorld {
     uint64_t clob(int k, int loc) const;   // loc: 0..15 gpr, 16+x xmm x (low qword), 32+x xmm x (high qword)
     // the frame, the home area and the incoming stack-argument slots (all owned by the callee)
     bool inFrame(uint64_t a) const { return a >= kStackLo && a < rsp0() + 0x28 + 8 * 16; }
+    bool saltedAt(uint64_t a) const {
+        return salt && a >= kStackLo && a < rsp0() + 0x28 && (a < rsp0() || a >= rsp0() + 8);   // the frame and the home slots
+    }
 private:
     uint64_t cell(uint64_t qaddr) const;
     bool seededImageByte(uint64_t addr) const;
@@ -79,9 +91,20 @@ struct SemCall {
                                     // width and missed the (unsigned __int16) page-rounding argument of memory_set_protection
     std::vector<uint64_t> x;        // machine only: xmm0..3 low qwords
     bool tail = false;
+    uint32_t fresh = 0;             // machine only: argument slots (bit k: a[k]) written since the call before
+    struct Obj { uint64_t at = 0; std::vector<uint8_t> b; std::vector<char> own; };
+    std::vector<Obj> obj;           // machine only: what argument k (0..7) points to in this function's frame (own: bytes the function stored)
     std::vector<uint8_t> aw;        // machine only: bytes of rcx rdx r8 r9 the caller last wrote (1 / 2: only that low part is the argument)
     std::string imp;                // machine only: the import a `call [IAT slot]` / import thunk calls (its prototype gives the arguments)
 };
+
+// One executed compare (cmp / test / sub ... before a conditional jump; SemOptions::cmplog): its operands and where they may come from.
+struct SemCmp {
+    uint64_t ip = 0, a = 0, b = 0; uint8_t size = 0; bool test = false;
+    uint8_t nrecent = 0; std::pair<uint64_t, uint8_t> recent[8];   // the last memory reads before it (newest first)
+    int calls = 0;                                                  // calls made before it
+};
+struct SemJcc { uint64_t taken = 0, next = 0; bool range = false; };   // the jump a compare decides; range: an unsigned bound (a switch's)
 
 enum class SemEnd : uint8_t { None, Return, Halt, Timeout, Fault, Unsupported };
 const char* SemEndName(SemEnd e);
@@ -96,10 +119,17 @@ struct SemRun {
     std::vector<SemCall> calls;
     std::map<uint64_t, uint8_t> writes;   // final bytes written outside the frame
     uint64_t steps = 0;
+    bool table = false;                    // machine: the function jumps through a table (a switch)
+    uint32_t regions = 0;                  // 64 KiB regions it filled (what a run costs, with the steps)
     std::set<uint64_t> pcs;                 // machine: every instruction executed (SemOptions::coverage)
     std::vector<std::pair<uint64_t, uint8_t>> reads;   // machine: memory read outside the frame (address, size), first time each (SemOptions::coverage)
+    std::unordered_map<uint64_t, uint64_t> fillOf;   // machine: frame word a skipped callee was modelled to write -> its SemWorld::FillKey (SemOptions::cmplog)
+    std::vector<SemCmp> cmps;               // machine: the first and the last run of each compare (SemOptions::cmplog)
+    std::map<uint64_t, SemJcc> jccs;        // machine: compare ip -> the jump it decides (SemOptions::cmplog)
+    bool wild = false; uint64_t wildAddr = 0; SemCmp wildAt;   // machine: the first access through junk (null page / non-canonical), and the reads before it
     std::set<int64_t> consts;               // machine: the immediates its cmp / test instructions compare with (SemOptions::coverage)
     bool nullPage = false;                  // machine: read or wrote below 0x10000 (a real run crashes there; SemOptions::coverage)
+    bool wroteCode = false;                 // machine: wrote over the image's code (a wild pointer: what runs after it means nothing)
     bool nanSeen = false;                   // machine: a float compare / min / max ran with a NaN in an xmm register (SemOptions::coverage)
     uint64_t faultAddr = 0;                 // machine: the address of the access (or call target) that faulted (strict memory; 0 = n/a)
     uint64_t faultIp = 0;                    // machine: the instruction that faulted (strict memory)
@@ -145,11 +175,17 @@ struct SemOptions {
     bool verbose = false;
     bool noRetBySummary = false;
     bool coverage = false;        // record SemRun::pcs
+    bool cmplog = false;          // record SemRun::cmps / jccs / wild
     bool strictMem = false;       // probe: only the declared regions (strictRanges) + image + stack + TEB are mapped; any other access faults
     std::vector<std::pair<uint64_t, uint64_t>> strictRanges;   // probe: half-open [lo, hi) caller-provided buffer runs + their guard granules, pre-mapped in strict mode
     bool followCalls = false;     // probe: execute direct in-image callees under strict memory (down to followDepth) instead of stubbing them, so a fault inside a helper (Bitstream_ReadBytes) is visible
     bool followIndirect = false;  // probe poc: also follow an indirect call whose target is in-image (a pivot/gadget chain)
     int followDepth = 3;          // probe: how many nested call levels to follow before falling back to stubbing
+    std::set<uint64_t> outJumps;   // rebuilt run: its `jmp`s to other functions (linker relocations). The rebuilt code can be longer than the
+                                   // original and lie over the function it jumps to: the address alone would look like its own
+    std::set<uint64_t> pureCallees;   // small helpers that only read (`return st ? st->num : -1;`), compiled in the rebuilt function's own object: cl
+                                      // moves or drops calls to them, so both sides run them instead of recording a call
+    std::set<uint32_t> ownTails;   // functions (rva) this run executes as part of the function when it jumps to them
     std::set<uint64_t> ownThunks;  // SemCheckRebuilt: VAs of the import thunks linked with the rebuilt function (read from its image; every other
                                    // call target is read from the original image: the rebuilt layout may run over the next function)  // a call whose target's summary never returns halts (SemCheckRebuilt: no lifted noreturn sites)
     const std::set<uint64_t>* noRetTargets = nullptr;    // machine vs machine: callees the ORIGINAL halted at as noreturn (the rebuilt run halts there too)
@@ -178,7 +214,7 @@ bool SemCheck(Decompiler& d, uint32_t rva, const SemOptions& o, SemResult& res, 
 // Compared per seed: outcome, the return value at the function's summary width, every call (target, and each argument
 // the callee's summary reads), and every byte written outside the frame.
 bool SemCheckRebuilt(Decompiler& d, Image& scratch, uint32_t rva, uint32_t origLen, const std::vector<uint8_t>& bytes, uint32_t codeLen,
-                     const std::vector<uint32_t>& thunkOffs, const SemOptions& o, SemResult& res, std::string& err);
+                     const std::vector<uint32_t>& thunkOffs, const SemOptions& o, SemResult& res, std::string& err, const std::vector<uint32_t>* outJumps = nullptr);
 // Is libunicorn loadable? (REVERSEME_UNICORN, the system library, or a venv under tools/.)
 bool SemEmuAvailable(std::string& why);
 // In-image copies of memset / memcpy / memmove (a statically linked CRT's, `memset_18078932A`): VA -> the C name. The machine

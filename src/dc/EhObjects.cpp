@@ -64,7 +64,7 @@ bool DecodeFunclet(const Image& im, uint32_t a, int64_t& x, uint32_t& d) {
     csh h;
     if (cs_open(CS_ARCH_X86, CS_MODE_64, &h) != CS_ERR_OK) return false;
     cs_option(h, CS_OPT_DETAIL, CS_OPT_ON);
-    bool ok = false, haveLea = false; unsigned frameReg = X86_REG_RDX;
+    bool ok = false, haveLea = false, extra = false; unsigned frameReg = X86_REG_RDX;
     cs_insn* ins = nullptr;
     if (im.valid(a, 48)) {
         size_t n = cs_disasm(h, &im.img[a], 48, im.base + a, 0, &ins);
@@ -72,10 +72,14 @@ bool DecodeFunclet(const Image& im, uint32_t a, int64_t& x, uint32_t& d) {
             cs_x86& xi = ins[i].detail->x86;
             if (ins[i].id == X86_INS_MOV && xi.op_count == 2 && xi.operands[0].type == X86_OP_REG && xi.operands[0].reg == X86_REG_RBP &&
                 xi.operands[1].type == X86_OP_REG && xi.operands[1].reg == X86_REG_RDX) { frameReg = X86_REG_RBP; continue; }
+            // more arguments than the object (`lea r9, dtor; lea r8d, [n]; lea edx, [size]; jmp eh_vector_destructor_iterator`): no
+            // destructor a C++ object can name with `this` alone -- the explicit call stays (as ~T() it ran with edx/r8/r9 unset)
+            if ((ins[i].id == X86_INS_LEA || ins[i].id == X86_INS_MOV) && xi.op_count == 2 && xi.operands[0].type == X86_OP_REG)
+                switch (xi.operands[0].reg) { case X86_REG_R8: case X86_REG_R8D: case X86_REG_R9: case X86_REG_R9D: extra = true; break; default: break; }
             if (ins[i].id == X86_INS_LEA && xi.operands[0].reg == X86_REG_RCX && xi.operands[1].mem.base == frameReg &&
                 xi.operands[1].mem.index == X86_REG_INVALID) { x = xi.operands[1].mem.disp; haveLea = true; continue; }
             if ((ins[i].id == X86_INS_JMP || ins[i].id == X86_INS_CALL) && xi.op_count == 1 && xi.operands[0].type == X86_OP_IMM) {
-                if (haveLea) { d = (uint32_t)(xi.operands[0].imm - im.base); ok = true; }
+                if (haveLea && !extra) { d = (uint32_t)(xi.operands[0].imm - im.base); ok = true; }
                 break;
             }
             if (ins[i].id == X86_INS_RET || (ins[i].id != X86_INS_PUSH && ins[i].id != X86_INS_SUB && ins[i].id != X86_INS_MOV && ins[i].id != X86_INS_LEA)) break;

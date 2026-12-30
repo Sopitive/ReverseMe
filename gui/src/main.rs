@@ -1,5 +1,5 @@
 //! ReverseMe GUI: a friendly front-end for the `reverseme` command line.
-use reverseme_gui::{app, headless, model, rm, settings, ui, util};
+use reverseme_gui::{app, appicon, headless, model, rm, settings, ui, util};
 
 use app::core::Core;
 use std::sync::mpsc::{channel, Receiver};
@@ -46,6 +46,9 @@ fn main() -> eframe::Result<()> {
     let sample = arg(&args, "--sample").unwrap_or_else(default_sample);
     if let Some(d) = arg(&args, "--scratch") {
         headless::set_scratch(std::path::PathBuf::from(d));
+    }
+    if args.iter().any(|a| a == "--add-to-menu") {   // Linux: Help > Add to the app menu, without a window
+        std::process::exit(match appicon::add_to_menu() { Ok(()) => 0, Err(e) => { eprintln!("{e}"); 1 } });
     }
     if args.iter().any(|a| a == "--self-test") {
         let rc = headless::selftest::run(&sample, &arg(&args, "--reverseme").unwrap_or_default());
@@ -104,7 +107,8 @@ fn main() -> eframe::Result<()> {
         std::process::exit(headless::shots::run(std::path::Path::new(&dir), &sample, &arg(&args, "--function").unwrap_or_else(|| "memcpy".into()), &arg(&args, "--reverseme").unwrap_or_default()));
     }
     let cfg_dir = args.iter().position(|a| a == "--config-dir").and_then(|i| args.get(i + 1)).map(std::path::PathBuf::from).unwrap_or_else(settings::config_dir_default);
-    let opts = eframe::NativeOptions { viewport: egui::ViewportBuilder::default().with_inner_size([1400.0, 860.0]).with_title("ReverseMe"), ..Default::default() };
+    let opts = eframe::NativeOptions { viewport: appicon::viewport(&appicon::GUI).with_inner_size([1400.0, 860.0]), ..Default::default() };
+    appicon::follow();
     eframe::run_native("ReverseMe", opts, Box::new(move |cc| {
         ui::theme::install_fonts(&cc.egui_ctx); // before the first frame: the style names the "medium" family
         let settings = settings::Settings::load(&cfg_dir);

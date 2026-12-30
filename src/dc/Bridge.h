@@ -126,7 +126,7 @@ bool EmulateSession(const std::string& pePath, uint32_t rva,
 bool BehavePrepare(const std::string& pePath, std::string& err);   // load the decompiler + scratch image now (before forking checks)
 int BehaveCheck(const std::string& pePath, uint32_t rva, uint32_t origLen, const std::vector<uint8_t>& bytes, uint32_t codeLen,
                 const std::vector<uint32_t>& thunkOffs, int seeds, std::string& why,
-                const std::set<uint32_t>* funcStarts = nullptr, const std::set<uint64_t>* sameObjCallees = nullptr, uint64_t maxSteps = 0);
+                const std::set<uint32_t>* funcStarts = nullptr, const std::set<uint64_t>* sameObjCallees = nullptr, uint64_t maxSteps = 0, const std::vector<uint32_t>* outJumps = nullptr);
 
 // Symbolic summary (dc/SymSum.h): the function's return/stores/calls as formulas over its inputs,
 // per path, with path conditions. No execution. `out` gets the formatted summary.

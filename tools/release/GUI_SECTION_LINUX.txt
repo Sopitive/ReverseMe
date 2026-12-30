@@ -14,6 +14,9 @@ The GUI
   Run it: ./reverseme-gui   (or `./reverseme gui`, which finds and starts
   it for you), or double-click it in a file manager.
 
+  Help > Add to the app menu puts it in your desktop's menu and gives it
+  its icon in the taskbar (Wayland desktops take the icon from there).
+
   It needs a newer glibc than the CLI does (this binary alone, not
   `reverseme` itself): a 2022-or-later Linux (glibc 2.35+; Ubuntu 22.04+,
   Debian 12+, Fedora 36+, ...). If your system is older, the CLI still

@@ -57,17 +57,19 @@ pub fn show(ui: &mut Ui, core: &mut Core, acts: &mut Vec<Action>) {
     });
 }
 
-/// The logo mark (an accent tile with a decompile bracket) and the product line.
+/// The icon and the product line.
 fn hero(ui: &mut Ui) {
     let p = pal(ui.ctx());
     ui.horizontal(|ui| {
-        let (r, _) = ui.allocate_exact_size(egui::vec2(52.0, 52.0), egui::Sense::hover());
-        ui.painter().rect_filled(r, egui::CornerRadius::same(12), p.accent);
-        let c = r.center();
-        let st = egui::Stroke::new(3.0, p.accent_text);
-        // `{ }` drawn as two chevrons: code being read
-        ui.painter().add(egui::Shape::line(vec![egui::pos2(c.x - 6.0, c.y - 11.0), egui::pos2(c.x - 14.0, c.y), egui::pos2(c.x - 6.0, c.y + 11.0)], st));
-        ui.painter().add(egui::Shape::line(vec![egui::pos2(c.x + 6.0, c.y - 11.0), egui::pos2(c.x + 14.0, c.y), egui::pos2(c.x + 6.0, c.y + 11.0)], st));
+        let (r, _) = ui.allocate_exact_size(egui::vec2(64.0, 64.0), egui::Sense::hover());
+        let id = egui::Id::new("rm-logo");
+        let logo = ui.data(|d| d.get_temp::<egui::TextureHandle>(id)).or_else(|| {
+            let i = crate::appicon::GUI.image()?;
+            let t = ui.ctx().load_texture("logo", i, egui::TextureOptions { mipmap_mode: Some(egui::TextureFilter::Linear), ..egui::TextureOptions::LINEAR });
+            ui.data_mut(|d| d.insert_temp(id, t.clone()));
+            Some(t)
+        });
+        if let Some(t) = logo { ui.painter().image(t.id(), r, egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)), egui::Color32::WHITE); }
         ui.add_space(8.0);
         ui.vertical(|ui| {
             ui.label(RichText::new("ReverseMe").size(30.0).family(super::theme::medium()).color(p.text_strong));
@@ -86,6 +88,16 @@ fn footer(ui: &mut Ui, core: &mut Core, acts: &mut Vec<Action>) {
         if ui.link("Settings").on_hover_text("Where ReverseMe lives, theme, where names are saved").clicked() {
             core.dialogs.settings = true;
         }
+        // asked for, not done silently: it writes to the user's own menu
+        let known = egui::Id::new("rm-in-menu");
+        let there = ui.data(|d| d.get_temp::<bool>(known)).unwrap_or_else(|| { let v = crate::appicon::in_menu(); ui.data_mut(|d| d.insert_temp(known, v)); v });
+        if !there {
+            ui.label(RichText::new("\u{00B7}").color(p.faint));
+            if ui.link("Add to the app menu").on_hover_text("Also gives the window its icon in the taskbar").clicked() {
+                super::layout::add_to_menu(core);
+                ui.data_mut(|d| d.insert_temp(known, true));
+            }
+        }
         ui.label(RichText::new("\u{00B7}").color(p.faint));
         ui.label(RichText::new(if core.cli_version.is_empty() { "ReverseMe command line not found".to_string() } else { core.cli_version.clone() }).color(p.faint).small());
     });
@@ -94,7 +106,7 @@ fn footer(ui: &mut Ui, core: &mut Core, acts: &mut Vec<Action>) {
 fn drop_zone(ui: &mut Ui, core: &mut Core, acts: &mut Vec<Action>) {
     let p = pal(ui.ctx());
     let hovering = ui.ctx().input(|i| !i.raw.hovered_files.is_empty());
-    let resp = egui::Frame::new().fill(if hovering { p.accent_soft } else { p.surface }).corner_radius(egui::CornerRadius::same(12)).inner_margin(egui::Margin::symmetric(28, 30)).show(ui, |ui| {
+    let resp = egui::Frame::new().fill(if hovering { p.accent_soft } else { p.surface }).corner_radius(p.r(12)).inner_margin(egui::Margin::symmetric(28, 30)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.vertical_centered(|ui| {
             ui.label(RichText::new(if hovering { "Release to open" } else { "Drop a binary or source file here" }).size(19.0).family(super::theme::medium()).color(p.text_strong));
@@ -157,7 +169,7 @@ fn recent(ui: &mut Ui, core: &mut Core, acts: &mut Vec<Action>) {
             let exists = std::path::Path::new(&path).is_file();
             let h = 40.0;
             let (r, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), h), if exists { egui::Sense::click() } else { egui::Sense::hover() });
-            if resp.hovered() && exists { ui.painter().rect_filled(r, egui::CornerRadius::same(6), p.hover_bg); }
+            if resp.hovered() && exists { ui.painter().rect_filled(r, p.r(6), p.hover_bg); }
             let name_col = if exists { p.text_strong } else { p.faint };
             ui.painter().text(egui::pos2(r.left() + 12.0, r.top() + 12.0), egui::Align2::LEFT_CENTER, crate::util::file_name(&path), egui::FontId::new(14.0, super::theme::medium()), name_col);
             let sub = if exists { path.clone() } else { format!("{path}  (not found)") };

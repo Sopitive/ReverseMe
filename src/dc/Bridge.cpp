@@ -386,7 +386,7 @@ bool BehavePrepare(const std::string& pePath, std::string& err) {   // (a parent
     return true;
 }
 int BehaveCheck(const std::string& pePath, uint32_t rva, uint32_t origLen, const std::vector<uint8_t>& bytes, uint32_t codeLen,
-                const std::vector<uint32_t>& thunkOffs, int seeds, std::string& why, const std::set<uint32_t>* funcStarts, const std::set<uint64_t>* sameObjCallees, uint64_t maxSteps) {
+                const std::vector<uint32_t>& thunkOffs, int seeds, std::string& why, const std::set<uint32_t>* funcStarts, const std::set<uint64_t>* sameObjCallees, uint64_t maxSteps, const std::vector<uint32_t>* outJumps) {
     std::string err;
     dc::Decompiler* d = Get(pePath, err);
     if (!d) { why = "load failed: " + err; return 2; }
@@ -395,7 +395,7 @@ int BehaveCheck(const std::string& pePath, uint32_t rva, uint32_t origLen, const
     dc::SemOptions o; o.seeds = seeds > 0 ? seeds : 8; o.funcStarts = funcStarts; o.sameObjCallees = sameObjCallees;
     dc::SemResult r;
     if (maxSteps) o.maxSteps = maxSteps;
-    if (!dc::SemCheckRebuilt(*d, *scratch, rva, origLen, bytes, codeLen, thunkOffs, o, r, err)) { why = err; return 2; }
+    if (!dc::SemCheckRebuilt(*d, *scratch, rva, origLen, bytes, codeLen, thunkOffs, o, r, err, outJumps)) { why = err; return 2; }
     if (r.verdict == "ok") {
         char b[128]; snprintf(b, sizeof b, "%d seeds, %.0f%% of the original's instructions run, %zu callee(s) stubbed", r.compared,
                               r.coverage < 0 ? 0.0 : 100.0 * r.coverage, r.stubbed.size()); why = b;

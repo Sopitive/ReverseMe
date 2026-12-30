@@ -3,6 +3,7 @@ tools/msvc/build.py
 tools/msvc/regions.example.csv
 tools/msvc/cl_wine.sh
 tools/msvc/get_toolset.sh
+tools/msvc/get_vs2015.sh
 tools/emit/relocverify.py
 tools/emit/loadhost.c
 tools/emit/equiv.py
@@ -47,5 +48,13 @@ tools/sdk/recipes/libpng.json
 tools/sdk/recipes/libvorbis.json
 tools/sdk/recipes/lua.json
 tools/sdk/recipes/openssl.json
+tools/sdk/recipes/openssl102.json
 tools/sdk/recipes/sqlite.json
 tools/sdk/recipes/zlib.json
+tools/sdk/rb_build.py
+tools/sdk/rb_fetch.py
+tools/libmatch/libmatch.py
+tools/libmatch/match.py
+tools/edit_model/autovar.py
+tools/edit_model/localfix.py
+tools/permute/region.py

@@ -307,6 +307,11 @@ pub struct Dialogs {
     /// Set type: (what, edit text).
     pub set_type: Option<(crate::model::settype::TypeTarget, String)>,
     pub settings: bool,
+    /// View > Appearance, and what went wrong with a theme file there.
+    pub look: bool,
+    /// Recompile > Library source, while it is open.
+    pub library_sources: Option<super::libsrc::LibWin>,
+    pub look_problem: Option<String>,
     pub help: bool,
     pub about: bool,
     pub palette: Option<super::palette::PaletteState>,

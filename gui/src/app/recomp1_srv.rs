@@ -46,10 +46,11 @@ fn pool() -> &'static Mutex<HashMap<(PathBuf, String), Server>> {
 
 const MARK: char = '\u{1e}';
 
-fn start(env: &Env, module: &str, cancel: &Cancel) -> Result<Server, RmError> {
+fn start(env: &Env, module: &str, ver: &str, cancel: &Cancel) -> Result<Server, RmError> {
     let shown = format!("reverseme recomp1 {module} --serve");
     let mut cmd = Command::new(&env.exe);
     cmd.args(["recomp1", module, "--serve"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    if !ver.is_empty() { cmd.env("RM_MSVC_VER", ver); }
     crate::rm::proc::configure(&mut cmd, env);
     let mut child = cmd.spawn().map_err(|e| RmError::new(&shown, format!("could not start reverseme: {e}")))?;
     let stdin = child.stdin.take();
@@ -85,15 +86,15 @@ pub struct Reply {
 }
 
 /// Run `recomp1 <module> <args...>` on a warm server (started on first use). An error means the server could not be
-/// started or died mid-request: the caller can fall back to a one-shot run.
-pub fn call(env: &Env, module: &str, args: &[String], cancel: &Cancel, timeout: Duration) -> Result<Reply, RmError> {
-    let key = (env.exe.clone(), module.to_string());
+/// started or died mid-request: the caller can fall back to a one-shot run. `ver`: the toolset ("" = the tree's own).
+pub fn call(env: &Env, module: &str, ver: &str, args: &[String], cancel: &Cancel, timeout: Duration) -> Result<Reply, RmError> {
+    let key = (env.exe.clone(), format!("{module}\t{ver}"));
     let shown = format!("reverseme recomp1 {module} {}", args.join(" "));
     if args.iter().any(|a| a.contains('\t') || a.contains('\n')) {
         return Err(RmError::new(&shown, "an argument holds a tab or a newline"));
     }
     let taken = pool().lock().unwrap().remove(&key);
-    let mut s = match taken { Some(s) => s, None => start(env, module, cancel)? };
+    let mut s = match taken { Some(s) => s, None => start(env, module, ver, cancel)? };
     while s.rx.try_recv().is_ok() {}   // nothing left over from an earlier request
     let line = args.join("\t") + "\n";
     s.stdin.as_mut().unwrap().write_all(line.as_bytes()).and_then(|_| s.stdin.as_mut().unwrap().flush())
@@ -135,14 +136,14 @@ mod tests {
         for va in v("RM_SRV_VAS").split(',') {
             let t = Instant::now();
             let args: Vec<String> = [v("RM_SRV_TREE").as_str(), va, "--behave", "--json"].iter().map(|s| s.to_string()).collect();
-            let r = call(&env, &v("RM_SRV_MODULE"), &args, &c, Duration::from_secs(300)).unwrap();
+            let r = call(&env, &v("RM_SRV_MODULE"), "", &args, &c, Duration::from_secs(300)).unwrap();
             let rc = crate::app::autovar::parse_recheck(&r.stdout).unwrap();
             eprintln!("{va}: code {} {} edits {} behave {} in {:?}", r.code, rc.verdict, rc.edits, rc.behave, t.elapsed());
             assert!(r.stderr.lines().all(|l| !l.starts_with(MARK)));
         }
         // a bad request answers with an error, and the server stays usable
         let bad: Vec<String> = vec![v("RM_SRV_TREE"), "0x1".into(), "--json".into()];
-        let r = call(&env, &v("RM_SRV_MODULE"), &bad, &c, Duration::from_secs(60)).unwrap();
+        let r = call(&env, &v("RM_SRV_MODULE"), "", &bad, &c, Duration::from_secs(60)).unwrap();
         eprintln!("bad request: code {} stderr {:?}", r.code, r.stderr.trim());
         assert_ne!(r.code, 0);
         assert_eq!(pool().lock().unwrap().len(), 1);

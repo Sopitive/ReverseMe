@@ -4,6 +4,7 @@
 #include "dc/Struct.h"
 #include "dc/Passes.h"
 #include "dc/RetUse.h"
+#include <capstone/capstone.h>
 #include <cstdio>
 #include <cstring>
 #include <cstdlib>
@@ -17,6 +18,9 @@ namespace {
 std::string Hx(uint64_t v) { char b[24]; snprintf(b, sizeof b, "0x%llX", (unsigned long long)v); return b; }
 
 bool Comparable(SemEnd e) { return e == SemEnd::Return || e == SemEnd::Halt; }
+// Also a run stopped after its 400th call (a loop only a skipped callee would end): both sides stop at the same call, and what they did
+// until then compares like any other run.
+bool Comparable(const SemRun& r) { return Comparable(r.end) || (r.end == SemEnd::Timeout && r.why == "call budget"); }
 
 // One seed: the list of differences (empty = agree).
 std::vector<std::string> Diff(const Function& fn, const SemWorld& W, const SemRun& m, const SemRun& c) {
@@ -270,7 +274,74 @@ bool SameCallee(Decompiler& d, uint64_t x, uint64_t y) {
 
 // Machine vs machine: what the callee's summary says it reads is compared (an argument register the callee
 // ignores may hold anything); an unknown callee's arguments are not compared.
-std::vector<std::string> DiffMachines(Decompiler& d, uint32_t rva, const SemWorld& W, const SemRun& m, const SemRun& r) {
+// salted: the original once more in the same world with other junk (SemWorld::salt), taking the same path. A byte it passes, returns
+// or stores that changed came from an uninitialized register or local: the program cannot depend on it, so it is not compared.
+uint64_t DefinedMask(uint64_t a, uint64_t b) {
+    uint64_t m = 0;
+    for (int k = 0; k < 64; k += 8) if (((a ^ b) >> k & 0xFF) == 0) m |= 0xFFull << k;
+    return m;
+}
+// A leaf of at most 64 bytes that writes no memory, calls nothing and always comes back: every path is a forward jump inside it or `ret`.
+bool ReadsOnly(const Image& im, uint32_t rva) {
+    csh cs;
+    if (!im.isExec(rva) || cs_open(CS_ARCH_X86, CS_MODE_64, &cs) != CS_ERR_OK) return false;
+    cs_option(cs, CS_OPT_DETAIL, CS_OPT_ON);
+    bool ok = false; uint32_t a = rva, far = rva;
+    while (a < rva + 64 && im.valid(a, 16)) {
+        cs_insn* ci = nullptr;
+        if (cs_disasm(cs, im.ptr(a), 16, a, 1, &ci) != 1) break;
+        const cs_x86& x = ci->detail->x86;
+        bool bad = ci->id == X86_INS_CALL || ci->id == X86_INS_PUSH || ci->id == X86_INS_POP || ci->id == X86_INS_INT3 || x.prefix[0] == X86_PREFIX_LOCK || x.prefix[0] == X86_PREFIX_REP;
+        for (int k = 0; k < x.op_count; ++k) if (x.operands[k].type == X86_OP_MEM && (x.operands[k].access & CS_AC_WRITE)) bad = true;
+        bool stop = false;
+        if (cs_insn_group(cs, ci, CS_GRP_JUMP)) {
+            if (x.op_count != 1 || x.operands[0].type != X86_OP_IMM || (uint64_t)x.operands[0].imm <= a || (uint64_t)x.operands[0].imm >= rva + 64u) bad = true;
+            else far = std::max(far, (uint32_t)x.operands[0].imm);
+            stop = ci->id == X86_INS_JMP;
+        } else if (ci->id == X86_INS_RET) stop = true;
+        a += ci->size;
+        cs_free(ci, 1);
+        if (bad) break;
+        if (stop && far < a) { ok = true; break; }
+    }
+    cs_close(&cs);
+    return ok;
+}
+// The same address: what lies above bit 47 of a wild call target is not kept by the emulator's jump, only by its call.
+bool SameTarget(uint64_t a, uint64_t b) { return a == b || (((a | b) >> 48) && ((a ^ b) & 0x0000FFFFFFFFFFFFull) == 0); }
+
+// Argument j points into each side's own frame: the object there is part of the argument. ext: how many bytes the callee can reach (0 =
+// unknown: only bytes both sides stored themselves are compared, in the first 16 -- past the object the two frames differ).
+bool SameObject(const SemWorld& W, const SemCall& a, const SemCall& b, const SemCall* salted, size_t j, uint16_t ext, std::string& why) {
+    if (j >= a.obj.size() || j >= b.obj.size() || a.obj[j].b.empty() || b.obj[j].b.empty()) return true;
+    const auto& x = a.obj[j]; const auto& y = b.obj[j];
+    size_t n = std::min({ x.b.size(), y.b.size(), ext ? (size_t)ext : (size_t)16 });
+    auto word = [](const std::vector<uint8_t>& v, size_t q) { uint64_t w = 0; if (q + 8 <= v.size()) memcpy(&w, &v[q], 8); return w; };
+    // the /GS cookie ^ rsp lies above the last local: an object ends there (a pointer to it is the end of an array)
+    static thread_local const Image* ci = nullptr; static thread_local uint64_t cv = 0;
+    if (ci != W.im) { ci = W.im; cv = GsCookieInit(*W.im); }
+    auto stopAtCookie = [&](const SemCall::Obj& o, uint64_t at) {
+        for (size_t s = (8 - (at & 7)) & 7; cv && s < n && s + 8 <= o.b.size(); s += 8) if (W.inFrame(word(o.b, s) ^ cv)) { n = s; break; }
+    };
+    stopAtCookie(x, a.a[j]);
+    if (!ext) stopAtCookie(y, b.a[j]);
+    for (size_t q = 0; q < n; ++q) {
+        if (!x.own[q] || x.b[q] == y.b[q] || (!ext && !y.own[q])) continue;
+        if (salted && (j >= salted->obj.size() || q >= salted->obj[j].b.size() || salted->obj[j].b[q] != x.b[q])) continue;   // junk in the original
+        bool ptr = false;   // a pointer to another local
+        for (size_t s = q >= 7 ? q - 7 : 0; s <= q && !ptr; ++s) ptr = W.inFrame(word(x.b, s)) && W.inFrame(word(y.b, s));
+        if (ptr) continue;
+        if (!ext) {   // a saved register, not the object
+            bool saved = false;
+            for (int g = 0; g < 16 && !saved; ++g) saved = word(x.b, q & ~(size_t)7) == W.gpr[g] || word(y.b, q & ~(size_t)7) == W.gpr[g];
+            if (saved) continue;
+        }
+        char t[96]; snprintf(t, sizeof t, " points to a local whose byte +0x%zX is 0x%02X in the original, 0x%02X rebuilt%s", q, x.b[q], y.b[q], ext ? "" : " (size unknown)");
+        why = " arg " + std::to_string(j + 1) + t; return false;
+    }
+    return true;
+}
+std::vector<std::string> DiffMachines(Decompiler& d, uint32_t rva, const SemWorld& W, const SemRun& m, const SemRun& r, const SemRun* salted = nullptr, const SemRun* clobbered = nullptr) {
     std::vector<std::string> out;
     if (m.end != r.end) { out.push_back(std::string("original ") + SemEndName(m.end) + (m.why.empty() ? "" : " (" + m.why + ")") + ", rebuilt " + SemEndName(r.end) + (r.why.empty() ? "" : " (" + r.why + ")")); return out; }
     const Summary* self = d.summary(rva, d.maxDepth);
@@ -296,6 +367,7 @@ std::vector<std::string> DiffMachines(Decompiler& d, uint32_t rva, const SemWorl
                 uint64_t cm = MaskOf(cs->retSize);
                 if (m.rax == (W.callRet((int)k) & cm) && (r.rax & cm) == (m.rax & cm)) { mk &= cm; break; }
             }
+        if (salted) mk &= self->retFloat ? DefinedMask(m.xmm0[0], salted->xmm0[0]) : DefinedMask(m.rax, salted->rax);
         uint64_t a = (self->retFloat ? m.xmm0[0] : m.rax) & mk, b = (self->retFloat ? r.xmm0[0] : r.rax) & mk;
         // a float result the original never wrote (xmm0 still holds the caller's entry value): undefined
         bool xmmUntouched = self->retFloat && (m.xmm0[0] & mk) == (W.xmm[0][0] & mk);
@@ -344,7 +416,7 @@ std::vector<std::string> DiffMachines(Decompiler& d, uint32_t rva, const SemWorl
     for (size_t i = 0; i < n; ++i) {
         const SemCall& a = m.calls[i]; const SemCall& b = r.calls[i];
         std::string at = "call #" + std::to_string(i) + " (original ip " + Hx(a.ip) + ")";
-        if (a.target != b.target && !SameCallee(d, a.target, b.target)) { out.push_back(at + " target: original " + Hx(a.target) + ", rebuilt " + Hx(b.target)); break; }
+        if (!SameTarget(a.target, b.target) && !SameCallee(d, a.target, b.target)) { out.push_back(at + " target: original " + Hx(a.target) + ", rebuilt " + Hx(b.target)); break; }
         uint32_t t = im.vaToRva(a.target);
         const Summary* s = t != 0xFFFFFFFFu ? d.summary(t, d.maxDepth) : nullptr;
         if ((!s || !s->known) && !a.imp.empty()) {   // an import: its prototype says which arguments it reads (Win32, CRT, D3D entry points)
@@ -358,8 +430,30 @@ std::vector<std::string> DiffMachines(Decompiler& d, uint32_t rva, const SemWorl
             }
             s = &f->second;
         }
-        if (!s || !s->known) continue;
+        if (!s || !s->known) {   // nothing known about the callee: the argument registers both sides set for this call
+            for (size_t j = 0; j < 4 && (a.fresh & b.fresh) >> j & 1; ++j) {
+                uint64_t mk = a.aw[j] ? MaskOf(std::min<uint8_t>(a.aw[j], 8)) : ~0ull;
+                if (salted) mk &= DefinedMask(a.a[j], salted->calls[i].a[j]);
+                const uint64_t va = a.a[j] & mk, vb = b.a[j] & mk;
+                std::string ow;
+                if (W.inFrame(a.a[j]) && W.inFrame(b.a[j])) { if (SameObject(W, a, b, salted ? &salted->calls[i] : nullptr, j, 0, ow)) continue; }
+                else if (va == vb || OriginalGarbage(W, self, va, vb, mk, i)) continue;
+                else ow = " arg " + std::to_string(j + 1) + ": original " + Hx(va) + ", rebuilt " + Hx(vb);
+                out.push_back(at + " -> " + Hx(a.target) + ow); break;
+            }
+            if (!out.empty()) break;
+            continue;
+        }
         bool bad = false;
+        // a variadic callee: past its named parameters, what the original set for this call -- registers, then contiguous stack slots
+        if (s->variadic)
+            for (size_t j = s->params.size(); j < a.a.size() && j < 24 && (a.fresh >> j & 1) && !bad; ++j) {
+                uint64_t mk = j < a.aw.size() && a.aw[j] ? MaskOf(a.aw[j]) : ~0ull;
+                if (salted) mk &= DefinedMask(a.a[j], salted->calls[i].a[j]);
+                const uint64_t va = a.a[j] & mk, vb = b.a[j] & mk;
+                if (va == vb || (W.inFrame(a.a[j]) && W.inFrame(b.a[j])) || OriginalGarbage(W, self, va, vb, mk, i)) continue;
+                out.push_back(at + " -> " + Hx(a.target) + " variable arg " + std::to_string(j + 1) + ": original " + Hx(va) + ", rebuilt " + Hx(vb)); bad = true;
+            }
         for (size_t j = 0; j < s->params.size() && !bad; ++j) {
             const ParamInfo& p = s->params[j];
             if (p.unread) continue;
@@ -370,12 +464,17 @@ std::vector<std::string> DiffMachines(Decompiler& d, uint32_t rva, const SemWorl
             // (a stack argument the same: `mov dword ptr [rsp+28h], r14d` leaves the slot's high dword as stale frame content)
             if (!(slot < 4 && p.isFloat) && slot < (int)a.aw.size() && a.aw[slot] && a.aw[slot] < width) width = a.aw[slot];
             uint64_t mk = MaskOf(width);
+            if (salted && (size_t)slot < a.a.size()) mk &= slot < 4 && p.isFloat ? DefinedMask(a.x[slot], salted->calls[i].x[slot]) : DefinedMask(a.a[slot], salted->calls[i].a[slot]);
             uint64_t va, vb;
             if (slot < 4 && p.isFloat) { va = a.x[slot] & mk; vb = b.x[slot] & mk; }
             else if (slot < 4) { va = a.a[slot] & mk; vb = b.a[slot] & mk; }
             else if ((size_t)slot < a.a.size()) { va = a.a[slot] & mk; vb = b.a[slot] & mk; }   // a[4 + k] = stack argument k
             else continue;
-            if (p.size == 8 && W.inFrame(va) && W.inFrame(vb)) continue;   // &local on each side: frame layouts differ, the callee sees "my frame"
+            if (p.size == 8 && slot < (int)a.a.size() && !p.isFloat && W.inFrame(a.a[slot]) && W.inFrame(b.a[slot])) {
+                std::string ow;
+                if (SameObject(W, a, b, salted ? &salted->calls[i] : nullptr, slot, p.extent, ow)) continue;
+                out.push_back(at + " -> " + Hx(a.target) + ow); bad = true; continue;
+            }   // &local on each side: frame layouts differ, the callee sees "my frame"
             if (OriginalGarbage(W, self, va, vb, mk, i)) continue;   // the original passes a register nobody set: undefined, any value agrees
             if (p.isFloat && slot < 4) {   // an xmm argument register the original never set: still the caller's entry value
                 bool entry = false;
@@ -390,6 +489,9 @@ std::vector<std::string> DiffMachines(Decompiler& d, uint32_t rva, const SemWorl
                 }
                 if (entry) continue;
             }
+            // an argument register the original did not set after an earlier call (its callee is known to leave it alone, the source's is
+            // not): OpenSSL's EVP_MD_CTX_cleanup(ctx) with rdx / r8 as they were. dc prints such a value as 0
+            if (vb == 0 && clobbered && slot < 4 && !p.isFloat && !(DefinedMask(a.a[slot], clobbered->calls[i].a[slot]) & mk)) continue;
             if (va != vb) { out.push_back(at + " -> " + Hx(a.target) + " arg " + std::to_string(j + 1) + ": original " + Hx(va) + ", rebuilt " + Hx(vb)); bad = true; }
         }
         if (bad) break;
@@ -399,6 +501,18 @@ std::vector<std::string> DiffMachines(Decompiler& d, uint32_t rva, const SemWorl
     auto val = [&](const SemRun& x, uint64_t ad) { auto it = x.writes.find(ad); return it != x.writes.end() ? (int)it->second : (int)W.initByte(ad); };
     for (auto& [ad, v] : m.writes) if (val(r, ad) != v) diff[ad] = { v, val(r, ad) };
     for (auto& [ad, v] : r.writes) if (val(m, ad) != v) diff[ad] = { val(m, ad), v };
+    auto whole = [&](const SemRun& x, uint64_t q) { uint64_t v = 0; for (int k = 0; k < 8; ++k) v |= (uint64_t)(uint8_t)val(x, q + k) << (8 * k); return v; };
+    for (auto it = diff.begin(); it != diff.end();) {
+        const uint64_t ad = it->first;
+        bool same = salted && val(*salted, ad) != it->second.first;
+        // the stack above the arguments: only an address made of a local's and a made-up offset gets there (`local + vbtable[1]`), and
+        // where that is depends on the frame
+        same |= ad > SemWorld::kStackTop && ad < SemWorld::kStackTop + 0x20000 && !W.inFrame(ad);
+        // a pointer to a local stored outside the frame (a list node linked to its head on the stack): the frame layouts differ,
+        // as for a pointer passed to a callee
+        for (int k = 0; k < 8 && !same; ++k) same = W.inFrame(whole(m, ad - k)) && W.inFrame(whole(r, ad - k));
+        it = same ? diff.erase(it) : std::next(it);
+    }
     if (!diff.empty())
         out.push_back("memory: " + std::to_string(diff.size()) + " byte(s) differ, first at " + Hx(diff.begin()->first) + " original " + Hx((uint64_t)diff.begin()->second.first) + " rebuilt " + Hx((uint64_t)diff.begin()->second.second));
     return out;
@@ -407,7 +521,7 @@ std::vector<std::string> DiffMachines(Decompiler& d, uint32_t rva, const SemWorl
 } // namespace
 
 bool SemCheckRebuilt(Decompiler& d, Image& scratch, uint32_t rva, uint32_t origLen, const std::vector<uint8_t>& bytes, uint32_t codeLen,
-                     const std::vector<uint32_t>& thunkOffs, const SemOptions& o0, SemResult& res, std::string& err) {
+                     const std::vector<uint32_t>& thunkOffs, const SemOptions& o0, SemResult& res, std::string& err, const std::vector<uint32_t>* outJumps) {
     std::string why;
     if (!SemEmuAvailable(why)) { err = why; return false; }
     const Image& im = d.image();
@@ -416,6 +530,13 @@ bool SemCheckRebuilt(Decompiler& d, Image& scratch, uint32_t rva, uint32_t origL
     SemEnginePtr engOrig = NewSemEngine(), engReb = NewSemEngine();
     SemOptions o = o0; o.noRetBySummary = true; o.coverage = true; o.engine = engOrig.get();
     SemOptions orb = o; orb.engine = engReb.get(); for (uint32_t t : thunkOffs) orb.ownThunks.insert(im.base + rva + t);
+    if (outJumps) for (uint32_t t : *outJumps) orb.outJumps.insert(im.base + rva + t);
+    orb.maxSteps = 2 * o.maxSteps;   // (a loop the original ends just under the limit)
+    if (o0.sameObjCallees) for (uint64_t t : *o0.sameObjCallees) {
+        const uint32_t tr = im.vaToRva(t);
+        if (t + 64 > im.base + rva && t < im.base + rva + std::max<uint64_t>(bytes.size(), origLen)) continue;   // (under the rebuilt layout)
+        if (tr != 0xFFFFFFFFu && tr != rva && ReadsOnly(im, tr)) { o.pureCallees.insert(t); orb.pureCallees.insert(t); }
+    }
     std::set<uint64_t> covered; size_t ninsn = 0;
     Function orig, reb;
     orig.base = reb.base = im.base; orig.rva = reb.rva = rva;
@@ -441,20 +562,26 @@ bool SemCheckRebuilt(Decompiler& d, Image& scratch, uint32_t rva, uint32_t origL
         int nextSeed = 0;
         // one world (seed + guided bytes), both sides: false when the original could not be compared there
         int firstSeed = -1;
+        std::map<uint64_t, uint64_t> fillWords;   // ... and SemWorld::fillPoke
+        bool fillPtr = false;   // compareIn's worlds have SemWorld::ptrFill
         auto compareIn = [&](uint64_t seed, const std::map<uint64_t, uint8_t>& poke, const std::map<int, uint64_t>& ret, const std::map<int, uint64_t>& reg, const std::string& tag) {
-            SemWorld W; W.init(&im, seed); W.poke = poke; W.retPoke = ret;
-            SemWorld W2; W2.init(&scratch, seed); W2.poke = poke; W2.retPoke = ret;
+            SemWorld W; W.init(&im, seed); W.poke = poke; W.retPoke = ret; W.ptrFill = fillPtr; W.fillPoke = fillWords;
+            SemWorld W2; W2.init(&scratch, seed); W2.poke = poke; W2.retPoke = ret; W2.ptrFill = fillPtr; W2.fillPoke = fillWords;
             for (auto [rr, v] : reg) { W.gpr[rr] = v; W2.gpr[rr] = v; }
             SemRun m, r;
             SemEmuRun(d, orig, W, o, m);
             res.runs++;
-            if (!Comparable(m.end)) { reasons[std::string("original ") + SemEndName(m.end) + ": " + m.why]++; return false; }
+            if (!Comparable(m)) { reasons[std::string("original ") + SemEndName(m.end) + ": " + m.why]++; return false; }
             if (m.end == SemEnd::Halt && m.why.find("interrupt 0") != std::string::npos) { reasons["original divides by zero (undefined)"]++; return false; }
+            if (m.wroteCode) { reasons["the original writes over code (a random pointer)"]++; return false; }
             if (m.end == SemEnd::Halt && m.why == "noreturn" && m.haltTarget) noRetT.insert(m.haltTarget);
             SemOptions orw = orb; orw.keepByCall = &m.keeps; orw.noRetTargets = &noRetT;
             SemEmuRun(d, reb, W2, orw, r);
             // the emulator cannot run an instruction of the rebuild: a limit of the checker, not a verdict on the rebuild
             if (r.end == SemEnd::Unsupported) { reasons[std::string("rebuilt ") + SemEndName(r.end) + ": " + r.why]++; res.tolerated["rebuilt unsupported instruction"]++; return false; }
+            // the original loops on (a random list whose end lies before its start) and the rebuild counts the same loop's rounds first
+            // (`(end - begin) / 8`, which cl may do for signed bounds): no input a caller could give
+            if (m.end == SemEnd::Timeout && r.end != SemEnd::Timeout) { reasons["original timeout: call budget"]++; res.tolerated["the original never ends"]++; return false; }
             std::vector<std::string> diffs;
             if (r.end == SemEnd::Timeout && m.end != SemEnd::Timeout) {
                 std::string detail = "rebuilt runs past the step/call limit (" + r.why + ") where the original " + SemEndName(m.end) + "s";
@@ -462,6 +589,32 @@ bool SemCheckRebuilt(Decompiler& d, Image& scratch, uint32_t rva, uint32_t origL
                     detail += " after " + std::to_string(m.steps) + " instructions (limit " + std::to_string(orw.maxSteps) + ")";
                 diffs.push_back(detail);
             } else diffs = DiffMachines(d, rva, W, m, r);
+            // the original's last jump goes to code the tree lists as a function, and the rebuild has that code inside it: the
+            // original again with that code as its own
+            if (!diffs.empty() && o.funcStarts && !m.calls.empty() && m.calls.back().tail && r.calls.size() + 1 >= m.calls.size() && Comparable(r)) {
+                const uint32_t t = im.vaToRva(m.calls.back().target);
+                if (t != 0xFFFFFFFFu && o.funcStarts->count(t)) {
+                    SemOptions oj = o; oj.ownTails.insert(t); SemRun j; SemEmuRun(d, orig, W, oj, j);
+                    if (Comparable(j) && DiffMachines(d, rva, W, j, r).empty()) diffs.clear();
+                }
+            }
+            if (!diffs.empty() && Comparable(r) && !getenv("RM_BEHAVE_STRICT")) {   // does the original itself depend on junk there?
+                SemWorld Ws = W; Ws.salt = 1;
+                SemRun s; SemEmuRun(d, orig, Ws, o, s);
+                bool samePath = s.end == m.end && s.calls.size() == m.calls.size();
+                for (size_t k = 0; samePath && k < m.calls.size(); ++k) samePath = s.calls[k].target == m.calls[k].target;
+                if (!samePath) { reasons["the original's path depends on an uninitialized value"]++; res.tolerated["original's path depends on an uninitialized value"]++; return false; }
+                std::vector<std::string> left = DiffMachines(d, rva, W, m, r, &s);
+                if (!left.empty()) {
+                    SemWorld Wc = Ws; Wc.salt = 2; Wc.clobberAll = true;
+                    SemRun c; SemEmuRun(d, orig, Wc, o, c);
+                    bool same = c.end == m.end && c.calls.size() == m.calls.size();
+                    for (size_t k = 0; same && k < m.calls.size(); ++k) same = c.calls[k].target == m.calls[k].target;
+                    if (same) left = DiffMachines(d, rva, W, m, r, &s, &c);
+                }
+                if (left != diffs) res.tolerated["values the original left uninitialized"]++;
+                diffs = left;
+            }
             // a difference in a world where BOTH sides read or wrote the null page: a real run crashes there, and a compiler may
             // drop a null check after a dereference (`v5[1] = v5; if (v5 != 0)`) -- not a difference of the C. When only the
             // original touched it, the rebuild took another path before that: a real difference.
@@ -469,6 +622,7 @@ bool SemCheckRebuilt(Decompiler& d, Image& scratch, uint32_t rva, uint32_t origL
             if (!diffs.empty() && m.nullPage && r.nullPage && !strict) { reasons["differs only after both sides touched the null page"]++; res.tolerated["null page (both sides)"]++; return false; }
             // a float compare that saw a NaN on BOTH sides: /fp:fast leaves its outcome open
             if (!diffs.empty() && m.nanSeen && r.nanSeen && !strict) { reasons["differs only where float compares saw a NaN (/fp:fast leaves it open)"]++; res.tolerated["NaN compare (both sides)"]++; return false; }
+            if (!diffs.empty() && m.end == SemEnd::Timeout) { reasons["original timeout: call budget"]++; res.tolerated["the original never ends"]++; return false; }   // (as above: past that loop the two are elsewhere)
             res.compared++;
             covered.insert(m.pcs.begin(), m.pcs.end()); ninsn = std::max(ninsn, m.insns);
             for (auto& c : m.calls) if (c.target) res.stubbed.insert(c.target);
@@ -492,18 +646,253 @@ bool SemCheckRebuilt(Decompiler& d, Image& scratch, uint32_t rva, uint32_t origL
             }
         };
         randomSeeds();
+        struct World { std::map<uint64_t, uint8_t> poke; std::map<int, uint64_t> ret; std::map<int, uint64_t> reg; bool ptr = false; std::map<uint64_t, uint64_t> fill; };
+        std::set<uint64_t> seen = covered;
+        // What a search may cost in all, beside its number of runs: a loop over a random list touches hundreds of regions in every one
+        // (0.15 s each, minutes for 1500), where an ordinary run touches about ten. Counted, not timed: the same result on any computer.
+        struct { uint64_t steps = 0, regions = 0; } work;
+        auto affordable = [&](const SemRun& x) { work.steps += x.steps; work.regions += x.regions; return work.steps < 6000000 && work.regions < 12000; };
+        // Solved worlds: for each compare the original ran whose jump has an untried side, change what the compared value was read from
+        // (the last reads before it, cells / call results / arguments holding that value) by the difference the compare saw, so it goes
+        // the other way: `p != end`, `n + 1 >= 0x1000`, `x == 0x27` are met at once where random memory never meets them. An access
+        // through junk is solved the same way: the cell its address came from gets a pointer. Starts from faulting worlds too.
+        if (!res.mismatched && !getenv("RM_BEHAVE_NO_GUIDE") && (res.compared < 4 || !ninsn || covered.size() < 0.98 * ninsn)) {
+            struct Start { uint64_t seed; World w; int score; };
+            std::vector<Start> todo, kept;
+            SemOptions og = o; og.cmplog = true; og.maxSteps = std::min<uint64_t>(o.maxSteps, 30000);
+            int budget = 1500, comparable = res.compared;
+            work = {};
+            size_t total = ninsn;
+            auto run = [&](uint64_t seed, const World& w, SemRun& out) { SemWorld Wt; Wt.init(&im, seed); Wt.poke = w.poke; Wt.retPoke = w.ret; Wt.ptrFill = w.ptr; Wt.fillPoke = w.fill; for (auto [g, v] : w.reg) Wt.gpr[g] = v; SemEmuRun(d, orig, Wt, og, out); --budget; if (!affordable(out)) budget = std::min(budget, -200); total = std::max(total, out.insns); };
+            auto clean = [&](const SemRun& x) { return Comparable(x.end) && !x.nullPage && x.why.find("interrupt 0") == std::string::npos; };
+            const uint64_t heapPtr = SemWorld::kHeap + 0x4000000;
+            todo.push_back({ 0x5EED0000ull + (uint64_t)std::max(0, firstSeed) * 7919, {}, 0 });
+            todo.push_back({ 0x5EED0000ull + (uint64_t)(std::max(0, firstSeed) + 1) * 7919, {}, 0 });
+            todo.push_back({ 0x5EED0000ull + (uint64_t)(std::max(0, firstSeed) + 2) * 7919, {}, 0 });
+            {   // an argument is a pointer more often than a random value is one
+                Start p{ 0x5EED0000ull + 3 * 7919, {}, 0 };
+                static const int ar[4] = { RCX, RDX, R8, R9 };
+                for (int g = 0; g < 4; ++g) p.w.reg[ar[g]] = SemWorld::kHeap + 0x6000000 + 0x10000 * (uint64_t)g;
+                todo.push_back(p);
+            }
+            for (uint64_t kind : { 2ull, 2ull, 1ull }) todo.push_back({ (kind << 60) + 0x5EED0000ull + (uint64_t)todo.size() * 7919, {}, 0 });   // linked worlds (SemWorld::value): explored first
+            // `seen`: what clean runs reached. Code only a run through a null or junk pointer got to is still to be reached (`touched`: a
+            // place to search from, once); neither do the random seeds count, whose arguments are mostly small numbers used as pointers
+            std::set<uint64_t> touched; seen.clear();
+            std::set<std::pair<uint64_t, bool>> gaveUp;
+            const bool dbg = getenv("RM_BEHAVE_DEBUG") != nullptr;
+            auto enough = [&] { return total && (double)seen.size() >= 0.99 * (double)total && comparable >= 4; };
+            auto note = [&](const SemRun& x) { const size_t a = seen.size(), b = touched.size(); if (clean(x)) seen.insert(x.pcs.begin(), x.pcs.end()); touched.insert(x.pcs.begin(), x.pcs.end()); return seen.size() > a || touched.size() > b; };
+            int rounds = 0;
+            while (!todo.empty() && budget > 0 && !enough() && ++rounds < 400) {
+                Start cur = todo.back(); todo.pop_back();
+                SemRun m; run(cur.seed, cur.w, m);
+                note(m);
+                if (dbg) {
+                    fprintf(stderr, "[solve] ROUND %d %s%s %zu pcs null %d wild %d cmps %zu jccs %zu", rounds, SemEndName(m.end), m.why.empty() ? "" : (" (" + m.why + ")").c_str(), m.pcs.size(), (int)m.nullPage, (int)m.wild, m.cmps.size(), m.jccs.size());
+                    for (auto [g, v] : cur.w.reg) fprintf(stderr, " r%d=%llx", g, (unsigned long long)v);
+                    for (auto& c : m.cmps) fprintf(stderr, " | %llx %llx?%llx/%d", (unsigned long long)c.ip, (unsigned long long)c.a, (unsigned long long)c.b, c.size);
+                    fprintf(stderr, "\n");
+                }
+                if (cur.score == 0 && !m.nullPage && Comparable(m)) kept.push_back(cur);
+                SemWorld W0; W0.init(&im, cur.seed); W0.poke = cur.w.poke; W0.retPoke = cur.w.ret; W0.ptrFill = cur.w.ptr; W0.fillPoke = cur.w.fill; for (auto [g, v] : cur.w.reg) W0.gpr[g] = v;
+                auto fillAt = [&](uint64_t at, uint64_t& key) { for (int k = 0; k < 8; ++k) { auto it = m.fillOf.find(at - k); if (it != m.fillOf.end()) { key = it->second; return k; } } return -1; };   // the word a callee filled there, and the byte in it
+                auto readAt = [&](uint64_t at, int sz) { uint64_t v = 0;
+                    if (W0.inFrame(at)) { uint64_t key; const int k = fillAt(at, key); return k < 0 ? 0 : W0.fillWord((int)(key >> 32), (int)(uint32_t)key) >> (8 * k); }
+                    uint8_t b[8] = {}; W0.fill(at, b, (size_t)std::min(sz, 8)); memcpy(&v, b, 8); return v; };
+                auto writable = [&](uint64_t at) {   // the image's code and constants hold what they hold in every world
+                    if (at < im.base || at - im.base >= im.img.size()) return true;
+                    const Section* sec = im.sectionOf((uint32_t)(at - im.base));
+                    return sec && !sec->exec() && sec->write();
+                };
+                bool moved = false;   // a world worth going on from was found: it is explored first
+                bool gotClean = false;   // one that runs to its end
+                auto attempt = [&](const World& w) {
+                    SemRun mt; run(cur.seed, w, mt);
+                    const bool more = note(mt), better = !clean(m) && clean(mt), deeper = !clean(m) && mt.pcs.size() > m.pcs.size();
+                    gotClean |= clean(mt);
+                    if (dbg) {
+                        fprintf(stderr, "[solve] try %s%s %zu pcs, %zu reads, null %d, more %d:", SemEndName(mt.end), mt.why.empty() ? "" : (" (" + mt.why + ")").c_str(), mt.pcs.size(), mt.reads.size(), (int)mt.nullPage, (int)more);
+                        for (auto it = w.poke.begin(); it != w.poke.end(); ++it) if (!(it->first & 3)) fprintf(stderr, " [%llx]=%02x", (unsigned long long)it->first, it->second);
+                        for (auto [g, v] : w.reg) fprintf(stderr, " r%d=%llx", g, (unsigned long long)v);
+                        for (auto [k, v] : w.ret) fprintf(stderr, " ret%d=%llx", k, (unsigned long long)v);
+                        fprintf(stderr, "\n");
+                    }
+                    if (!more && !better && !deeper) return false;
+                    if (clean(mt) && (more || comparable < 8)) { kept.push_back({ cur.seed, w, 1 }); ++comparable; }
+                    else if (more && !mt.nullPage && Comparable(mt) && kept.size() < 24) kept.push_back({ cur.seed, w, 1 });   // an endless loop: still two runs to compare up to there
+                    todo.push_back({ cur.seed, w, 1 }); moved = true;
+                    return true;
+                };
+                auto setCell = [&](World& w, uint64_t at, int sz, uint64_t v) {
+                    if (W0.inFrame(at)) {
+                        uint64_t key; const int k = fillAt(at, key); if (k < 0) return;
+                        const uint64_t had = w.fill.count(key) ? w.fill[key] : W0.fillWord((int)(key >> 32), (int)(uint32_t)key);
+                        const uint64_t mk = (sz >= 8 ? ~0ull : (1ull << (8 * sz)) - 1) << (8 * k);
+                        w.fill[key] = (had & ~mk) | ((v << (8 * k)) & mk); return;
+                    }
+                    for (int k = 0; k < sz && k < 8; ++k) w.poke[at + k] = (uint8_t)(v >> (8 * k)); };
+                static const int argRegs[4] = { RCX, RDX, R8, R9 };
+                // 1. junk used as an address
+                if (m.wild) {
+                    int n = 0;
+                    auto tryPtr = [&](World w) { ++n; return attempt(w); };
+                    uint64_t p = heapPtr + ((uint64_t)rounds * 0x1230 & 0xFFFF0);
+                    bool done = false;
+                    if (!cur.w.ptr && !m.calls.empty()) { World w = cur.w; w.ptr = true; done = tryPtr(w); }   // a smart pointer a callee returned through our frame
+                    for (int g = 0; g < 4 && !done; ++g) if (m.wildAddr - W0.gpr[argRegs[g]] < 0x1000) { World w = cur.w; w.reg[argRegs[g]] = p; done = tryPtr(w); }
+                    for (int k = m.wildAt.calls - 1; k >= 0 && k >= m.wildAt.calls - 3 && !done; --k) { World w = cur.w; w.ret[k] = p; done = tryPtr(w); }
+                    for (int k = 0; k < m.wildAt.nrecent && !done && n < 14; ++k) {
+                        auto [at, sz] = m.wildAt.recent[k];
+                        if (sz != 8 || at < 0x1000000 || !writable(at)) continue;
+                        World w = cur.w; setCell(w, at, 8, p); done = tryPtr(w);
+                    }
+                    for (size_t k = 0; k < m.reads.size() && !done && n < 24; ++k) {   // a cell read long before: its value is the base
+                        auto [at, sz] = m.reads[k];
+                        if (sz != 8 || at < 0x1000000 || !writable(at) || ((m.wildAddr - readAt(at, 8)) & 0x0000FFFFFFFFFFFFull) >= 0x1000) continue;
+                        World w = cur.w; setCell(w, at, 8, p); done = tryPtr(w);
+                    }
+                    for (int g = 0; g < 4 && !done && n < 30; ++g) { World w = cur.w; w.reg[argRegs[g]] = p; done = tryPtr(w); }
+                }
+                // a run that never ends cleanly (a loop over a random list, until it faults or runs out of steps): make the compares it
+                // passed last come out equal, which is how such a loop ends -- also when both sides of the jump have been seen
+                if (!clean(m) && !gotClean) {
+                    std::map<uint64_t, int> ips; int n = 0;   // (the first and the last time each compare ran)
+                    for (size_t q = m.cmps.size(); q-- > 0 && n < 48 && !gotClean && budget > 0;) {
+                        const SemCmp& c = m.cmps[q];
+                        if (!m.jccs.count(c.ip) || ips[c.ip]++ > 1 || c.size > 8) continue;
+                        const uint64_t mk = c.size >= 8 ? ~0ull : (1ull << (8 * c.size)) - 1;
+                        const uint64_t want = c.test ? 0 : c.b;
+                        std::set<uint64_t> tried;
+                        auto put = [&](uint64_t at, int sz, bool recent) {
+                            if (sz > 8 || at < 0x10000 || !writable(at) || !tried.insert(at).second) return;
+                            const uint64_t v = readAt(at, sz), vm = sz >= 8 ? mk : mk & ((1ull << (8 * sz)) - 1);
+                            auto set = [&](uint64_t x) { if (n >= 48 || gotClean || budget <= 0) return; World w = cur.w; setCell(w, at, sz, x); ++n; attempt(w); };
+                            if (((v ^ c.a) & vm) == 0) set(want);
+                            else if (!c.test && ((v ^ c.b) & vm) == 0) set(c.a);
+                            else if (recent && !c.test) { set(v + (c.b - c.a)); set(v - (c.b - c.a)); }
+                            else if (recent) set(0);
+                        };
+                        for (int k = 0; k < c.nrecent && !gotClean; ++k) put(c.recent[k].first, c.recent[k].second, true);
+                        for (size_t k = 0; k < m.reads.size() && k < 64 && !gotClean; ++k) {
+                            const uint64_t v = readAt(m.reads[k].first, m.reads[k].second);
+                            if (((v ^ c.a) & mk) == 0 || ((v ^ c.b) & mk) == 0) put(m.reads[k].first, m.reads[k].second, false);
+                        }
+                        for (int g = 0; g < 4 && !gotClean; ++g) for (int side = 0; side < 2; ++side) {
+                            const uint64_t have = side ? c.b : c.a, to = side ? c.a : want;
+                            if ((side && c.test) || ((W0.gpr[argRegs[g]] ^ have) & mk)) continue;
+                            World w = cur.w; w.reg[argRegs[g]] = to; ++n; attempt(w);
+                        }
+                        for (int k = c.calls - 1; k >= 0 && k >= c.calls - 3 && !gotClean; --k) if (((W0.callRet(k) ^ c.a) & mk) == 0) { World w = cur.w; w.ret[k] = want; ++n; attempt(w); }
+                    }
+                }
+                // 2. compares with an untried side
+                for (const SemCmp& c : m.cmps) {
+                    if (budget <= 0 || enough()) break;
+                    auto jt = m.jccs.find(c.ip);
+                    if (jt == m.jccs.end()) continue;
+                    const SemJcc& j = jt->second;
+                    const bool open = !seen.count(j.taken) || !seen.count(j.next);
+                    const uint64_t mk = c.size >= 8 ? ~0ull : (1ull << (8 * c.size)) - 1;
+                    if (!open && !(m.table && j.range && c.b <= 256 && c.size <= 8)) continue;
+                    if (gaveUp.count({ c.ip, open })) continue;
+                    // how much the compared value has to change
+                    std::vector<uint64_t> dl;
+                    if (open) {
+                        if (c.test) { dl = { c.a & (mk ^ (mk >> 1)) ? 0 - (mk ^ (mk >> 1)) : mk ^ (mk >> 1), 0 - c.a, c.b & (0 - c.b), 1, c.b, 0 - (c.a & c.b) }; if (c.a != c.b) dl.push_back((c.a ^ (c.b & (0 - c.b))) - c.a); }
+                        else { uint64_t e = (c.b - c.a) & mk; if (c.size < 8 && (e >> (8 * c.size - 1))) e |= ~mk; dl = { e, e + 1, e - 1 }; if (c.size == 8) { dl.push_back(e * 8); dl.push_back(e + 0x40); dl.push_back(e - 0x40); } }
+                    } else for (uint64_t v = 0; v <= c.b; ++v) dl.push_back(v - c.a);   // every case of a switch
+                    auto met = [&] { return open && seen.count(j.taken) && seen.count(j.next); };
+                    int n = 0; const int most = open ? 72 : 280;
+                    bool any = false;
+                    auto shift = [&](auto&& change) {
+                        for (uint64_t x : dl) {
+                            if (budget <= 0 || n >= most || met()) return;
+                            if (!x) continue;
+                            World w = cur.w; change(w, x); ++n;
+                            any |= attempt(w);
+                        }
+                    };
+                    std::set<uint64_t> tried;
+                    auto cell = [&](uint64_t at, int sz) {
+                        if (sz > 8 || at < 0x10000 || !writable(at) || !tried.insert(at).second) return;
+                        const uint64_t v = readAt(at, sz);
+                        shift([&](World& w, uint64_t x) { setCell(w, at, sz, v + x); });
+                        if (!c.test && open) shift([&](World& w, uint64_t x) { setCell(w, at, sz, v - x); });   // it was the other operand
+                        // two fields an earlier compare found equal (`a->n == b->n`) have to stay so: all of that value at once
+                        std::vector<uint64_t> twins;
+                        const uint64_t vm = sz >= 8 ? ~0ull : (1ull << (8 * sz)) - 1;
+                        if (!met() && (v & vm)) for (auto& [q, z] : m.reads) if (q != at && z == sz && q >= 0x10000 && writable(q) && ((readAt(q, z) ^ v) & vm) == 0) twins.push_back(q);
+                        if (!twins.empty() && twins.size() <= 4) shift([&](World& w, uint64_t x) { setCell(w, at, sz, v + x); for (uint64_t q : twins) setCell(w, q, sz, v + x); });
+                    };
+                    for (int g = 0; g < 4 && !met(); ++g) if (((W0.gpr[argRegs[g]] ^ c.a) & mk) == 0) shift([&](World& w, uint64_t x) { w.reg[argRegs[g]] = W0.gpr[argRegs[g]] + x; });
+                    if (c.calls > 0 && !met()) { const int k = c.calls - 1; if (((W0.callRet(k) ^ c.a) & mk & 0xFF) == 0) shift([&](World& w, uint64_t x) { w.ret[k] = W0.callRet(k) + x; }); }
+                    for (int k = 0; k < c.nrecent && !met(); ++k) cell(c.recent[k].first, c.recent[k].second);
+                    int same = 0;
+                    for (auto& [at, sz] : m.reads) { if (met() || same >= 6) break; if (((readAt(at, sz) ^ c.a) & (sz >= 8 ? mk : mk & ((1ull << (8 * sz)) - 1))) == 0) { ++same; cell(at, sz); } }
+                    for (int k = c.calls - 2; k >= 0 && k >= c.calls - 6 && !met(); --k) if (((W0.callRet(k) ^ c.a) & mk) == 0) shift([&](World& w, uint64_t x) { w.ret[k] = W0.callRet(k) + x; });
+                    // a value computed from an argument (`a1 + 11`, `end - begin`): moving the argument moves it as far
+                    if (!met() && n < most) {
+                        if (open && dl.size() > 4) dl.resize(4);
+                        for (int g = 0; g < 4 && !met(); ++g) if (((W0.gpr[argRegs[g]] ^ c.a) & mk) != 0) shift([&](World& w, uint64_t x) { w.reg[argRegs[g]] = W0.gpr[argRegs[g]] + x; });
+                    }
+                    if (!any && rounds > 6) gaveUp.insert({ c.ip, open });
+                }
+                (void)moved;
+            }
+            if (getenv("RM_BEHAVE_DEBUG")) fprintf(stderr, "[solved] %d rounds, budget left %d, seen %zu / %zu, kept %zu\n", rounds, budget, seen.size(), total, kept.size());
+            // too few inputs for a verdict: the kept worlds again with one plain value changed, which follows other data through the code
+            for (size_t k = 0, n0 = kept.size(); k < n0 && comparable < 6 && budget > -200; ++k) {
+                SemRun m; run(kept[k].seed, kept[k].w, m);
+                for (size_t q = 0; q < m.reads.size() && comparable < 6 && q < 24; ++q) {
+                    auto [at, sz] = m.reads[q];
+                    if (at < 0x10000 || kept[k].w.poke.count(at) || (at >= im.base && at - im.base < im.img.size())) continue;
+                    World w = kept[k].w; for (int b = 0; b < sz && b < 2; ++b) w.poke[at + b] = (uint8_t)(0x35 + 7 * q + b);
+                    SemRun mt; run(kept[k].seed, w, mt);
+                    if (clean(mt)) { kept.push_back({ kept[k].seed, w, 1 }); ++comparable; }
+                }
+            }
+            // more linked worlds: each is another input of the same kind
+            work = {};
+            for (int n = 0; n < 32 && comparable < 8; ++n) {
+                Start x{ ((n & 1 ? 2ull : 1ull) << 60) + 0x5EED0000ull + (uint64_t)(100 + n) * 7919, {}, 1 };
+                SemRun mt; run(x.seed, x.w, mt);
+                if (clean(mt)) { kept.push_back(x); ++comparable; }
+            }
+            // ...or every 8-byte value it reads moved by the same amount: `begin == end` and `end - begin` stay what they are
+            for (size_t k = 0, n0 = kept.size(); k < n0 && comparable < 6 && budget > -200; ++k) {
+                SemRun m; run(kept[k].seed, kept[k].w, m);
+                SemWorld W0; W0.init(&im, kept[k].seed); W0.poke = kept[k].w.poke;
+                for (uint64_t by : { 0x40ull, 0x2000ull, 0x11110ull }) {
+                    World w = kept[k].w; int n = 0;
+                    for (auto& [at, sz] : m.reads) {
+                        uint64_t v = 0;
+                        if (sz != 8 || at < 0x10000 || W0.inFrame(at) || (at >= im.base && at - im.base < im.img.size())) continue;
+                        uint8_t b[8]; W0.fill(at, b, 8); memcpy(&v, b, 8);
+                        if (!v) continue;
+                        v += by; for (int q = 0; q < 8; ++q) w.poke[at + q] = (uint8_t)(v >> (8 * q)); ++n;
+                    }
+                    if (!n || comparable >= 6) break;
+                    SemRun mt; run(kept[k].seed, w, mt);
+                    if (clean(mt)) { kept.push_back({ kept[k].seed, w, 1 }); ++comparable; }
+                }
+            }
+            for (size_t k = 0; k < kept.size() && !res.mismatched; ++k)
+                if (fillPtr = kept[k].w.ptr, fillWords = kept[k].w.fill; compareIn(kept[k].seed, kept[k].w.poke, kept[k].w.ret, kept[k].w.reg, "solved world " + std::to_string(k + 1)) && firstSeed < 0) firstSeed = 0;
+            fillPtr = false; fillWords.clear();
+        }
         // guided worlds: random memory almost never holds the constant a check wants (`if ((a2[1] & ~0x100) != 2) return 0`),
         // so the code behind it never runs. Starting from a comparable seed, put the constants the original's cmp / test
         // instructions use (and 0, 1, -1, and each +-1) into the memory it reads, one cell at a time, keeping every change
         // that runs new original code; then compare both sides in each world kept.
         if (!res.mismatched && firstSeed >= 0 && ninsn && covered.size() < 0.8 * ninsn && !getenv("RM_BEHAVE_NO_GUIDE")) {
             uint64_t seed = 0x5EED0000ull + (uint64_t)firstSeed * 7919;
-            struct World { std::map<uint64_t, uint8_t> poke; std::map<int, uint64_t> ret; std::map<int, uint64_t> reg; };
             World cur;
             std::vector<World> kept;
-            std::set<uint64_t> seen = covered;
-            int budget = 800;
-            auto run = [&](const World& w, SemRun& out) { SemWorld Wt; Wt.init(&im, seed); Wt.poke = w.poke; Wt.retPoke = w.ret; for (auto [r, v] : w.reg) Wt.gpr[r] = v; SemEmuRun(d, orig, Wt, o, out); };
+            seen = covered;
+            int budget = 400;
+            work = {};
+            auto run = [&](const World& w, SemRun& out) { SemWorld Wt; Wt.init(&im, seed); Wt.poke = w.poke; Wt.retPoke = w.ret; Wt.ptrFill = w.ptr; Wt.fillPoke = w.fill; for (auto [r, v] : w.reg) Wt.gpr[r] = v; SemEmuRun(d, orig, Wt, o, out); if (!affordable(out)) budget = std::min(budget, -200); };
             // progress: new original code anywhere, or deeper than the current world (code it does not reach, and more reads:
             // a gate opened whose code an earlier seed already ran -- the next gate behind it needs this world to start from)
             const SemRun* curRun = nullptr;
@@ -520,7 +909,7 @@ bool SemCheckRebuilt(Decompiler& d, Image& scratch, uint32_t rva, uint32_t origL
                 if (getenv("RM_BEHAVE_DEBUG")) fprintf(stderr, "[guided] round: %s, %zu reads, %zu consts, seen %zu / %zu, kept %zu\n", SemEndName(m.end), m.reads.size(), m.consts.size(), seen.size(), ninsn, kept.size());
                 // a world that faults (a field used as a pointer holds junk) is still a place to search from: the next round
                 // can put a pointer in that field
-                if (!Comparable(m.end) && m.end != SemEnd::Fault) break;
+                if (!Comparable(m) && m.end != SemEnd::Fault) break;
                 std::vector<int64_t> cands;
                 for (int64_t c : m.consts) cands.push_back(c);
                 for (int64_t c : { (int64_t)0, (int64_t)1, (int64_t)-1 }) cands.push_back(c);
@@ -533,7 +922,7 @@ bool SemCheckRebuilt(Decompiler& d, Image& scratch, uint32_t rva, uint32_t origL
                         if (cur.ret.count(k) && cur.ret[k] == (uint64_t)c) continue;
                         World t = cur; t.ret[k] = (uint64_t)c;
                         SemRun mt; run(t, mt); --budget; ++tries;
-                        if ((Comparable(mt.end) || mt.end == SemEnd::Fault) && gains(mt)) { cur = t; if (Comparable(mt.end)) kept.push_back(t); progress = true; break; }
+                        if ((Comparable(mt) || mt.end == SemEnd::Fault) && gains(mt)) { cur = t; if (Comparable(mt)) kept.push_back(t); progress = true; break; }
                     }
                 // then the argument registers (a gate on a parameter: `if (a3 == 5)`)
                 static const int argRegs[4] = { RCX, RDX, R8, R9 };
@@ -542,7 +931,7 @@ bool SemCheckRebuilt(Decompiler& d, Image& scratch, uint32_t rva, uint32_t origL
                         if (budget <= 0 || tries >= 96) break;
                         World t = cur; t.reg[argRegs[ai]] = (uint64_t)c;
                         SemRun mt; run(t, mt); --budget; ++tries;
-                        if ((Comparable(mt.end) || mt.end == SemEnd::Fault) && gains(mt)) { cur = t; if (Comparable(mt.end)) kept.push_back(t); progress = true; break; }
+                        if ((Comparable(mt) || mt.end == SemEnd::Fault) && gains(mt)) { cur = t; if (Comparable(mt)) kept.push_back(t); progress = true; break; }
                     }
                 // then memory, the cells read last first
                 for (size_t i = m.reads.size(); i-- > 0 && !progress && budget > 0 && tries < 96;) {
@@ -561,7 +950,7 @@ bool SemCheckRebuilt(Decompiler& d, Image& scratch, uint32_t rva, uint32_t origL
                         for (int k = 0; k < sz && k < 8; ++k) t.poke[a + k] = (uint8_t)((uint64_t)c >> (8 * k));
                         SemRun mt; run(t, mt); --budget; ++tries;
                         if (getenv("RM_BEHAVE_DEBUG")) fprintf(stderr, "[guided]   poke %s/%d = %lld: %s, %zu pcs, reads %zu\n", Hx(a).c_str(), sz, (long long)c, SemEndName(mt.end), mt.pcs.size(), mt.reads.size());
-                        if ((Comparable(mt.end) || mt.end == SemEnd::Fault) && gains(mt)) { cur = t; if (Comparable(mt.end)) kept.push_back(t); progress = true; break; }
+                        if ((Comparable(mt) || mt.end == SemEnd::Fault) && gains(mt)) { cur = t; if (Comparable(mt)) kept.push_back(t); progress = true; break; }
                     }
                 }
             }
