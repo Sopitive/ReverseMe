@@ -15,6 +15,8 @@ dumps and can attach to a running process. It needs no IDA or Ghidra, though it 
 
 Everything runs on your computer. The AI features are optional and off until you turn them on.
 
+ReverseMe is free and open source. If it's useful to you, [donations on Patreon](https://www.patreon.com/Sopitive) are appreciated.
+
 ## Build
 
 You need clang with C++20 and, for the desktop app, a Rust toolchain. `build.sh` builds the bundled libraries too.
@@ -63,6 +65,10 @@ An administrator can turn it off for a machine with `{"ai": false}` in `/etc/rev
 - [docs/ARM_MACHO.md](docs/ARM_MACHO.md): ARM, Mach-O and Swift
 - [docs/MCP.md](docs/MCP.md): use from a coding agent
 - [CONTRIBUTING.md](CONTRIBUTING.md): how the code is laid out, tests
+
+## Support
+
+Donations are appreciated and help keep development going: [patreon.com/Sopitive](https://www.patreon.com/Sopitive).
 
 ## Licence
 
