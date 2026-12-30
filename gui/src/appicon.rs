@@ -72,7 +72,8 @@ mod menu {
         }
         Ok(())
     }
-    /// The folder was moved or replaced by a newer one: an entry we wrote whose program is gone gets the new place.
+    /// The folder was moved or replaced by a newer one: an entry we wrote whose program is gone gets the new place, and the entry
+    /// of this very program a new icon when it has changed.
     pub fn follow() {
         let (Some(data), Ok(exe)) = (data_dir(), std::env::current_exe()) else { return };
         if let Some(dir) = exe.parent() { follow_in(&data, dir); }
@@ -82,7 +83,9 @@ mod menu {
             let Ok(t) = std::fs::read_to_string(entry_path(data, app)) else { continue };
             let Some(old) = t.lines().find_map(|l| l.strip_prefix("X-ReverseMe-Program=")) else { continue };
             let exe = dir.join(app.id);
-            if !Path::new(&old.replace("\\\\", "\\")).exists() && exe.is_file() { let _ = write(data, app, &exe); }
+            let old = PathBuf::from(old.replace("\\\\", "\\"));
+            let other_icon = || std::fs::read(data.join("icons/hicolor/256x256/apps").join(format!("{}.png", app.id))).ok().as_deref() != Some(app.png);
+            if exe.is_file() && (!old.exists() || (old == exe && other_icon())) { let _ = write(data, app, &exe); }
         }
     }
 
@@ -104,6 +107,11 @@ mod menu {
         std::fs::remove_file(a.join(GUI.id)).unwrap();
         follow_in(&data, &b);
         assert!(text().contains("/new/reverseme-gui\" %f"), "{}", text());
+        // a newer program with another icon
+        let png = data.join("icons/hicolor/256x256/apps/reverseme-gui.png");
+        std::fs::write(&png, "old").unwrap();
+        follow_in(&data, &b);
+        assert_eq!(std::fs::read(&png).unwrap(), GUI.png);
         // one the user wrote is never touched
         std::fs::write(entry_path(&data, &GUI), "[Desktop Entry]\nExec=/gone\n").unwrap();
         follow_in(&data, &b);

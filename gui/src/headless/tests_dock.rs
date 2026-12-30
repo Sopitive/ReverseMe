@@ -228,3 +228,62 @@ fn the_start_screen_shows_the_icon() {
     let blue = (0..800).flat_map(|y| (0..700).map(move |x| (x, y))).filter(|(x, y)| { let c = h.pixel(*x, *y); c[2] > 200 && c[0] < 140 && c[1] < 190 }).count();
     assert!(blue > 300, "{blue}");
 }
+
+/// Both messages of the Recompile page open (a finished check, a finished auto-fix) on a small window: everything below them can
+/// still be reached with the wheel, and clicked.
+#[test]
+fn open_messages_leave_the_recompile_page_usable() {
+    use crate::app::recomp::{AutoRun, RecompData};
+    for (size, ended) in [((1100, 560), true), ((1100, 560), false), ((1500, 850), true)] {
+        let mut s = Settings::default();
+        s.reverseme_path = "/nonexistent/reverseme".into();
+        let dir = dirs::cache_dir().unwrap_or_default().join("reverseme-gui2").join("unit-tests").join("recomp-page");
+        s.project_dir = dir.join("proj").to_string_lossy().into_owned();
+        s.scratch_dir = dir.join("annot").to_string_lossy().into_owned();
+        let mut h = Harness::new(dir.join("cfg"), s, size);
+        fixture::install(&mut h, FnMode::Code);
+        h.core.dialogs.locate = false;
+        let md = h.core.loaded().unwrap().md.clone();
+        super::shots::recompile_fixture(&dir.join("results"), &md).unwrap();
+        h.core.settings.recompile = vec![crate::settings::RecompSrc { module: md.name.clone(), dir: dir.join("results").to_string_lossy().into_owned(), rows: String::new(), equiv: String::new() }];
+        h.do_actions(vec![Action::OpenTab(TabKind::Recompile)]);
+        // (jobs need a command line: read here)
+        let res = dir.join("results");
+        let names = |rva: u64| md.find(rva).map(|f| (f.name.clone(), f.size as u64));
+        let inp = crate::model::recomp::load(&res, None, md.image_base, &names).unwrap();
+        let data = RecompData { dir: res, rows_path: inp.rows_path, equiv_label: None, rows: inp.rows, grades: Default::default(), notes: inp.notes };
+        let (mut run, mut auto) = (crate::app::recomp_run::Progress::new(), crate::app::autovar::Progress::default());
+        run.log = (0..50).map(|i| format!("check line {i}")).collect();
+        run.byte_results = Some([100, 50, 20]);
+        run.behavior_results = Some([30, 20, 5, 3, 2]);
+        auto.log = (0..50).map(|i| format!("search line {i}")).collect();
+        (auto.done, auto.total, auto.matches) = (80, 100, 3);
+        if ended {
+            run.finished = Some(std::time::Instant::now());
+            run.outcome = Some(Ok("done".into()));
+            auto.finished = Some(Ok(()));
+        }
+        let st = &mut h.core.loaded().unwrap().extra.recomp;
+        st.data = crate::app::slot::Slot::Ready(data);
+        st.view = crate::model::recomp::View::All;
+        st.dirty = true;
+        st.run = Some((std::sync::Arc::new(std::sync::Mutex::new(run)), Default::default()));
+        st.auto = Some(AutoRun { shared: std::sync::Arc::new(std::sync::Mutex::new(auto)), cancel: Default::default(), rva: None, quick: true, library: false });
+        for _ in 0..3 { h.frame(); }
+        shot(&mut h, &format!("recomp-messages-{}-{ended}", size.1));
+        // over the page's own margin of cards and tiles: the wheel moves the page
+        let at = h.texts.iter().find(|(t, _)| t == if ended { "Auto-fix finished" } else { "Quick auto-fix searching\u{2026}" }).expect("the message shows").1.center();
+        h.pointer_move(at);
+        for _ in 0..12 {
+            h.pending.push(egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: vec2(0.0, -200.0), modifiers: Modifiers::NONE });
+            h.frame();
+        }
+        for _ in 0..30 { h.frame(); }
+        shot(&mut h, &format!("recomp-messages-{}-{ended}-down", size.1));
+        let name = md.funcs.iter().find(|f| f.rva == HELPER_RVA).unwrap().name.clone();
+        let row = h.texts.iter().filter(|(t, _)| *t == name).map(|x| x.1).last().expect("the function's row is drawn");
+        assert!(row.top() > 0.0 && row.bottom() < size.1 as f32 - 20.0, "the row is on the screen: {row:?} of {size:?}");
+        h.click(row.center());
+        assert_eq!(h.core.loaded().unwrap().extra.recomp.sel, Some(HELPER_RVA), "and can be clicked");
+    }
+}

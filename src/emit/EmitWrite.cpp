@@ -909,7 +909,7 @@ void Model::write(const Options& o) {
                     WriteFile(d + "/edits/" + hx + ".c", ed); WriteFile(d + "/edits/" + hx + ".base.c", gen);
                 } else if (FromAutoFix(d, base + r, ed)) {
                     std::error_code ec;
-                    std::filesystem::rename(d + "/edits/" + hx + ".c", d + "/edits/" + hx + ".old.c", ec);
+                    (std::filesystem::rename)(d + "/edits/" + hx + ".c", d + "/edits/" + hx + ".old.c", ec);
                     std::filesystem::remove(d + "/edits/" + hx + ".base.c", ec);
                     editsRedo.push_back(r);
                     return false;
