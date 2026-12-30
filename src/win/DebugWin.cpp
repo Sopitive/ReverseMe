@@ -421,6 +421,9 @@ void Debugger::flushLoads() {
     if (onLoad_) for (auto& [t, v] : loads) for (auto& p : v) onLoad_(p.substr(p.find_last_of("\\/") + 1));
 }
 
+void Debugger::rewindQueued() {}   // putBack did it when the event was put aside
+void Debugger::requeue(int) {}
+
 void Debugger::resumeAll() {
     exc_.valid = false;
     if (!pendingLoads_.empty()) flushLoads();

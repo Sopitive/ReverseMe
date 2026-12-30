@@ -113,6 +113,8 @@ pub struct Settings {
     pub hide_library: bool,
     pub show_left: bool,
     pub show_right: bool,
+    /// Side panels switched off one by one (`show_right` is all of them).
+    pub side_off: Vec<crate::ui::side::SideTab>,
     pub show_bottom: bool,
     pub left_width: f32,
     pub right_width: f32,
@@ -162,6 +164,7 @@ impl Default for Settings {
             hide_library: false,
             show_left: true,
             show_right: true,
+            side_off: vec![],
             show_bottom: false,
             left_width: 300.0,
             right_width: 320.0,
@@ -186,6 +189,17 @@ pub fn config_dir_default() -> PathBuf {
 }
 
 impl Settings {
+    pub fn side_shown(&self, t: crate::ui::side::SideTab) -> bool { self.show_right && !self.side_off.contains(&t) }
+    /// Show or hide one side panel. Turning the last one off turns the group off, and that one is what comes back.
+    pub fn set_side(&mut self, t: crate::ui::side::SideTab, on: bool) {
+        use crate::ui::side::SideTab;
+        if on {
+            if !self.show_right { self.side_off = SideTab::ALL.into_iter().filter(|x| *x != t).collect(); }
+            self.side_off.retain(|x| *x != t);
+            self.show_right = true;
+        } else if SideTab::ALL.iter().filter(|x| self.side_shown(**x)).all(|x| *x == t) { self.show_right = false; }
+        else if !self.side_off.contains(&t) { self.side_off.push(t); }
+    }
     pub fn load(dir: &std::path::Path) -> Settings {
         std::fs::read(dir.join("settings.json"))
             .ok()

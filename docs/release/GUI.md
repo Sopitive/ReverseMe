@@ -14,7 +14,7 @@ or run `reverseme-gui [file]` directly. You can also drop a .exe/.dll on the win
    the analysis index (progress bar); later opens are instant.
 2. The **Start** page lists good places to begin: exports, the most-called unnamed helpers,
    notable strings, imported DLLs.
-3. Press **Ctrl+F**, type in the function filter, use the arrow keys and press Enter. The centre shows readable C.
+3. Press **Ctrl+Shift+F**, type in the function filter, use the arrow keys and press Enter. The centre shows readable C.
    Click any coloured name to jump to it; Alt+Left goes back.
 4. Press **N** on a name to rename it. Names are saved through `reverseme names/tag`.
 
@@ -31,7 +31,20 @@ side** (right-click a function in the list, or its name in the code) puts a seco
 arrangement is remembered for new modules and the next start; **View > Reset window layout** goes back to the standard
 one. A panel you hide comes back where it was.
 
-Use **Ctrl+F** for the function list, even when hidden. **Ctrl+K** or **Ctrl+P** opens global search.
+Info, Calls, Xrefs, Strings, Types and Notes are panels of their own: put Xrefs under the code, float Notes, hide what
+you do not use. Right-click a panel's tab, or open the View menu, to pick which ones show. **Context** in the toolbar
+shows or hides all of them.
+
+**Find in a function** (Ctrl+F): every match is marked, Enter and Shift+Enter (or F3 and Shift+F3) go through them, and
+the other view follows. Selected text is filled in. **Aa** matches case, **Word** finds `v1` but not `v10`. Folded blocks
+are searched too, and open when a match is inside. In Split it searches the side you last clicked and says how many
+matches the other side has.
+
+**Split** keeps both sides where you put them. Click a C line and the assembly moves to its instructions, click an
+instruction and the C moves to its line, each only when the place is not on screen already. Every function keeps its
+place when you go away and come back, and Code, Assembly and Split open at the same place.
+
+Use **Ctrl+F** to find text in the function you are reading, **Ctrl+Shift+F** for the function list, even when hidden. **Ctrl+K** or **Ctrl+P** opens global search.
 Start a query with `>` to show only commands. A function tab groups **Code**, **Assembly**, **Split**
 and **Graph** beside the representation selector. Use **Inputs** to review assumptions and **Options**
 for additional view and copy actions.
@@ -46,7 +59,7 @@ The interface font is Noto Sans (bundled, `gui/assets/fonts`); code stays in a m
 |---|---|
 | Left | Function list (virtualised, 100k rows). Every row carries a thin colour bar at its left edge naming its library - the exact same colour as that library's legend swatch in the Libraries tab and its chip on the Start page (one shared mapping, `ui/sdk.rs::lib_color`); game code (not attributed to any SDK) draws no bar at all, so it reads as the code you're actually here for against a list full of library colour. Under the filter box, one row: **Filters** (a menu of chips: Named / Unnamed / Game code / Library / Has xrefs / Big, **Hide library code**, one chip per detected library with its colour dot (one library at a time), and **In a class / No class / Group by class**), **Sort**, and an arrow that flips the order. Every filter in effect shows as a chip under that row; click it to remove it. Sort by address, size, name, callers, or **Library**, which clusters the WHOLE list into collapsible sections (game code first, then libraries alphabetically, each with its colour swatch and function count; click a header to collapse/expand it - remembered for the session, not saved); Hide library code uses `sdk residual`; an unnamed library function with a pending proposal shows `EVP_CipherInit_ex (proposed)` in the muted accent colour (the text filter finds proposed names too); the class of a function is written at the right of its row. Ctrl+click / Shift+click select several functions, in either sort mode. |
 | Centre | Tabs. A function tab has views **C code**, **Disassembly**, **Side by side** and **Graph** (control-flow graph with zoom, pan, minimap). Other tabs below. |
-| Right | Info (with the function's class and a collapsible **Methods of this class** list), Calls (callers/callees), Xrefs, Strings used, Types, Notes for the current function. |
+| Right | Six panels: Info (with the function's class and a collapsible **Methods of this class** list), Calls (callers/callees), Xrefs, Strings used, Types, Notes for the current function. |
 | Bottom | Optional console (results and activity; the server log). |
 | Status bar | Running jobs (with Cancel), the key hints for the current view, and where names are saved (real or scratch store). |
 
@@ -484,7 +497,9 @@ copies every annotation record (names, tags, notes) by builddiff's own rules.
 | A | Assign the function (or the Ctrl/Shift-selected ones) to a class |
 | Ctrl+Z / Ctrl+Y | Undo / redo the last rename or class change |
 | Ctrl+D | Bookmark |
-| Ctrl+F | Focus the function filter |
+| Ctrl+F | Find in the function on screen, code or assembly (in the function list: its filter) |
+| F3 / Shift+F3 | Next / previous match |
+| Ctrl+Shift+F | Focus the function filter (not with the Ghidra keys, where it is Xrefs to) |
 | *(Hex editor)* Tab, Ins, Ctrl+G, Ctrl+F, F3 / Shift+F3, Ctrl+S, Ctrl+Shift+S, Ctrl+W | Hex / text column, insert mode, go to, find, next / previous, save, save as, close the file |
 | Ctrl+wheel, Ctrl+Plus/Minus | Text size |
 | F1 | Help (searchable `reverseme help` topics and recipes) |

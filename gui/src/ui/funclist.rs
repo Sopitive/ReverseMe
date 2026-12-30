@@ -38,13 +38,13 @@ pub fn show(ui: &mut Ui, l: &mut Loaded, hide_library: &mut bool, focus: &mut bo
         });
     }
     ui.horizontal(|ui| {
-        let r = ui.add(egui::TextEdit::singleline(&mut l.list.text).id(filter_id).hint_text("Filter by name or address   Ctrl+F").margin(egui::Margin::symmetric(8, 5)).desired_width(ui.available_width() - 4.0));
+        let r = ui.add(egui::TextEdit::singleline(&mut l.list.text).id(filter_id).hint_text("Filter by name or address").margin(egui::Margin::symmetric(8, 5)).desired_width(ui.available_width() - 4.0));
         if *focus {
             r.request_focus();
             *focus = false;
         }
         changed |= r.changed();
-        r.on_hover_text("Filter functions (Ctrl+F). Use Up and Down to select, Enter to open.");
+        r.on_hover_text("Filter functions (Ctrl+Shift+F). Use Up and Down to select, Enter to open.");
 
     });
     // one quiet row: the filters menu, the sort order and its direction

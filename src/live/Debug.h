@@ -135,7 +135,8 @@ public:
     bool remoteSyscall(long nr, const std::vector<uint64_t>& args, uint64_t& ret, std::string& err);
 
 private:
-    struct Th { int tid = 0; bool stopped = false; int pending = -1; int resumeSig = 0; };
+    struct Th { int tid = 0; bool stopped = false; int pending = -1; int resumeSig = 0; uint64_t backAt = 0, order = 0; };   // backAt: put back onto the breakpoint whose hit was queued; order: of the queued stops
+    uint64_t queued_ = 0;
     enum class State { Detached, Running, Stopped, Exited };
 
     std::string post(std::function<std::string()> f);
@@ -145,6 +146,8 @@ private:
     void onTrap(int tid);
     void stopAll(int except);
     void resumeAll();
+    void rewindQueued();   // after stopAll, before anyone looks: queued breakpoint hits show at the breakpoint, not one byte into it
+    void requeue(int tid);
     void contThread(int tid, int sig);
     bool stepOne(int tid, std::string& why);
     void stepOverBpAt(int tid);

@@ -159,7 +159,7 @@ pub fn bar(ctx: &Context, core: &mut Core, mem: &mut UiMem, acts: &mut Vec<Actio
                 }
                 ui.separator();
                 let left = docks.left || w.floating == Some(Panel::Functions);
-                if panel_button(ui, "Functions", "Toggle function browser · Ctrl+F to filter", left) {
+                if panel_button(ui, "Functions", "Toggle function browser · Ctrl+Shift+F to filter", left) {
                     if left {
                         if docks.left {
                             core.settings.show_left = false;
@@ -181,7 +181,7 @@ pub fn bar(ctx: &Context, core: &mut Core, mem: &mut UiMem, acts: &mut Vec<Actio
                 if panel_button(
                     ui,
                     "Context",
-                    "Function details, calls, references, strings, types and notes",
+                    "Show or hide the side panels: info, calls, references, strings, types and notes (View > Panels picks which)",
                     right,
                 ) {
                     if right {

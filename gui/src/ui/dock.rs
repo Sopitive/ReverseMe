@@ -2,6 +2,7 @@
 //! (`Loaded::tabs` / `active`) and the panels switched on in the settings. Drawing is in ui/layout.rs.
 //! Drag a tab to split, stack or float it. A panel that is hidden and shown again goes back to where it was.
 use crate::app::tabs::TabKind;
+use super::side::SideTab;
 use egui::Rect;
 use egui_dock::{DockState, Node, NodeIndex, Split, SurfaceIndex};
 use serde::{Deserialize, Serialize};
@@ -10,6 +11,9 @@ use std::collections::HashMap;
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, Serialize, Deserialize)]
 pub enum Pane {
     Functions,
+    /// What is known about the current function, one panel for each kind.
+    Side(SideTab),
+    /// In layouts saved before the side panels were separate: where they all go.
     Context,
     Console,
     HexEd,
@@ -20,14 +24,21 @@ pub enum Pane {
 }
 
 pub type State = DockState<Pane>;
-pub const PANELS: [Pane; 4] = [Pane::Functions, Pane::Context, Pane::Console, Pane::HexEd];
+pub const PANELS: [Pane; 9] = [Pane::Functions, Pane::Side(SideTab::Info), Pane::Side(SideTab::Calls), Pane::Side(SideTab::Xrefs), Pane::Side(SideTab::Strings),
+                               Pane::Side(SideTab::Types), Pane::Side(SideTab::Notes), Pane::Console, Pane::HexEd];
+
+/// Which panels show, in the order of PANELS. `side`: whether each of the six shows.
+pub fn shown(functions: bool, side: impl Fn(SideTab) -> bool, console: bool, hexed: bool) -> [bool; 9] {
+    PANELS.map(|p| match p { Pane::Functions => functions, Pane::Side(t) => side(t), Pane::Console => console, Pane::HexEd => hexed, _ => false })
+}
 
 fn is_doc(p: &Pane) -> bool { matches!(p, Pane::Doc(_) | Pane::Documents) }
 
 /// Where a panel was, said by its neighbours: they may have moved or gone when it comes back.
 #[derive(Clone, Debug)]
 enum Spot {
-    With(Vec<Pane>),
+    /// Among these, in this order; and whether it was the one in front.
+    With { mates: Vec<Pane>, front: bool },
     Beside { split: Split, share: f32, others: Vec<Pane> },
     Window(Rect),
 }
@@ -84,10 +95,18 @@ pub fn to_save(s: &State) -> Option<State> {
 }
 
 pub fn load(json: &str) -> Option<State> {
-    let s: State = serde_json::from_str(json).ok()?;
+    let mut s: State = serde_json::from_str(json).ok()?;
+    let old: Vec<_> = s.iter_all_tabs().filter(|(_, p)| **p == Pane::Context).map(|(at, _)| at).collect();
+    if let [(surface, node)] = old[..] {
+        if let Node::Leaf { tabs, active, .. } = &mut s[surface][node] {
+            let i = tabs.iter().position(|p| *p == Pane::Context)?;
+            tabs.splice(i..=i, SideTab::ALL.map(Pane::Side));
+            if active.0 > i { active.0 += SideTab::ALL.len() - 1; }
+        }
+    }
     let all: Vec<Pane> = s.iter_all_tabs().map(|(_, p)| *p).collect();
     let once = |p: Pane| all.iter().filter(|x| **x == p).count();
-    let sound = once(Pane::Documents) == 1 && PANELS.iter().all(|p| once(*p) <= 1) && s.find_main_surface_tab(&Pane::Documents).is_some();
+    let sound = once(Pane::Documents) == 1 && once(Pane::Context) == 0 && PANELS.iter().all(|p| once(*p) <= 1) && s.find_main_surface_tab(&Pane::Documents).is_some();
     sound.then_some(s)
 }
 
@@ -104,7 +123,7 @@ impl Dock {
     pub fn has(&self, p: Pane) -> bool { self.state.find_tab(&p).is_some() }
 
     /// Bring the layout in step with the open tabs, the active one, and the panels that should show.
-    pub fn sync(&mut self, tabs: &[TabKind], active: Option<TabKind>, panels: [bool; 4], sh: Shares) {
+    pub fn sync(&mut self, tabs: &[TabKind], active: Option<TabKind>, panels: [bool; 9], sh: Shares) {
         // new documents first, next to the one that was active: closing the last old one would lose the place
         for t in tabs {
             if self.has(Pane::Doc(*t)) { continue; }
@@ -171,7 +190,7 @@ impl Dock {
     fn shape_of(&self, s: SurfaceIndex, n: NodeIndex, out: &mut String) {
         if n.0 >= self.state[s].len() { return; }
         match &self.state[s][n] {
-            Node::Leaf { tabs, .. } => { out.push('['); for t in tabs { match t { Pane::Functions => out.push('F'), Pane::Context => out.push('X'), Pane::Console => out.push('C'), Pane::HexEd => out.push('H'), _ => if !out.ends_with('D') { out.push('D') } } } out.push(']'); }
+            Node::Leaf { tabs, .. } => { out.push('['); for t in tabs { match t { Pane::Functions => out.push('F'), Pane::Side(_) | Pane::Context => if !out.ends_with('X') { out.push('X') }, Pane::Console => out.push('C'), Pane::HexEd => out.push('H'), _ => if !out.ends_with('D') { out.push('D') } } } out.push(']'); }
             Node::Empty => {}
             x => {
                 out.push(if x.is_horizontal() { 'h' } else { 'v' });
@@ -203,9 +222,9 @@ impl Dock {
     }
 
     fn spot(&mut self, p: Pane) -> Option<Spot> {
-        let (s, n, _) = self.state.find_tab(&p)?;
-        let mates: Vec<Pane> = panes_under(&self.state, s, n).into_iter().filter(|x| *x != p).collect();
-        if !mates.is_empty() { return Some(Spot::With(mates)); }
+        let (s, n, i) = self.state.find_tab(&p)?;
+        let mates = panes_under(&self.state, s, n);
+        if mates.len() > 1 { let front = matches!(&self.state[s][n], Node::Leaf { active, .. } if active.0 == i.0); return Some(Spot::With { mates, front }); }
         let Some(up) = n.parent() else { return self.state.get_window_state(s).map(|w| Spot::Window(w.rect())) };
         let (fraction, across) = match &self.state[s][up] { Node::Horizontal { fraction, .. } => (*fraction, true), Node::Vertical { fraction, .. } => (*fraction, false), _ => return None };
         let first = n.is_left();
@@ -236,8 +255,14 @@ impl Dock {
 
     fn show(&mut self, p: Pane, sh: Shares) {
         match self.spots.iter().position(|x| x.0 == p).map(|i| self.spots.remove(i).1) {
-            Some(Spot::With(m)) => if let Some((s, n, _)) = m.iter().find_map(|x| self.state.find_tab(x)) {
-                self.state[s][n].append_tab(p);
+            Some(Spot::With { mates, front }) => if let Some((s, n, _)) = mates.iter().filter(|x| **x != p).find_map(|x| self.state.find_tab(x)) {
+                if let Node::Leaf { tabs, active, .. } = &mut self.state[s][n] {
+                    let me = mates.iter().position(|x| *x == p).unwrap_or(0);
+                    // after the last of those that stood before it
+                    let at = tabs.iter().rposition(|t| mates[..me].contains(t)).map_or_else(|| tabs.iter().position(|t| mates[me..].contains(t)).unwrap_or(0), |i| i + 1);
+                    tabs.insert(at, p);
+                    if front { active.0 = at; } else if active.0 >= at { active.0 += 1; }
+                }
                 return;
             },
             Some(Spot::Beside { split, share, others }) => if let Some((s, n)) = self.around(&others) { self.cut(s, n, split, 1.0 - share, p); return; },
@@ -250,7 +275,11 @@ impl Dock {
         }
         match p {
             Pane::Functions => self.beside_all(Split::Left, 1.0 - sh.left, p),
-            Pane::Context => self.beside_all(Split::Right, 1.0 - sh.right, p),
+            // the side panels start as one group, the first of them in front
+            Pane::Side(_) => match SideTab::ALL.iter().find_map(|t| self.state.find_tab(&Pane::Side(*t))) {
+                Some((s, n, _)) => if let Node::Leaf { tabs, .. } = &mut self.state[s][n] { tabs.push(p); },
+                None => self.beside_all(Split::Right, 1.0 - sh.right, p),
+            },
             // the hex editor starts among the documents
             Pane::HexEd => match self.active.and_then(|t| self.state.find_tab(&Pane::Doc(t))) { Some((s, n, _)) => self.state[s][n].append_tab(p), None => self.beside_all(Split::Right, 0.5, p) },
             _ => match self.around(&[Pane::Documents]) { Some((s, n)) => self.cut(s, n, Split::Below, 1.0 - sh.bottom, p), None => self.beside_all(Split::Below, 1.0 - sh.bottom, p) },
@@ -260,6 +289,11 @@ impl Dock {
     /// Bring a panel to the front of the tabs it shares a place with, and give it the keyboard.
     pub fn front(&mut self, p: Pane) {
         if let Some(at) = self.state.find_tab(&p) { self.state.set_active_tab(at); self.state.set_focused_node_and_surface((at.0, at.1)); }
+    }
+
+    /// To the front of its group, without taking the keyboard from the code.
+    pub fn bring(&mut self, p: Pane) {
+        if let Some((s, n, i)) = self.state.find_tab(&p) { if let Node::Leaf { active, .. } = &mut self.state[s][n] { *active = i; } }
     }
 
     /// Two documents next to each other: in the other group of documents when there is one, else the space is split.
@@ -290,9 +324,10 @@ impl Dock {
 mod tests {
     use super::*;
     const SH: Shares = Shares { left: 0.2, right: 0.25, bottom: 0.3 };
+    const INFO: Pane = Pane::Side(SideTab::Info);
     const F: fn(u64) -> TabKind = TabKind::Function;
 
-    fn sync(d: &mut Dock, tabs: &[TabKind], active: Option<TabKind>, p: [bool; 3]) { d.sync(tabs, active, [p[0], p[1], p[2], false], SH) }
+    fn sync(d: &mut Dock, tabs: &[TabKind], active: Option<TabKind>, p: [bool; 3]) { d.sync(tabs, active, shown(p[0], |_| p[1], p[2], false), SH) }
     fn dock(tabs: &[TabKind], panels: [bool; 3]) -> Dock {
         let mut d = Docks::default();
         d.of("m");
@@ -335,11 +370,11 @@ mod tests {
         let tabs = [F(1), F(2)];
         let arrange: [fn(&mut Dock); 5] = [
             |_| {},
-            |d| d.put(Pane::Functions, Pane::Context, None),
-            |d| d.put(Pane::Functions, Pane::Context, Some(Split::Below)),
+            |d| d.put(Pane::Functions, INFO, None),
+            |d| d.put(Pane::Functions, INFO, Some(Split::Below)),
             |d| { d.put(Pane::Console, Pane::Functions, Some(Split::Above)); d.put(Pane::Doc(F(2)), Pane::Doc(F(1)), Some(Split::Right)); }
             ,
-            |d| d.float(Pane::Context, Rect::from_min_size(egui::pos2(50., 60.), egui::vec2(300., 200.))),
+            |d| d.float(INFO, Rect::from_min_size(egui::pos2(50., 60.), egui::vec2(300., 200.))),
         ];
         for (k, a) in arrange.iter().enumerate() {
             for i in 0..3 {
@@ -375,14 +410,14 @@ mod tests {
         sync(&mut d, &[F(2)], Some(F(2)), [true, true, true]);
         sync(&mut d, &[], None, [false; 3]);
         sync(&mut d, &[F(5)], Some(F(5)), [true, true, true]);
-        assert_eq!(d.state.iter_all_tabs().count(), 4);
+        assert_eq!(d.state.iter_all_tabs().count(), 9);
         assert!(d.state.iter_surfaces().next().is_some_and(|s| !s.is_empty()));
     }
 
     #[test]
     fn a_layout_is_saved_without_documents_and_a_bad_one_is_refused() {
         let mut d = dock(&[F(1), F(2)], [true, true, true]);
-        d.put(Pane::Functions, Pane::Context, Some(Split::Below));
+        d.put(Pane::Functions, INFO, Some(Split::Below));
         d.put(Pane::Doc(F(2)), Pane::Doc(F(1)), Some(Split::Right));
         let j = serde_json::to_string(&to_save(&d.state).unwrap()).unwrap();
         let mut all = Docks { saved: load(&j), ..Default::default() };
@@ -390,17 +425,55 @@ mod tests {
         let n = all.of("other");
         sync(n, &[F(7)], Some(F(7)), [true, true, true]);
         assert_eq!(n.shape(), "h(v([D][C])v([X][F]));");
-        for bad in ["", "{}", "[1]", &j.replace("Documents", "Context"), &j.replace("Functions", "Context")] { assert!(load(bad).is_none(), "{bad}"); }
+        for bad in ["", "{}", "[1]", &j.replace("\"Documents\"", "\"Console\""), &j.replace("\"Functions\"", "\"Console\"")] { assert!(load(bad).is_none(), "{bad}"); }
     }
 
     #[test]
     fn the_hex_editor_opens_among_the_documents_and_a_document_can_come_back_to_the_front() {
         let mut d = dock(&[F(1)], [true, false, false]);
-        d.sync(&[F(1)], Some(F(1)), [true, false, false, true], SH);
+        d.sync(&[F(1)], Some(F(1)), shown(true, |_| false, false, true), SH);
         d.front(Pane::HexEd);
         assert_eq!((d.shape().as_str(), d.focused(), d.in_view()), ("h([F][DH]);", Some(Pane::HexEd), vec![]));
         assert_eq!(d.picked(), None, "the active document stays the active one");
         d.front(Pane::Doc(F(1)));
         assert_eq!(d.in_view(), vec![F(1)]);
+    }
+
+    fn side(d: &Dock) -> Vec<SideTab> { d.state.iter_all_tabs().filter_map(|(_, p)| if let Pane::Side(t) = p { Some(*t) } else { None }).collect() }
+    fn front_of(d: &Dock, p: Pane) -> Pane { let (s, n, _) = d.state.find_tab(&p).unwrap(); match &d.state[s][n] { Node::Leaf { tabs, active, .. } => tabs[active.0], _ => unreachable!() } }
+
+    #[test]
+    fn each_side_panel_moves_and_hides_by_itself() {
+        let tabs = [F(1)];
+        let mut d = dock(&tabs, [true, true, false]);
+        assert_eq!((side(&d), front_of(&d, INFO)), (SideTab::ALL.to_vec(), INFO));
+        let x = Pane::Side(SideTab::Xrefs);
+        d.put(x, Pane::Doc(F(1)), Some(Split::Below));
+        assert_eq!(d.shape(), "h(h([F]v([D][X]))[X]);");
+        // hidden from the middle of the group and back: the same order, the same one in front
+        d.front(Pane::Side(SideTab::Types));
+        let before = side(&d);
+        for t in [SideTab::Strings, SideTab::Types, SideTab::Info, SideTab::Xrefs] {
+            d.sync(&tabs, Some(F(1)), shown(true, |x| x != t, false, false), SH);
+            assert!(!side(&d).contains(&t));
+            d.sync(&tabs, Some(F(1)), shown(true, |_| true, false, false), SH);
+            assert_eq!((side(&d), front_of(&d, INFO)), (before.clone(), Pane::Side(SideTab::Types)), "{t:?}");
+        }
+        // all of them (focus mode)
+        sync(&mut d, &tabs, Some(F(1)), [false; 3]);
+        sync(&mut d, &tabs, Some(F(1)), [true, true, false]);
+        assert_eq!((side(&d), front_of(&d, INFO), d.shape().as_str()), (before, Pane::Side(SideTab::Types), "h(h([F]v([D][X]))[X]);"));
+    }
+
+    #[test]
+    fn a_layout_from_before_the_side_panels_were_separate_still_loads() {
+        let mut old: State = DockState::new(vec![Pane::Documents]);
+        old.main_surface_mut().split_right(NodeIndex::root(), 0.7, vec![Pane::Context, Pane::Functions]);
+        for (_, n) in old.iter_all_nodes_mut() { if let Node::Leaf { rect, viewport, .. } = n { *rect = Rect::ZERO; *viewport = Rect::ZERO; } else if let Node::Horizontal { rect, .. } = n { *rect = Rect::ZERO; } }
+        if let Some((s, n, _)) = old.find_tab(&Pane::Functions) { if let Node::Leaf { active, .. } = &mut old[s][n] { active.0 = 1; } }
+        let mut all = Docks { saved: load(&serde_json::to_string(&old).unwrap()), ..Default::default() };
+        let d = all.of("m");
+        sync(d, &[F(1)], Some(F(1)), [true, true, false]);
+        assert_eq!((side(d), front_of(d, INFO), d.shape().as_str()), (SideTab::ALL.to_vec(), Pane::Functions, "h([D][XF]);"));
     }
 }

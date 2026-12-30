@@ -11,6 +11,7 @@ pub fn show(ui: &mut Ui, l: &mut Loaded, rva: u64, bookmarked: bool, minimap: bo
     let p = pal(ui.ctx());
     let md = l.md.clone();
     let Some(f) = md.find(rva) else { return };
+    let active = l.current == Some(rva);
     let st = l.fns.entry(rva).or_insert_with(FnState::new);
     // title row: the name (click to rename), its facts, library badge, bookmark star on the right
     ui.add_space(2.0);
@@ -67,9 +68,13 @@ pub fn show(ui: &mut Ui, l: &mut Loaded, rva: u64, bookmarked: bool, minimap: bo
             }
         });
     }
+    if active { super::findbar::show(ui, &mut l.find, st, &md); } else { st.hits = None; }
     ui.add_space(4.0);
+    crate::app::link::mode_changed(st);
     body(ui, &md, st, rva, minimap, acts);
     crate::app::link::update(st, &md);
+    // the other view moves in the next frame; do not wait for the mouse to bring one
+    if st.link.scroll_code.is_some() || st.link.scroll_asm.is_some() || st.scroll_to_line.is_some() { ui.ctx().request_repaint(); }
 }
 
 fn inspection_bar(ui: &mut Ui, st: &mut FnState) {
@@ -222,7 +227,7 @@ fn failed(ui: &mut Ui, e: &crate::rm::RmError, acts: &mut Vec<Action>) {
 fn body(ui: &mut Ui, md: &ModuleData, st: &mut FnState, rva: u64, minimap: bool, acts: &mut Vec<Action>) {
     match st.mode {
         FnMode::Code => code_pane(ui, md, st, rva, acts),
-        FnMode::Asm => asm_pane(ui, md, st, acts),
+        FnMode::Asm => asm_pane(ui, md, st, rva, acts),
         FnMode::Graph => match &st.disasm {
             Slot::Ready(d) => {
                 let d = d.clone();
@@ -238,7 +243,7 @@ fn body(ui: &mut Ui, md: &ModuleData, st: &mut FnState, rva: u64, minimap: bool,
             ui.painter().vline(area.center().x, area.y_range(), egui::Stroke::new(1., pal(ui.ctx()).border));
             ui.columns(2, |c| {
                 c[0].push_id("split-code", |ui| code_pane(ui, md, st, rva, acts));
-                c[1].push_id("split-asm", |ui| asm_pane(ui, md, st, acts));
+                c[1].push_id("split-asm", |ui| asm_pane(ui, md, st, rva, acts));
             });
         }
     }
@@ -255,12 +260,12 @@ fn code_pane(ui: &mut Ui, md: &ModuleData, st: &mut FnState, rva: u64, acts: &mu
     }
 }
 
-fn asm_pane(ui: &mut Ui, md: &ModuleData, st: &mut FnState, acts: &mut Vec<Action>) {
+fn asm_pane(ui: &mut Ui, md: &ModuleData, st: &mut FnState, rva: u64, acts: &mut Vec<Action>) {
     match &st.disasm {
         Slot::Ready(d) => {
             let d = d.clone();
             let dec = st.decomp.ready().cloned();
-            asm::show(ui, md, &d, dec.as_deref(), st, acts)
+            asm::show(ui, md, &d, dec.as_deref(), st, rva, acts)
         }
         Slot::Failed(e) => failed(ui, &e.clone(), acts),
         _ => busy(ui, "Reading instructions...", &mut st.disasm),

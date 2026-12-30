@@ -91,7 +91,7 @@ impl Core {
             in_view: vec![], beside: None,
             active: 0,
             fns: HashMap::new(),
-            history: Default::default(),
+            find: Default::default(), history: Default::default(),
             current: None,
             tables: HashMap::new(),
             undo: vec![],

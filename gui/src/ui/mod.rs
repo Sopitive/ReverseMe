@@ -16,6 +16,7 @@ pub mod copy_dialog;
 pub mod copymenu;
 pub mod dialogs;
 pub mod diff;
+pub mod findbar;
 pub mod fnview;
 pub mod funclist;
 pub mod helpwin;

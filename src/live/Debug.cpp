@@ -132,7 +132,7 @@ std::string Debugger::status() {
 }
 
 void Debugger::stopHere(int tid, const std::string& reason) {
-    stopAll(tid);
+    stopAll(tid); rewindQueued();
     state_ = State::Stopped; cur_ = tid; reason_ = reason;
     user_regs_struct r{}; getRegs(tid, r);
     pushLog("stopped: " + reason + " at " + Hex(r.rip) + " (thread " + std::to_string(tid) + ")");
@@ -445,7 +445,7 @@ std::string Debugger::select(int tid) {
 std::string Debugger::pause() {
     return post([this] {
         if (state_ != State::Running) return Fail(state_ == State::Stopped ? "already stopped" : "not running");
-        stopAll(0);
+        stopAll(0); rewindQueued();
         state_ = State::Stopped; reason_ = "paused";
         cur_ = th_.count(mainTid_) ? mainTid_ : (th_.empty() ? 0 : th_.begin()->first);
         pushLog("paused (all threads stopped)");

@@ -386,6 +386,22 @@ if PART == "threads":
         ok = ok and s0["state"] == "stopped" and all(t["stopped"] for t in s0["threads"])
         ok = ok and call("dbg_step", kind="into")["ok"] and call("dbg_continue")["ok"]
     check("pause, step, continue twelve times with that breakpoint set", ok and call("dbg_status")["state"] == "running", call("dbg_status"))
+    # threads stopped with a hit still queued: each is shown on the instruction, and steps from there
+    two = call("disasm", addr=inner, count=2)["insns"]; start, after = (int(str(x["addr"]), 0) for x in two)
+    call("dbg_continue"); inside = []; bad = []; queued = 0
+    for i in range(12):
+        time.sleep(0.02); s0 = call("dbg_pause"); s0 = call("dbg_status")
+        for t in s0["threads"]:
+            at = int(t["rip"], 16)
+            if at == start + 1: inside.append(t)
+            if at != start: continue
+            queued += 1
+            s = call("dbg_step", kind="into", tid=t["tid"]); r = [x for x in call("dbg_status")["threads"] if x["tid"] == t["tid"]][0]
+            if not s["ok"] or int(r["rip"], 16) != after: bad.append((s, r))
+        call("dbg_continue")
+    n1 = call("bp_list")["bps"][0]["hits"]; time.sleep(0.5); n2 = call("bp_list")["bps"][0]["hits"]; st = call("dbg_status")
+    check("a thread whose hit is queued is shown on the breakpoint and steps one instruction", not inside and not bad and queued > 0, (queued, inside[:2], bad[:2]))
+    check("and the program runs on", st["state"] == "running" and n2 > n1, (n1, n2, st))
     call("bp_remove", bp=b["bp"]["id"])
     if WINE: print("SKIP  a hardware execute breakpoint counts on every thread: the Windows debugger hangs here under Wine (GetThreadContext / VirtualQueryEx never return); it works on Windows")
     else:
@@ -409,7 +425,8 @@ if PART == "threads":
         alive = any(x["pid"] == pid for x in call("procs")["procs"])
         call("dbg_attach"); call("bp_add", kind="sw", addr=inner, action="count"); time.sleep(0.2)
     call("dbg_detach"); time.sleep(0.5)
-    p = call("profile_start", hz=100, dur=0.5); time.sleep(1.0)
+    p = call("profile_start", hz=100, dur=0.5); end_t = time.time() + 6
+    while p["ok"] and call("profile_status")["running"] and time.time() < end_t: time.sleep(0.1)
     check("detached in the middle of hits, three times: the program is alive and computing", alive and any(x["pid"] == pid for x in call("procs")["procs"]) and call("profile_status")["samples"] > 20, call("profile_status"))
     end(pid); finish()
 if PART == "views":

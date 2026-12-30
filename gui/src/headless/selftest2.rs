@@ -51,6 +51,48 @@ pub fn run(check: Check, sample: &str, exe_hint: &str) {
     };
     check("line map present", true, String::new());
     check("line map text equals the decompiled text", lm.text().trim_end() == dc.text.trim_end(), format!("{} vs {} lines", lm.lines.len(), dc.text.lines().count()));
+    // real code: every line brings its instructions into view, every instruction its line; the view clicked in stays put
+    {
+        use crate::app::seldocs::{AsmSel, CodeSel};
+        use crate::model::{disasm::Item, textsel::Pos};
+        let md = h.core.loaded().unwrap().md.clone();
+        let (mut n, mut lost, mut moved) = (0, vec![], vec![]);
+        let order = |k: usize, i: usize| i * 37 % k.max(1);   // jump about, not line by line
+        for i in 0..dc.lines.len().min(120) {
+            let li = order(dc.lines.len(), i);
+            if lm.lines.get(li).is_none_or(|x| x.insns.is_empty()) || li == 0 { continue; }
+            let st = h.core.loaded().unwrap().fns.get_mut(&rva).unwrap();
+            st.focus = crate::app::core::Pane::Code;
+            st.code_sel.press(&CodeSel::new(&dc, st.show_hints, &st.collapsed), Pos::new(li, 0), 1, false);
+            let was = st.code_view.row;
+            h.frame(); h.frame();
+            let st = h.core.loaded().unwrap().fns.get(&rva).unwrap();
+            let v = lm.insns_of_lines(&[li]);
+            let want = v.iter().find(|x| x.1).or(v.first()).and_then(|x| da.d.item_covering(x.0));
+            n += 1;
+            if want.is_some_and(|w| !st.asm_view.shows(w)) { lost.push(li); }
+            if st.code_view.row != was { moved.push(li); }
+        }
+        for i in 0..da.d.items.len().min(120) {
+            let it = order(da.d.items.len(), i);
+            let Some(Item::Insn(x)) = da.d.items.get(it) else { continue };
+            let st = h.core.loaded().unwrap().fns.get_mut(&rva).unwrap();
+            st.focus = crate::app::core::Pane::Asm;
+            st.asm_sel.press(&AsmSel::new(&da, &md, st.bytes_on), Pos::new(it, 0), 1, false);
+            let was = st.asm_view.row;
+            h.frame(); h.frame();
+            let st = h.core.loaded().unwrap().fns.get(&rva).unwrap();
+            let v = lm.lines_of_insns(&[x.rva]);
+            let want = v.iter().find(|x| x.1 == crate::model::linemap::Emph::Primary).or(v.first()).map(|x| x.0);
+            n += 1;
+            if want.is_some_and(|w| !st.code_view.shows(w)) { lost.push(1_000_000 + it); }
+            if st.asm_view.row != was { moved.push(1_000_000 + it); }
+        }
+        check("split view: each side follows the other and the clicked side stays", n > 10 && lost.is_empty() && moved.is_empty(), format!("{n} places, not shown {lost:?}, moved {moved:?}"));
+        let st = h.core.loaded().unwrap().fns.get_mut(&rva).unwrap();
+        st.code_sel.clear(); st.asm_sel.clear(); st.link = Default::default(); st.code_view = Default::default(); st.asm_view = Default::default(); st.focus = crate::app::core::Pane::Code;
+        h.frame();
+    }
     check("line map covers most code lines", lm.stats.code_lines == 0 || lm.stats.mapped_lines * 100 >= lm.stats.code_lines * 85, format!("{}/{}", lm.stats.mapped_lines, lm.stats.code_lines));
     let md = h.core.loaded().unwrap().md.clone();
 

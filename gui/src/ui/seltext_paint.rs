@@ -13,6 +13,14 @@ pub fn paint_row(ui: &Ui, sel: &Selection, line: usize, len: usize, rect: Rect, 
 }
 
 /// The caret as a thin bar (only when nothing is selected, as in an editor).
+/// What Ctrl+F found on this row.
+pub fn paint_hits(ui: &Ui, hits: &[crate::model::findtext::Hit], rect: Rect, x0: f32, cw: f32, color: Color32) {
+    for h in hits {
+        let r = Rect::from_min_max(egui::pos2(x0 + h.from as f32 * cw, rect.top()), egui::pos2(x0 + h.to as f32 * cw, rect.bottom()));
+        ui.painter().rect_filled(r, 2.0, color.gamma_multiply(0.25));
+    }
+}
+
 pub fn paint_caret(ui: &Ui, sel: &Selection, line: usize, rect: Rect, x0: f32, cw: f32, color: Color32) {
     if sel.active && sel.is_empty() && sel.head.line == line {
         let x = x0 + sel.head.col as f32 * cw;

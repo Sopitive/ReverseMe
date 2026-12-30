@@ -5,6 +5,7 @@
 #include "live/DebugInt.h"
 #include "live/Inject.h"
 #include <algorithm>
+#include <utility>
 #include <cstring>
 #include <fstream>
 #include <sstream>
@@ -46,7 +47,17 @@ uint64_t Debugger::takeDr6(int tid) {
     if (dr6 & 0xF) ptrace(PTRACE_POKEUSER, tid, (void*)DR_OFF(6), 0);
     return dr6;
 }
-void Debugger::stepPastTemp(int tid) { ptrace(PTRACE_SINGLESTEP, tid, 0, 0); int st = 0; waitpid(tid, &st, __WALL); }
+// One instruction. A thread that was asked to stop while it was reporting something else still owes that stop: it comes
+// first, before the thread has moved.
+static int StepWait(int tid, int sig) {
+    int st = 0;
+    for (int i = 0; i < 8; ++i, sig = 0) {
+        ptrace(PTRACE_SINGLESTEP, tid, 0, (void*)(long)sig);
+        if (waitpid(tid, &st, __WALL) != tid || !WIFSTOPPED(st) || ((unsigned)st >> 16) != PTRACE_EVENT_STOP) break;
+    }
+    return st;
+}
+void Debugger::stepPastTemp(int tid) { StepWait(tid, 0); }
 // While a launched program is not mapped yet its main thread stops at every system call (findImage).
 __ptrace_request Debugger::goHow(int tid) const { return tid == pid_ && !startExe_.empty() ? PTRACE_SYSCALL : PTRACE_CONT; }
 void Debugger::passTrap(int tid) { contThread(tid, SIGTRAP); }
@@ -88,6 +99,7 @@ std::string Debugger::detach() {
     return post([this] {
         if (!pid_) return std::string("\"ok\":true");
         if (state_ == State::Running) stopAll(0);
+        rewindQueued();
         {
             std::lock_guard<std::mutex> g(bpMu_);
             for (auto& [id, b] : bps_) if (b.inserted) remove(b);
@@ -185,6 +197,9 @@ void Debugger::onEvent(int tid, int st) {
 // Stop every running thread except `except` (already stopped). A thread that had another stop queued keeps it as
 // `pending`: it is handled (a breakpoint hit) or delivered (a signal) when the program continues.
 void Debugger::stopAll(int except) {
+    // stops taken off the queue's threads but not handled yet: they belong to their threads again, or those would run on past them
+    for (auto& [t, st] : deferred_) if (auto it = th_.find(t); it != th_.end() && it->second.pending < 0) it->second.pending = st;
+    deferred_.clear();
     std::vector<int> ask;
     for (auto& [t, x] : th_) if (!x.stopped && t != except) { if (ptrace(PTRACE_INTERRUPT, t, 0, 0) == 0) ask.push_back(t); }
     for (int t : ask) {
@@ -193,15 +208,39 @@ void Debugger::stopAll(int except) {
         if (WIFEXITED(st) || WIFSIGNALED(st)) { onEvent(t, st); continue; }
         auto& x = th_[t]; x.stopped = true;
         bool interrupt = WIFSTOPPED(st) && ((unsigned)st >> 16) == PTRACE_EVENT_STOP;
-        if (!interrupt) x.pending = st;
+        if (!interrupt) { x.pending = st; x.order = ++queued_; }
     }
     if (except && th_.count(except)) th_[except].stopped = true;
+}
+
+// A thread whose int3 hit is still queued has rip one byte into the instruction. Whoever looks at it, or steps it, needs
+// the instruction itself; the hit is queued again when the program continues.
+void Debugger::rewindQueued() {
+    for (auto& [t, x] : th_) {
+        if (!x.stopped || x.pending < 0 || !WIFSTOPPED(x.pending) || ((unsigned)x.pending >> 16) || WSTOPSIG(x.pending) != SIGTRAP) continue;
+        user_regs_struct r{}; if (!getRegs(t, r)) continue;
+        bool ours = (tempInserted_ && tempAddr_ == r.rip - 1) || wasOurs(r.rip - 1);
+        for (auto& [id, b] : bps_) if (b.inserted && b.kind == Kind::Sw && b.addr == r.rip - 1) ours = true;
+        if (!ours) continue;
+        r.rip -= 1; setRegs(t, r); x.pending = -1; x.backAt = r.rip;
+    }
+}
+
+void Debugger::requeue(int tid) {
+    auto it = th_.find(tid); if (it == th_.end() || !it->second.backAt) return;
+    uint64_t at = std::exchange(it->second.backAt, 0);
+    user_regs_struct r{}; if (it->second.pending >= 0 || !getRegs(tid, r) || r.rip != at) return;   // moved meanwhile
+    bool there = tempInserted_ && tempAddr_ == at;
+    for (auto& [id, b] : bps_) if (b.inserted && b.kind == Kind::Sw && b.addr == at) there = true;
+    if (!there) return;   // the breakpoint was removed: it just runs on
+    r.rip += 1; setRegs(tid, r); it->second.pending = (SIGTRAP << 8) | 0x7F;
 }
 
 // Continue every thread: a thread sitting on one of our int3s steps past it first (everyone else still stopped, so no
 // thread can run through the address while the byte is out), a thread at a hardware execute breakpoint gets RF.
 void Debugger::resumeAll() {
     exc_.valid = false;
+    for (auto& [t, x] : th_) if (x.stopped && !suspended_.count(t)) requeue(t);
     for (auto& [t, x] : th_) if (x.stopped && x.pending < 0 && !suspended_.count(t)) stepOverBpAt(t);
     state_ = State::Running;
     std::vector<std::pair<int, int>> later;
@@ -211,6 +250,7 @@ void Debugger::resumeAll() {
         int sig = x.resumeSig;
         if (ptrace(goHow(t), t, 0, (void*)(long)sig) == 0) { x.stopped = false; x.resumeSig = 0; }
     }
+    std::stable_sort(later.begin(), later.end(), [&](auto& a, auto& b) { return th_[a.first].order < th_[b.first].order; });   // oldest first, so that no thread waits for ever
     for (auto& p : later) deferred_.push_back(p);
 }
 
@@ -222,8 +262,7 @@ void Debugger::stepOverBpAt(int tid) {
         if (b.kind == Kind::HwExec && b.addr == r.rip) { r.eflags |= 0x10000; setRegs(tid, r); }   // RF: do not re-trigger
         if (b.kind == Kind::Sw && b.addr == r.rip) {
             wr_(b.addr, &b.orig, 1);
-            ptrace(PTRACE_SINGLESTEP, tid, 0, 0);
-            int st = 0; waitpid(tid, &st, __WALL);
+            int st = StepWait(tid, 0);
             uint8_t cc = 0xCC; wr_(b.addr, &cc, 1);
             if (WIFSTOPPED(st) && WSTOPSIG(st) != SIGTRAP) th_[tid].resumeSig = WSTOPSIG(st);
             if (WIFEXITED(st) || WIFSIGNALED(st)) onEvent(tid, st);
@@ -498,6 +537,7 @@ std::string Debugger::suspend(int tid, bool on) {
         } else {
             if (!suspended_.erase(tid)) return std::string("\"ok\":true");
             if (state_ == State::Running && x.stopped) {
+                requeue(tid);
                 if (x.pending >= 0) { deferred_.push_back({ tid, x.pending }); x.pending = -1; }
                 else { stepOverBpAt(tid); int sig = x.resumeSig; if (ptrace(goHow(tid), tid, 0, (void*)(long)sig) == 0) { x.stopped = false; x.resumeSig = 0; } }
             }
@@ -517,9 +557,13 @@ bool Debugger::stepOne(int tid, std::string& why) {
         if (at) wr_(at->addr, &at->orig, 1);
         for (auto& [id, b] : bps_) if (b.inserted && b.kind == Kind::HwExec && b.addr == r.rip) { r.eflags |= 0x10000; setRegs(tid, r); }
     }
-    int sig = th_[tid].resumeSig; th_[tid].resumeSig = 0;
-    ptrace(PTRACE_SINGLESTEP, tid, 0, (void*)(long)sig);
-    int st = 0; waitpid(tid, &st, __WALL);
+    auto& me = th_[tid]; me.backAt = 0;   // this step is what passes the breakpoint
+    if (me.pending >= 0 && WIFSTOPPED(me.pending) && !((unsigned)me.pending >> 16)) {   // a queued stop belongs to the instruction being left
+        int s = WSTOPSIG(me.pending); me.pending = -1;
+        if (s != SIGTRAP || !(takeDr6(tid) & 0xF)) me.resumeSig = s;   // the program's own; a hardware hit is ours
+    }
+    int sig = me.resumeSig; me.resumeSig = 0;
+    int st = StepWait(tid, sig);
     if (at) { std::lock_guard<std::mutex> g(bpMu_); uint8_t cc = 0xCC; wr_(at->addr, &cc, 1); }
     ptrace(PTRACE_POKEUSER, tid, (void*)DR_OFF(6), 0);
     if (WIFEXITED(st) || WIFSIGNALED(st)) { onEvent(tid, st); why = "the thread ended"; return false; }

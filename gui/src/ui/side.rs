@@ -6,7 +6,7 @@ use crate::app::slot::Slot;
 use crate::model::detail::Related;
 use egui::{RichText, Ui};
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, serde::Serialize, serde::Deserialize)]
 pub enum SideTab {
     Info,
     Calls,
@@ -16,8 +16,30 @@ pub enum SideTab {
     Notes,
 }
 
+impl SideTab {
+    pub const ALL: [SideTab; 6] = [SideTab::Info, SideTab::Calls, SideTab::Xrefs, SideTab::Strings, SideTab::Types, SideTab::Notes];
+    pub fn title(self) -> &'static str { ["Info", "Calls", "Xrefs", "Strings", "Types", "Notes"][self as usize] }
+    pub fn about(self) -> &'static str {
+        ["Address, size, class and import notes of the function", "Who calls it, and what it calls", "Every place that refers to it", "The strings it uses", "The structures it uses", "Your notes and tags"][self as usize]
+    }
+}
+
+/// All of it in one place, with a row of tabs: the floating panel of a narrow window.
 pub fn show(ui: &mut Ui, l: &mut Loaded, tab: &mut SideTab, comment_buf: &mut String, acts: &mut Vec<Action>) {
+    if l.current.is_some() {
+        if let Some(i) = super::widgets::underline_tabs(ui, *tab as usize, &["Info", "Calls", "Xrefs", "Strings", "Types", "Notes"]) { *tab = SideTab::ALL[i]; }
+    }
+    panel(ui, l, *tab, comment_buf, acts);
+}
+
+/// One of the panels.
+pub fn panel(ui: &mut Ui, l: &mut Loaded, tab: SideTab, comment_buf: &mut String, acts: &mut Vec<Action>) {
     let p = pal(ui.ctx());
+    if l.current.is_none() && tab != SideTab::Info {
+        ui.add_space(8.);
+        ui.label(RichText::new("Open a function to see this.").color(p.muted));
+        return;
+    }
     let Some(rva) = l.current else {
         use crate::app::tabs::{TabKind, TableId};
         egui::ScrollArea::vertical().show(ui, |ui| {
@@ -40,14 +62,9 @@ pub fn show(ui: &mut Ui, l: &mut Loaded, tab: &mut SideTab, comment_buf: &mut St
         });
         return;
     };
-    let all = [SideTab::Info, SideTab::Calls, SideTab::Xrefs, SideTab::Strings, SideTab::Types, SideTab::Notes];
-    let cur = all.iter().position(|t| t == tab).unwrap_or(0);
-    if let Some(i) = super::widgets::underline_tabs(ui, cur, &["Info", "Calls", "Xrefs", "Strings", "Types", "Notes"]) {
-        *tab = all[i];
-    }
     let md = l.md.clone();
     let Some(st) = l.fns.get_mut(&rva) else { return };
-    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| match *tab {
+    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| match tab {
         SideTab::Info => info(ui, &md, rva, st, &mut l.extra.classes, acts),
         SideTab::Calls => {
             related(ui, "Called by", &st.callers, acts);
