@@ -412,6 +412,10 @@ fn paint_func(ui: &mut Ui, l: &mut Loaded, acts: &mut Vec<Action>, fidx: usize, 
         }
     });
     resp.context_menu(|ui| {
+        if ui.button("Open to the side").on_hover_text("In a tab of its own beside the active one, to read both").clicked() {
+            acts.push(Action::OpenBeside(f.rva));
+            ui.close_menu();
+        }
         if ui.button("Rename   (N)").clicked() {
             acts.push(Action::Goto(f.rva));
             acts.push(Action::BeginRename(f.rva));

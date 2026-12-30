@@ -117,6 +117,8 @@ pub struct Settings {
     pub left_width: f32,
     pub right_width: f32,
     pub bottom_height: f32,
+    /// The window arrangement (ui/dock.rs) as JSON; empty = the standard one.
+    pub layout: String,
     pub saved_queries: Vec<(String, String)>,
     pub bookmarks: Vec<Bookmark>,
     pub welcome_seen: bool,
@@ -156,6 +158,7 @@ impl Default for Settings {
             recent: vec![],
             last_module: String::new(),
             last_function: String::new(),
+            layout: String::new(),
             hide_library: false,
             show_left: true,
             show_right: true,

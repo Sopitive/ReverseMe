@@ -61,7 +61,7 @@ def classify(rm, module, dll, directory, n, jobs):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--rm", default="build/rm")
+    ap.add_argument("--rm", default="build/reverseme")
     ap.add_argument("--module", default="reach_tag_test.exe")
     ap.add_argument("--bin", default="bins/reach_tag_test.exe")
     ap.add_argument("--n", type=int, default=12, help="functions per directory")

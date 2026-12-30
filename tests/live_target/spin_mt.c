@@ -15,9 +15,10 @@ __declspec(noinline) uint64_t middle(uint64_t x) {
     for (int k = 0; k < 40; k++) s += inner(x + (uint64_t)k);
     return s;
 }
+volatile uint64_t g_sink;   // without a use of the result gcc drops the calls
 DWORD WINAPI worker(LPVOID arg) {
     uint64_t s = 0, id = (uint64_t)(uintptr_t)arg;
-    for (uint64_t i = 0;; i++) s += middle(i + id);
+    for (uint64_t i = 0;; i++) g_sink = s += middle(i + id);
     return (DWORD)s;
 }
 int main(void) {

@@ -26,6 +26,7 @@ pub mod typeedit;
 pub mod edit;
 pub mod extra;
 pub mod helpview;
+pub mod hexed;
 pub mod jobs;
 pub mod languages;
 pub mod lib_apply;

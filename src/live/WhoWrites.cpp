@@ -1,5 +1,4 @@
 // live/WhoWrites.cpp -- see WhoWrites.h.
-#ifndef _WIN32   // Linux only: ptrace, perf_event_open, /proc (the Windows build has its own live backend)
 #include "live/WhoWrites.h"
 #include "live/LiveTarget.h"
 #include "LiveLinux.h"          // live::FindWinePid
@@ -12,17 +11,23 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
-#include <dirent.h>
+#include <chrono>
 #include <map>
-#include <poll.h>
 #include <set>
 #include <sstream>
+#ifndef _WIN32
+#include <dirent.h>
+#include <poll.h>
 #include <unistd.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/syscall.h>
 #include <linux/hw_breakpoint.h>
 #include <linux/perf_event.h>
+#else
+#include "live/OsWin.h"
+#include "live/WatchWin.h"
+#endif
 
 namespace live {
 namespace {
@@ -30,10 +35,13 @@ namespace {
 volatile sig_atomic_t g_wwStop = 0;
 void WwOnSigint(int) { g_wwStop = 1; }
 
-uint64_t NowNs() { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000000000ull + t.tv_nsec; }
+uint64_t NowNs() { return (uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
 std::string Hex(uint64_t v) { char b[32]; snprintf(b, sizeof b, "0x%llX", (unsigned long long)v); return b; }
 
+#ifdef _WIN32
+std::string ThreadName(int, int tid) { return liveos::NameOfThread(tid); }
+#else
 std::string ThreadName(int pid, int tid) {
     char p[96]; snprintf(p, sizeof p, "/proc/%d/task/%d/comm", pid, tid);
     FILE* f = fopen(p, "r"); if (!f) return "";
@@ -41,6 +49,7 @@ std::string ThreadName(int pid, int tid) {
     std::string s = b; while (!s.empty() && (s.back() == '\n' || s.back() == '\r')) s.pop_back();
     return s;
 }
+#endif
 
 // capstone register -> (liveunwind index rax rcx rdx rbx rsp rbp rsi rdi r8..r15, byte width); -1 when not a GPR.
 int GprIndex(const char* nm, int& width) {
@@ -170,6 +179,27 @@ int WhoWrites(const std::vector<std::string>& args) {
     uint64_t probe = 0;
     if (livetgt::Read(pid, addr, &probe, (size_t)len) != (size_t)len) fprintf(stderr, "whowrites: warning: %s is not readable now (unmapped?); watching anyway\n", Hex(addr).c_str());
 
+    std::vector<Hit> hits; uint64_t lost = 0, total = 0, throttled = 0;
+    std::string where = t.label(addr, true);
+    g_wwStop = 0;
+#ifdef _WIN32
+    // ---- one HW data breakpoint per thread through the debug API: the program waits while a hit is read ----
+    (void)stackBytes; signal(SIGINT, WwOnSigint);
+    uint64_t t0 = NowNs();
+    auto onStart = [&](int n) {
+        t0 = NowNs();
+        if (!json) fprintf(stderr, "whowrites: pid %d, %s (%s) len %d, %s, %d threads watched, user-mode writes only, up to %.1f s (Ctrl-C ends early)\n",
+                           pid, Hex(addr).c_str(), where.c_str(), len, rw ? "read+write" : "write", n, dur);
+    };
+    auto onHit = [&](const livewatch::Hit& w) {
+        ++total; Hit h; h.t = w.t; h.tid = w.tid; h.rip = w.rip; memcpy(h.regs, w.regs, sizeof h.regs); h.haveRegs = true;
+        for (auto& f : liveunwind::Walk(w.regs, w.rip, t.ranges, t.reader(), frames, t.wc)) h.stack.push_back(f.pc);
+        if (h.stack.empty()) h.stack.push_back(h.rip);
+        h.haveNow = livetgt::Read(pid, addr, &h.now, (size_t)len) == (size_t)len;
+        hits.push_back(std::move(h));
+    };
+    if (!livewatch::Watch(pid, addr, len, rw, onlyTids, &g_wwStop, dur, maxHits, onStart, onHit, err)) { fprintf(stderr, "whowrites: %s\n", err.c_str()); return 2; }
+#else
     // ---- one HW data breakpoint per thread, sampled with user regs + a stack copy ----
     const size_t pageSz = (size_t)sysconf(_SC_PAGESIZE);
     const int nPages = 64;
@@ -216,16 +246,13 @@ int WhoWrites(const std::vector<std::string>& args) {
                         "  target; ENOSPC = all four debug registers of the thread are taken (a debugger or `bp write` is using them)\n", strerror(lastErrno));
         return 2;
     }
-    std::string where = t.label(addr, true);
     if (!json)
         fprintf(stderr, "whowrites: pid %d, %s (%s) len %d, %s, %zu threads watched%s%s, up to %.1f s (Ctrl-C ends early)\n",
                 pid, Hex(addr).c_str(), where.c_str(), len, rw ? "read+write" : "write", evs.size(),
                 refused ? (", " + std::to_string(refused) + " refused").c_str() : "",
                 kernelToo == 1 ? ", kernel writes included" : ", user-mode writes only", dur);
 
-    g_wwStop = 0;
     struct sigaction sa{}; sa.sa_handler = WwOnSigint; sigaction(SIGINT, &sa, nullptr);
-    std::vector<Hit> hits; uint64_t lost = 0, total = 0, throttled = 0;
     std::vector<char> lin;
     const uint64_t t0 = NowNs(); uint64_t lastScan = t0;
     while (!g_wwStop && total < maxHits) {
@@ -292,6 +319,7 @@ int WhoWrites(const std::vector<std::string>& args) {
         if (NowNs() - lastScan > 250000000ull) { lastScan = NowNs(); scan(); }
     }
     for (auto& e : evs) { ioctl(e.fd, PERF_EVENT_IOC_DISABLE, 0); munmap(e.mm, e.len); close(e.fd); }
+#endif
     const double secs = (double)(NowNs() - t0) / 1e9;
 
     // ---- group by the writing instruction (rip) and its stack ----
@@ -389,4 +417,3 @@ int WhoWrites(const std::vector<std::string>& args) {
 }
 
 } // namespace live
-#endif // _WIN32

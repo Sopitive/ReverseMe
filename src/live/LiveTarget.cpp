@@ -1,18 +1,22 @@
 // live/LiveTarget.cpp -- see LiveTarget.h.
-#ifndef _WIN32   // Linux only: ptrace, perf_event_open, /proc (the Windows build has its own live backend)
 #include "live/LiveTarget.h"
 
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#ifndef _WIN32
 #include <dirent.h>
 #include <fcntl.h>
 #include <sys/uio.h>
 #include <unistd.h>
+#else
+#include "live/OsWin.h"
+#endif
 
 namespace livetgt {
 
+#ifndef _WIN32
 size_t Read(int pid, uint64_t a, void* b, size_t n) {
     iovec l{ b, n }; iovec r{ (void*)a, n };
     ssize_t g = process_vm_readv(pid, &l, 1, &r, 1, 0);
@@ -27,6 +31,10 @@ bool WriteForce(int pid, uint64_t a, const void* b, size_t n) {
     close(fd);
     return w == (ssize_t)n;
 }
+#else
+size_t Read(int pid, uint64_t a, void* b, size_t n) { return liveos::Read(pid, a, b, n); }
+bool WriteForce(int pid, uint64_t a, const void* b, size_t n) { return liveos::Write(pid, a, b, n); }
+#endif
 
 namespace {
 bool PeSize(int pid, uint64_t base, uint64_t& size) {
@@ -42,6 +50,7 @@ bool PeSize(int pid, uint64_t base, uint64_t& size) {
 std::vector<Image> Images(int pid) {
     struct Reg { uint64_t lo; std::string path; };
     std::vector<Reg> regs;
+#ifndef _WIN32
     char mp[64]; snprintf(mp, sizeof mp, "/proc/%d/maps", pid);
     FILE* f = fopen(mp, "r"); if (!f) return {};
     char line[1024];
@@ -53,6 +62,9 @@ std::vector<Image> Images(int pid) {
         regs.push_back({ a, std::string(p) });
     }
     fclose(f);
+#else
+    for (auto& r : liveos::Regions(pid)) if (r.perm[3] != 's') regs.push_back({ r.lo, r.path });   // s: a file open as data
+#endif
     std::sort(regs.begin(), regs.end(), [](const Reg& x, const Reg& y) { return x.lo < y.lo; });
     std::vector<Image> out;
     for (auto& r : regs) {
@@ -60,19 +72,23 @@ std::vector<Image> Images(int pid) {
         if (cov) continue;
         uint64_t sz = 0; if (!PeSize(pid, r.lo, sz)) continue;
         std::string nm;
-        if (!r.path.empty() && r.path[0] != '[') { auto sl = r.path.find_last_of('/'); nm = sl == std::string::npos ? r.path : r.path.substr(sl + 1); }
+        if (!r.path.empty() && r.path[0] != '[') { auto sl = r.path.find_last_of("/\\"); nm = sl == std::string::npos ? r.path : r.path.substr(sl + 1); }
         if (nm.empty()) { char b[40]; snprintf(b, sizeof b, "image_%llx", (unsigned long long)r.lo); nm = b; }
         out.push_back({ nm, r.path, r.lo, r.lo + sz });
     }
     return out;
 }
 
+#ifndef _WIN32
 int TaskCount(int pid) {
     char p[64]; snprintf(p, sizeof p, "/proc/%d/task", pid);
     DIR* d = opendir(p); if (!d) return 0;
     int n = 0; while (dirent* e = readdir(d)) if (e->d_name[0] != '.') ++n;
     closedir(d); return n;
 }
+#else
+int TaskCount(int pid) { return (int)liveos::Threads(pid).size(); }
+#endif
 
 bool Target::open(int p, bool quiet, std::string& err) {
     pid = p;
@@ -135,4 +151,3 @@ double Seconds(const std::string& s) {
 }
 
 } // namespace livetgt
-#endif // _WIN32

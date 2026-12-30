@@ -31,6 +31,10 @@ mod lib_tests;
 mod tests;
 #[cfg(test)]
 mod tests_select;
+#[cfg(test)]
+mod tests_hexed;
+#[cfg(test)]
+mod tests_dock;
 
 /// Folder for the self-test / screenshot scratch state (`--scratch DIR`, default ~/.cache/reverseme-gui).
 static SCRATCH: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();

@@ -10,8 +10,8 @@
 #include "rm_config.h"          // F4: RM_NO_LIVE / RM_NO_MINIDUMP / RM_NO_UNREAL feature flags
 #if RM_LIVE
 #include "LiveLinux.h"          // live:: API — Linux ptrace (LiveLinux.cpp) or Windows DLL (win/LiveWin.cpp)
+#include "live/WhoWrites.h"     // whowrites: HW write watch
 #if !defined(_WIN32)
-#include "live/WhoWrites.h"     // whowrites: perf HW write watch, no thread stopped
 #include "live/CallLog.h"       // calllog: IAT flight recorder of a live title
 #endif
 #endif
@@ -10920,12 +10920,14 @@ static int RunCliImpl(int argc, char** argv) {
     if (cmd == "call"    && argc == 4) return live::Call(argv[2], argv[3]);
     if (cmd == "calljson") { if (argc == 3) return live::CallJson(argv[2], ""); if (argc == 4) return live::CallJson(argv[2], argv[3]); }
     if (cmd == "setmax"  && argc == 3) return live::SetMax(argv[2]);
-#if !defined(_WIN32)
-    if (cmd == "clr") { std::vector<std::string> a; for (int i = 2; i < argc; i++) a.push_back(argv[i]); return live::Clr(a); }
     if (cmd == "dump") { std::vector<std::string> a; for (int i = 2; i < argc; i++) a.push_back(argv[i]); return live::Dump(a); }
     if (cmd == "profile") { std::vector<std::string> a; for (int i = 2; i < argc; i++) a.push_back(argv[i]); return live::Profile(a); }
     if (cmd == "whowrites") { std::vector<std::string> a; for (int i = 2; i < argc; i++) a.push_back(argv[i]); return live::WhoWrites(a); }
+#if !defined(_WIN32)
+    if (cmd == "clr") { std::vector<std::string> a; for (int i = 2; i < argc; i++) a.push_back(argv[i]); return live::Clr(a); }
     if (cmd == "calllog") { std::vector<std::string> a; for (int i = 2; i < argc; i++) a.push_back(argv[i]); return live::CallLog(a); }
+#else
+    if (cmd == "clr" || cmd == "calllog") { fprintf(stderr, "reverseme %s: not available on Windows yet; it works on Linux, also for Wine and Proton programs\n", cmd.c_str()); return 2; }
 #endif
     if (cmd == "join"    && argc == 6) return live::Join(argv[2], argv[3], argv[4], argv[5]);
     {

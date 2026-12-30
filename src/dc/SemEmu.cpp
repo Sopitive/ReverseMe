@@ -94,7 +94,7 @@ const Api& GetApi() {
     { char b[4096]; ssize_t n = readlink("/proc/self/exe", b, sizeof b - 1); if (n > 0) { b[n] = 0; self = b; } }
     std::string exeDir = self.empty() ? std::string() : self.substr(0, self.rfind('/'));
     if (!exeDir.empty()) { cands.push_back(exeDir + "/libunicorn.so.2"); cands.push_back(exeDir + "/lib/libunicorn.so.2"); }
-    // the repo root is any ancestor of the program (build/rm, a snapshot in build/snapN/, a packaged tree's bin/)
+    // the repo root is any ancestor of the program (build/reverseme, a snapshot in build/snapN/, a packaged tree's bin/)
     std::vector<std::string> roots;
     if (const char* r = getenv("REVERSEME_ROOT")) roots.push_back(r);
     roots.push_back(".");

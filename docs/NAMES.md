@@ -41,7 +41,7 @@ Code: `src/Names.h` (the provider, the precedence order and the resolver) and `s
 2. `REVERSEME_ROOT` is the directory that contains `.reverseme/`.
 3. Otherwise a `.reverseme/annotations` in the current directory.
 4. Otherwise ReverseMe walks up from the executable's directory and takes the first ancestor whose
-   `.reverseme/annotations` exists. `build/rm` therefore finds `<repo>/.reverseme` from any
+   `.reverseme/annotations` exists. `build/reverseme` therefore finds `<repo>/.reverseme` from any
    working directory.
 
 Every run prints the chosen store and the rule that picked it to stderr:

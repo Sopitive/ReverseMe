@@ -1,12 +1,16 @@
 #pragma once
-// live/Debug.h -- the debugger inside `reverseme live-server` (Linux, ptrace; Windows programs under Wine run as Linux
-// threads with the same registers). x64dbg's model: a breakpoint that breaks stops EVERY thread (all-stop); a
+// live/Debug.h -- the debugger inside `reverseme live-server` (Linux: ptrace, Windows programs under Wine run as Linux
+// threads with the same registers; Windows: the debug API). x64dbg's model: a breakpoint that breaks stops EVERY thread (all-stop); a
 // breakpoint that only logs or counts lets the thread go on at once (Cheat Engine's "find out what writes").
 //
-// One thread owns every ptrace call (the kernel ties a tracee to the thread that attached it); the server's threads
+// One thread owns every call to the system (both kernels tie a debuggee to the thread that attached it); the server's threads
 // post commands and wait for their answers. Breakpoints are complete before they are armed: kind, address, condition,
 // log text, action, one-shot -- add() checks the condition and the log text and refuses a broken one.
 #include <atomic>
+#ifndef _WIN32
+#include <sys/ptrace.h>
+#endif
+#include <ctime>
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
@@ -18,6 +22,12 @@
 #include <string>
 #include <thread>
 #include <vector>
+
+#ifdef _WIN32
+namespace liveos { struct SpawnArgs; }
+#endif
+struct user_regs_struct;     // DebugInt.h
+struct user_fpregs_struct;
 
 namespace livedbg {
 
@@ -59,6 +69,11 @@ public:
     // Every call below runs on the debugger thread and returns a JSON fragment for the server's answer
     // ("\"ok\":true,..." or "\"ok\":false,\"error\":...").
     std::string attach(int pid);
+#ifdef _WIN32
+    // Start a program under the debugger (Windows needs the debugging thread to create it). It waits before its first
+    // instruction until setStartup().
+    std::string launch(const liveos::SpawnArgs& a, int& pid);
+#endif
     std::string detach();
     std::string status();
     std::string logSince(uint64_t seq);
@@ -103,9 +118,8 @@ public:
     // Runs on the debugger thread with every thread stopped: at the program's entry point (name "") and after a
     // module was loaded through LdrLoadDll (its name). The server restores saved breakpoints and installs hooks.
     void setLoadCallback(std::function<void(const std::string&)> f);
-    // A one-shot hardware execute breakpoint on the entry point: settable before the image is mapped, re-armed after
-    // exec. brk: stop there; else the callback runs and the program goes on.
-    std::string setStartup(uint64_t entry, bool brk);
+    // A one-shot breakpoint on the program's entry point, set once the system has mapped it. brk: stop there; else the callback runs and the program goes on.
+    std::string setStartup(const std::string& exe, uint32_t entryRva, bool brk);
     std::string setLoadHook(uint64_t ldrLoadDll);
     // Break after a module loads: "" never, "*" any, else a part of its name (case-insensitive).
     std::string setBreakOnLoad(const std::string& filter);
@@ -144,13 +158,27 @@ private:
     void pushLog(const std::string& s);
     uint64_t prevInsn(uint64_t rip, std::string& text);
     bool decode(uint64_t addr, std::string& mnem, int& size, bool& isCall, bool& isRet);
-    bool envFor(int tid, struct RegsBox& rb);
+    // the system's part of the shared code
+    bool getRegs(int tid, user_regs_struct& r);
+    bool setRegs(int tid, const user_regs_struct& r);
+    bool getFpRegs(int tid, user_fpregs_struct& f);
+    uint64_t takeDr6(int tid);          // which hardware breakpoints fired; clears them
+    void stepPastTemp(int tid);         // one instruction (the internal breakpoint's byte is out)
+    // Where our int3s were: a thread may have run one just before it was taken out, and its trap comes later.
+    std::set<uint64_t> oldSw_;
+    bool wasOurs(uint64_t at) { uint8_t now = 0xCC; return oldSw_.count(at) && rd_(at, &now, 1) == 1 && now != 0xCC; }
+    void passTrap(int tid);             // a trap that is not ours goes to the program
+#ifdef _WIN32
+    static constexpr int kPollMs = 0;   // pump() itself waits for a debug event
+#else
+    static constexpr int kPollMs = 1;
+#endif
     std::string checkExprs(const Bp& b);
     std::string bpJson(const Bp& b);
     std::string threadName(int tid);
 
     ReadFn rd_; WriteFn wr_; NameFn names_;
-    int pid_ = 0;
+    int pid_ = 0, mainTid_ = 0;
     State state_ = State::Detached;
     int cur_ = 0;                  // the thread the CPU view shows (the one that stopped)
     std::string reason_;
@@ -181,10 +209,33 @@ private:
     std::string breakOnLoad_;
     std::map<int, std::vector<std::string>> pendingLoads_;   // LdrLoadDll calls in flight per thread (nested loads)
     std::string excJson();
+#ifndef _WIN32
+    enum __ptrace_request goHow(int tid) const;
+    void findImage(int tid);
+    std::string startExe_; uint64_t startInode_ = 0; uint32_t startRva_ = 0; time_t startUntil_ = 0;   // a launched program not mapped yet
+#endif
     uint64_t sysInsn_ = 0;         // a 0f 05 in the target's code (remoteSyscall)
     std::deque<std::pair<int, int>> deferred_;   // stops reaped while stopping everyone: handled before new events
     std::vector<std::string> log_; uint64_t logBase_ = 0;
     std::mutex logMu_;
+
+#ifdef _WIN32
+    struct Win;                    // handles, the debug event being handled (win/DebugWin.cpp)
+    std::shared_ptr<Win> win_;
+    enum class Stepped { Done, Exception, OurTrap, Blocked, Gone };
+    bool isOurInt3(uint64_t at);
+    void putBack();
+    void aside();
+    void settle();
+    void flushLoads();
+    Stepped rawStep(int tid);
+    void handleEvent();
+    void infoEvent();
+    void onWinException(bool firstChance);
+    void moduleLoaded(int tid, const std::string& path);
+    void closeEvent();
+    void addThread(int tid, void* handle);
+#endif
 
     std::thread th;
     std::mutex qMu_; std::condition_variable qCv_;

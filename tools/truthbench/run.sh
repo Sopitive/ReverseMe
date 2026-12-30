@@ -14,7 +14,7 @@
 # metrics: compile/equivalence (widths from dc's summaries, upper-bit differences soft for all) and readability.
 # Everything is cached in $TRUTHBENCH_CACHE (default ~/.cache/reverseme-truthbench/bench) under the
 # binary's sha16: IDA/Ghidra exports and analyses once per binary, dc's output per reverseme build
-# (sha16 of build/rm), equivalence rows per engine output. --force dc|ida|ghidra|eq redoes that step.
+# (sha16 of build/reverseme), equivalence rows per engine output. --force dc|ida|ghidra|eq redoes that step.
 # env: RM_BUILD_DIR (default <repo>/build), REVERSEME_IDADIR (~/ida-pro-9.3), REVERSEME_GHIDRA (/opt/ghidra),
 #      TRUTHBENCH_PY (default ~/repos/reverseme/tools/.uvenv/bin/python; needs unicorn, capstone, pefile),
 #      REVERSEME_IDA_VENV (~/.cache/reverseme/idavenv), RTT_EXE (reach_tag_test.exe path),

@@ -1,7 +1,7 @@
 # ReverseMe — Live-process verbs
 
 > Both builds have a live backend: Linux uses ptrace (described first), Windows an injected
-> agent DLL (see "Windows backend" below; ported, not re-tested). `reverseme help live` lists
+> agent DLL (see "Windows backend" below). `reverseme help live` lists
 > the verbs; `reverseme help <verb>` prints one.
 
 The live verbs (`attach`, `read`, `write`, breakpoints, hooks, in-process calls)
@@ -326,11 +326,17 @@ over a named pipe, which is how the tool worked before the Linux port.
   SimJoin helper (MCC-specific). Ghidra-signature lookup for `hook` argument
   counts is stubbed out in this build (hooks still capture `rcx/rdx/r8/r9`).
 
-**This Windows backend was ported from the original Windows source (which was
-developed and tested on real Windows) and wired into the current CLI; it builds
-and links cleanly (clang-cl + lld-link, MASM via llvm-ml64) but was NOT
-re-tested at runtime in this build.** The worked examples above were verified on
-Linux against the mingw test target; the Windows verbs take the same arguments.
+**Tested on Windows Server 2025** (`tests/live_target/engine_test.py`, part `agent`): `attach`, `status`, `read`,
+`hook`, `getlogs`, `unhook`, `callnow` and `detach`. The other verbs of this backend take the same arguments as on
+Linux and have not been tested on their own there.
+
+The debugger of the live app is separate from the agent: it uses the Windows debug API and injects nothing. The same
+test file covers it on Windows: breakpoints (int3 and hardware), stepping, conditions and logs, exceptions, starting
+at the entry point, the memory map, threads and call stacks, scripts, assembling, the profiler, and eight busy threads
+hitting breakpoints while they are set, removed and detached from.
+
+Not on Windows yet: `calllog`, `clr`, and the `instrument` / `trace` hook sessions; `profile` samples there, without
+its waits, frame marks, report and diff.
 
 ## Status summary
 

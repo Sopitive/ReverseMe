@@ -14,7 +14,6 @@ pub fn candidates(configured: &str) -> Vec<(String, PathBuf)> {
     if let Ok(me) = std::env::current_exe() {
         if let Some(d) = me.parent() {
             v.push(("next to this program".into(), d.join(exe_name())));
-            v.push(("next to this program".into(), d.join("rm")));
         }
     }
     // built from source: gui/target/<profile>/ and the engine's build/ are in the same checkout

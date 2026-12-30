@@ -11,5 +11,9 @@ The GUI
       (see docs/USAGE.md); the GUI then shows them. There is no in-GUI
       import dialog yet.
 
+  reverseme-live.exe
+      a separate program for running processes: memory scanning, a debugger
+      (breakpoints, stepping, call stacks) and a profiler. 64-bit programs.
+
   Run it: double-click reverseme-gui.exe, or `reverseme gui`, which finds
   and starts it for you. No installer, no extra runtime to install.

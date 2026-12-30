@@ -18,7 +18,7 @@
 ;     [RSP + 48h] = saved r8
 ;     [RSP + 50h] = saved r9
 ;     [RSP + 58h] = retAddr (entry RSP)
-;     [RSP + 78h] = arg5 of original (entry RSP + 20h)
+;     [RSP + 80h] = arg5 of original (entry RSP + 28h)
 
 EXTERN OnCallThunk : PROC
 
@@ -42,7 +42,7 @@ HookThunk_&index PROC
     mov     rax, [rsp+58h]      ; retAddr
     mov     [rsp+28h], rax      ; param 6
     
-    lea     rax, [rsp+78h]      ; stackArgs (entry RSP + 20h)
+    lea     rax, [rsp+80h]      ; stackArgs (entry RSP + 28h: past the return address and the shadow space)
     mov     [rsp+30h], rax      ; param 7
     
     mov     rcx, index

@@ -24,6 +24,13 @@ The toolbar keeps navigation, **Functions**, **Context**, **Focus**, **Aa** and 
 On smaller windows, look under **Browse** for additional lists. Panels share space or float as the
 window narrows or text grows. **F11** hides the panels and restores them on a second press.
 
+**Move things around** as in Visual Studio: drag any tab (a function, a list, Functions, Context, Console, the hex
+editor) and drop it on one of the targets that appear, to split a pane, stack it with other tabs, or let it float in a
+window of its own. Right-click a tab for the same moves without dragging. Drag the borders to resize. **Open to the
+side** (right-click a function in the list, or its name in the code) puts a second function next to the current one. The
+arrangement is remembered for new modules and the next start; **View > Reset window layout** goes back to the standard
+one. A panel you hide comes back where it was.
+
 Use **Ctrl+F** for the function list, even when hidden. **Ctrl+K** or **Ctrl+P** opens global search.
 Start a query with `>` to show only commands. A function tab groups **Code**, **Assembly**, **Split**
 and **Graph** beside the representation selector. Use **Inputs** to review assumptions and **Options**
@@ -40,13 +47,29 @@ The interface font is Noto Sans (bundled, `gui/assets/fonts`); code stays in a m
 | Left | Function list (virtualised, 100k rows). Every row carries a thin colour bar at its left edge naming its library - the exact same colour as that library's legend swatch in the Libraries tab and its chip on the Start page (one shared mapping, `ui/sdk.rs::lib_color`); game code (not attributed to any SDK) draws no bar at all, so it reads as the code you're actually here for against a list full of library colour. Under the filter box, one row: **Filters** (a menu of chips: Named / Unnamed / Game code / Library / Has xrefs / Big, **Hide library code**, one chip per detected library with its colour dot (one library at a time), and **In a class / No class / Group by class**), **Sort**, and an arrow that flips the order. Every filter in effect shows as a chip under that row; click it to remove it. Sort by address, size, name, callers, or **Library**, which clusters the WHOLE list into collapsible sections (game code first, then libraries alphabetically, each with its colour swatch and function count; click a header to collapse/expand it - remembered for the session, not saved); Hide library code uses `sdk residual`; an unnamed library function with a pending proposal shows `EVP_CipherInit_ex (proposed)` in the muted accent colour (the text filter finds proposed names too); the class of a function is written at the right of its row. Ctrl+click / Shift+click select several functions, in either sort mode. |
 | Centre | Tabs. A function tab has views **C code**, **Disassembly**, **Side by side** and **Graph** (control-flow graph with zoom, pan, minimap). Other tabs below. |
 | Right | Info (with the function's class and a collapsible **Methods of this class** list), Calls (callers/callees), Xrefs, Strings used, Types, Notes for the current function. |
-| Bottom | Optional console (the server log). |
+| Bottom | Optional console (results and activity; the server log). |
 | Status bar | Running jobs (with Cancel), the key hints for the current view, and where names are saved (real or scratch store). |
 
 Tabs: Start, Strings, Imports, Exports, Classes (see below), Types, Segments, Names, Hex (with data
 inspector), SQL console (examples, saved queries, history), Libraries (see below),
 Inlines, Devirt, Templates, ETW, Driver, RPC, Resources, Hermes (only if the CLI has the verb),
 Call graph, Bookmarks, Help.
+
+## Hex editor
+
+**File > Hex editor** opens any file, or the file of the module on screen, also when no module is open. It is a dockable
+window, so it can sit beside the code. Click a byte and type: hex digits in the hex columns, characters in the text
+column (**Tab** changes over). Typing replaces bytes; **Ins** switches to inserting. Changed bytes are red until saved.
+Nothing is written before **Save** (Ctrl+S), which keeps the first version of the file as `<name>.bak` and asks when
+another program has changed the file meanwhile. Undo and redo have no limit. Files up to 1 GB.
+
+Go to takes a hex offset, or `+10` / `-10` from the caret. Find takes bytes (`48 8B ?? 05`, `??` = any) or text and goes
+round at the end. The bottom line shows the bytes at the caret as numbers and, for a PE file, their section and RVA.
+
+**Structure** lays a structure over the bytes at the caret: pick one of the module's types, or type C
+(`struct Header { char magic[4]; u32 count; float scale[3]; };`; nested structures, arrays and unions work,
+`#pragma pack(1)` packs, bit fields do not work). Its fields are outlined in the bytes and listed with offset, value and
+type; click a field to find its bytes, or a byte to find its field.
 
 ## Classes
 
@@ -462,6 +485,7 @@ copies every annotation record (names, tags, notes) by builddiff's own rules.
 | Ctrl+Z / Ctrl+Y | Undo / redo the last rename or class change |
 | Ctrl+D | Bookmark |
 | Ctrl+F | Focus the function filter |
+| *(Hex editor)* Tab, Ins, Ctrl+G, Ctrl+F, F3 / Shift+F3, Ctrl+S, Ctrl+Shift+S, Ctrl+W | Hex / text column, insert mode, go to, find, next / previous, save, save as, close the file |
 | Ctrl+wheel, Ctrl+Plus/Minus | Text size |
 | F1 | Help (searchable `reverseme help` topics and recipes) |
 | *(mouse, Libraries tab)* | A member row's Callers badge, its right-click **Show callers**, or the evidence panel's **Show callers (N)** -- opens the function and switches the right panel to Calls in one click. No key is bound: **X** is already the function's own call graph, so this stays click-only rather than collide with it. |

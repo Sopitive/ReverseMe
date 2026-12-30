@@ -128,7 +128,7 @@ def ball(rm, seed, depth, cap):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--rm", default="build/rm")
+    ap.add_argument("--rm", default="build/reverseme")
     ap.add_argument("--module", default="reach_tag_test.exe")
     ap.add_argument("--dll", default="bins/reach_tag_test.exe")
     ap.add_argument("--goal", action="append", required=True,

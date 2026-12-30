@@ -243,24 +243,4 @@ bool RunEx(int pid, const Options& opt, const std::vector<liveunwind::ModuleRang
 
 }  // namespace liveperf
 
-#else   // _WIN32: perf_event_open has no Windows equivalent -- link stubs.
-
-namespace liveperf {
-
-bool EventKnown(const std::string&) { return false; }
-
-bool RunEx(int, const Options&, const std::vector<liveunwind::ModuleRange>&,
-           const liveunwind::ReadFn&, const volatile sig_atomic_t*, double,
-           const Callbacks&, uint64_t& nStacks, uint64_t& dropped, std::string& err) {
-    nStacks = 0; dropped = 0; err = "perf sampling is only available on Linux"; return false;
-}
-
-bool Run(int, const Options&, const std::vector<liveunwind::ModuleRange>&,
-         const liveunwind::ReadFn&, const volatile sig_atomic_t*, double,
-         const StackFn&, uint64_t& nStacks, uint64_t& dropped, std::string& err) {
-    nStacks = 0; dropped = 0; err = "perf sampling is only available on Linux"; return false;
-}
-
-}  // namespace liveperf
-
-#endif  // !_WIN32
+#endif  // !_WIN32 (win/SampleWin.cpp)

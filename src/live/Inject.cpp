@@ -1,5 +1,6 @@
 // live/Inject.cpp -- see Inject.h.
 #include "live/Inject.h"
+#include "live/OsWin.h"
 #include <algorithm>
 #include <cstring>
 #include <fstream>
@@ -16,6 +17,7 @@
 namespace liveinj {
 
 namespace {
+#ifndef _WIN32
 struct MapLine { uint64_t lo, hi; std::string perm, path; };
 std::vector<MapLine> Maps(int pid) {
     std::vector<MapLine> v;
@@ -31,6 +33,7 @@ std::vector<MapLine> Maps(int pid) {
     }
     return v;
 }
+#endif
 constexpr uint64_t kGran = 0x10000, kLowest = 0x10000, kTop = 0x7FFFFFFF0000ull, kReach = 0x80000000ull - 0x10000;
 uint64_t Up(uint64_t a) { return (a + kGran - 1) & ~(kGran - 1); }
 uint64_t Down(uint64_t a) { return a & ~(kGran - 1); }
@@ -109,6 +112,10 @@ bool WithSeized(int, const std::function<bool(int, int&, std::string&)>&, std::s
 #endif
 
 std::vector<Gap> FreeGaps(int pid) {
+#ifdef _WIN32
+    std::vector<Gap> v; for (auto& [lo, hi] : liveos::FreeGaps(pid)) if (lo < kTop) v.push_back({ lo, std::min(hi, kTop) });
+    return v;
+#else
     auto maps = Maps(pid);
     std::sort(maps.begin(), maps.end(), [](const MapLine& a, const MapLine& b) { return a.lo < b.lo; });
     std::vector<Gap> v; uint64_t at = kLowest;
@@ -119,6 +126,7 @@ std::vector<Gap> FreeGaps(int pid) {
     }
     if (at < kTop) v.push_back({ at, kTop });
     return v;
+#endif
 }
 
 std::vector<uint64_t> NearCandidates(int pid, uint64_t near, uint64_t size) {

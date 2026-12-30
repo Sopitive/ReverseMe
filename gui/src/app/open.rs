@@ -88,6 +88,7 @@ impl Core {
             names: Arc::new(names),
             list: FuncListState { text: String::new(), chips: Chips::default(), sort: Sort::Address, desc: false, visible: vec![], dirty: true, scroll_to: None, last_range: 0..0, grouped: vec![], collapsed_libs: Default::default(), collapsed_ns: Default::default() },
             tabs: vec![super::tabs::TabKind::Overview],
+            in_view: vec![], beside: None,
             active: 0,
             fns: HashMap::new(),
             history: Default::default(),

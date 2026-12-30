@@ -27,6 +27,8 @@ fn commands() -> Vec<Item> {
         item("SQL console", "ask your own questions", vec![Action::OpenTab(TabKind::Sql)]),
         item("Data listing", "data items, pointers named", vec![Action::OpenTab(TabKind::Hex), Action::SetDataView(crate::app::extra::DataView::Listing)]),
         item("Hex view", "raw bytes", vec![Action::OpenTab(TabKind::Hex), Action::SetDataView(crate::app::extra::DataView::Hex)]),
+        item("Hex editor: open a file", "look at and change the bytes of any file", vec![Action::HexEd(crate::app::hexed::HexAct::Browse)]),
+        item("Hex editor: this module's file", "change its bytes; a .bak copy is kept", vec![Action::HexEd(crate::app::hexed::HexAct::OpenModule)]),
         item("Bookmarks", "", vec![Action::OpenTab(TabKind::Bookmarks)]),
         item("Search bytes", "Alt+B: a hex pattern, ?? = any byte", vec![Action::OpenSearch(crate::model::search::Mode::Bytes)]),
         item("Search immediate value", "Alt+I: the instructions that use a constant", vec![Action::OpenSearch(crate::model::search::Mode::Immediate)]),

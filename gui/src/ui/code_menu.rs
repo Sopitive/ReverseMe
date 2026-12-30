@@ -28,6 +28,10 @@ pub fn show(ui: &mut Ui, md: &ModuleData, doc: &DecompDoc, st: &mut FnState, fn_
                 ui.close_menu();
             }
             if md.find(tg).is_some() {
+                if ui.button("Open to the side").clicked() {
+                    acts.push(Action::OpenBeside(tg));
+                    ui.close_menu();
+                }
                 if ui.button("Rename...   (N)").clicked() {
                     acts.push(Action::BeginRename(tg));
                     ui.close_menu();

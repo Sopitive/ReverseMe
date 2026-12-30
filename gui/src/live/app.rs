@@ -95,7 +95,7 @@ impl LiveSettings {
     pub fn load() -> LiveSettings {
         let mut s: LiveSettings = std::fs::read_to_string(Self::path()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         if s.font_size < 8.0 { s.font_size = 13.0; }
-        if s.launch_prefix.is_empty() && s.launch_exe.is_empty() { s.launch_wine = true; }
+        if s.launch_prefix.is_empty() && s.launch_exe.is_empty() { s.launch_wine = !cfg!(windows); }
         s
     }
     pub fn save(&self) {
@@ -283,12 +283,15 @@ impl Live {
     pub fn launch(&mut self) {
         let s = &self.settings;
         let mut argv: Vec<String> = vec![];
-        if s.launch_wine { argv.push("wine".into()); }
+        let wine = s.launch_wine && !cfg!(windows);
+        if wine { argv.push("wine".into()); }
         argv.push(s.launch_exe.clone());
         argv.extend(s.launch_args.split_whitespace().map(String::from));
         let mut env = serde_json::Map::new();
-        if !s.launch_prefix.trim().is_empty() { env.insert("WINEPREFIX".into(), json!(s.launch_prefix.trim())); }
-        env.insert("WINEDEBUG".into(), json!("-all"));
+        if !cfg!(windows) {
+            if !s.launch_prefix.trim().is_empty() { env.insert("WINEPREFIX".into(), json!(s.launch_prefix.trim())); }
+            env.insert("WINEDEBUG".into(), json!("-all"));
+        }
         let cwd = std::path::Path::new(&s.launch_exe).parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
         let name = crate::util::file_name(&s.launch_exe);
         self.save_settings();
@@ -301,7 +304,7 @@ impl Live {
     }
 
     /// After Launch: wine execs into the program (same pid) or starts it as a child -- attach to the first process
-    /// with that name started after it, once its image is mapped.
+    /// with that name started after it (on Windows the process itself: ids there are in no order), once its image is mapped.
     fn poll_pending(&mut self) {
         let Some((name, child, since)) = self.pending.clone() else { return };
         if since.elapsed() > Duration::from_secs(30) { self.pending = None; self.error = format!("{name} did not show up within 30 s (started as pid {child})"); return; }
@@ -309,7 +312,7 @@ impl Live {
         self.last_refresh = Instant::now();
         self.refresh_procs();
         let lname = name.to_lowercase();
-        if let Some((pid, n, _)) = self.procs.iter().find(|(p, n, _)| n.to_lowercase() == lname && *p >= child).cloned() {
+        if let Some((pid, n, _)) = self.procs.iter().find(|(p, n, _)| n.to_lowercase() == lname && if cfg!(windows) { *p == child } else { *p >= child }).cloned() {
             if since.elapsed() < Duration::from_millis(1500) { return; }   // let the loader map the image
             self.pending = None;
             self.attach(pid, n);

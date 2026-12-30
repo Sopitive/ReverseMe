@@ -1,7 +1,7 @@
 // live/Server.cpp -- `reverseme live-server`: the engine behind reverseme-live (docs/plans/LIVE_APP.md). One JSON object
 // per line on stdin, one answer per line on stdout ({"id":N,"ok":true,...} / {"id":N,"ok":false,"error":"..."}).
-// Reads and writes another process without stopping it (process_vm_readv / process_vm_writev; /proc/<pid>/mem as the
-// fallback for code pages), scans values (live/Scan.h) on worker threads, and keeps frozen entries written.
+// Reads and writes another process without stopping it (Linux: process_vm_readv / process_vm_writev, /proc/<pid>/mem as
+// the fallback for code pages; Windows: live/OsWin.h), scans values (live/Scan.h) on worker threads, and keeps frozen entries written.
 //
 // `reverseme live-server --self-test` scans its own memory (no target, no Wine) and prints PASS / FAIL lines.
 #include "live/Scan.h"
@@ -9,6 +9,7 @@
 #include "live/Asm.h"
 #include "live/AutoAsm.h"
 #include "live/Inject.h"
+#include "live/OsWin.h"
 #include "live/StoreHook.h"
 #include "live/Unwind.h"
 #include "live/PerfSampler.h"   // in-process profiler (profile_*)
@@ -40,6 +41,9 @@
 #include <sys/wait.h>
 #include <sys/uio.h>
 #include <unistd.h>
+#else
+#include <fcntl.h>
+#include <io.h>
 #endif
 
 namespace liveserver {
@@ -98,6 +102,10 @@ uint64_t PreferredBase(const std::string& path) {
     return ib;
 }
 
+// Is this mapping's path a file on disk (not "", "[heap]", ...)? Its last component is the module's name.
+bool IsFilePath(const std::string& p) { return p.size() > 2 && (p[0] == '/' || p[1] == ':' || (p[0] == '\\' && p[1] == '\\')); }
+std::string BaseName(const std::string& p) { size_t s = p.find_last_of("/\\"); return s == std::string::npos ? p : p.substr(s + 1); }
+
 class Target {
 public:
     int pid = 0;
@@ -134,20 +142,23 @@ public:
         return out;
     }
 #else
-    size_t read(uint64_t, void*, size_t) const { return 0; }
-    bool write(uint64_t, const void*, size_t) const { return false; }
-    std::vector<Map> maps() const { return {}; }
+    size_t read(uint64_t a, void* dst, size_t n) const { return liveos::Read(pid, a, dst, n); }
+    bool write(uint64_t a, const void* src, size_t n) const { return liveos::Write(pid, a, src, n); }
+    std::vector<Map> maps() const { std::vector<Map> v; for (auto& x : liveos::Regions(pid)) v.push_back({ x.lo, x.hi, x.perm, x.path }); return v; }
 #endif
-    // PE images mapped by Wine: the lowest .. highest mapping of each file, named by its basename.
+    // PE images: the lowest .. highest mapping of each file, named by its basename.
     std::vector<Module> modules() const {
         std::map<std::string, Module> by;
         for (auto& m : maps()) {
-            if (m.path.empty() || m.path[0] != '/') continue;
+            if (!IsFilePath(m.path)) continue;
+#ifdef _WIN32
+            if (m.perm.size() > 3 && m.perm[3] == 's') continue;   // the file open as data, not loaded as an image
+#endif
             std::string lower = m.path; for (char& c : lower) c = (char)tolower((unsigned char)c);
             bool pe = lower.size() > 4 && (lower.compare(lower.size() - 4, 4, ".exe") == 0 || lower.compare(lower.size() - 4, 4, ".dll") == 0);
             if (!pe) continue;
             auto& mod = by[m.path];
-            if (mod.path.empty()) { mod.path = m.path; mod.name = m.path.substr(m.path.find_last_of('/') + 1); mod.base = m.lo; mod.end = m.hi; }
+            if (mod.path.empty()) { mod.path = m.path; mod.name = BaseName(m.path); mod.base = m.lo; mod.end = m.hi; }
             mod.base = std::min(mod.base, m.lo); mod.end = std::max(mod.end, m.hi);
         }
         std::vector<Module> v;
@@ -191,7 +202,7 @@ public:
             if (cov) continue;
             uint64_t sz = 0; if (!pesz(m.lo, sz)) continue;
             Module mod; mod.path = m.path; mod.base = m.lo; mod.end = m.lo + sz;
-            if (!m.path.empty() && m.path[0] == '/') mod.name = m.path.substr(m.path.find_last_of('/') + 1);
+            if (IsFilePath(m.path)) mod.name = BaseName(m.path);
             else { char b[40]; snprintf(b, sizeof b, "image_%llx", (unsigned long long)m.lo); mod.name = b; }
             mod.pref = PreferredBase(m.path);
             v.push_back(mod);
@@ -280,7 +291,7 @@ std::string ReadProblem(const Target& t) {
     }
     return "no readable memory in process " + std::to_string(t.pid);
 #else
-    (void)t; return "";
+    return liveos::OpenProblem(t.pid);
 #endif
 }
 
@@ -305,6 +316,8 @@ std::vector<Proc> Procs() {
         v.push_back({ pid, name, cmd.substr(0, 300) });
     }
     closedir(d);
+#else
+    for (auto& p : liveos::Procs()) v.push_back({ p.pid, p.name, p.cmd });
 #endif
     std::sort(v.begin(), v.end(), [](const Proc& a, const Proc& b) { return a.pid > b.pid; });
     return v;
@@ -424,6 +437,7 @@ public:
     uint64_t sysInsn = 0; int sysPid = 0;   // a 0f 05 in the target (seize route)
     std::vector<std::thread> reapers;       // delayed frees (dealloc)
 
+#ifndef _WIN32
     // A system call in the target: through the debugger thread when it is attached, else a short seize.
     bool remote(long nr, const std::vector<uint64_t>& args, uint64_t& ret, std::string& err) {
         std::lock_guard<std::mutex> g(injMu);
@@ -433,26 +447,38 @@ public:
         return liveinj::WithSeized(t.pid, [&](int tid, int& other, std::string& e) { return liveinj::Syscall(tid, sys, nr, args, ret, other, e); }, err);
     }
     static bool SysFailed(uint64_t r) { return r > (uint64_t)-4096; }
+    // Memory inside the target: `at` 0 = anywhere; an address that is taken fails (0, err empty).
+    uint64_t mapMem(uint64_t at, uint64_t size, std::string& err) {
+        const uint64_t prot = 7, flags = 0x22 /* private | anonymous */, noReplace = 0x100000;
+        uint64_t r = 0; if (!remote(9 /* mmap */, { at, size, prot, flags | (at ? noReplace : 0), (uint64_t)-1, 0 }, r, err)) return 0;
+        if (SysFailed(r)) { if (!at) err = "mmap failed (errno " + std::to_string(-(int64_t)r) + ")"; return 0; }
+        if (at && r != at) { uint64_t r2; remote(11 /* munmap */, { r, size }, r2, err); return 0; }   // an old kernel ignored the flag
+        return r;
+    }
+    bool unmapMem(uint64_t at, uint64_t size, std::string& err) { uint64_t r = 0; return remote(11 /* munmap */, { at, size }, r, err) && !SysFailed(r); }
+    bool protectMem(uint64_t at, uint64_t size, uint64_t prot, std::string& err) {
+        uint64_t r = 0; if (!remote(10 /* mprotect */, { at, size, prot }, r, err)) return false;
+        if (SysFailed(r)) { err = "mprotect failed (errno " + std::to_string(-(int64_t)r) + ")"; return false; }
+        return true;
+    }
+#else
+    uint64_t mapMem(uint64_t at, uint64_t size, std::string& err) { std::string e; uint64_t r = liveos::Alloc(t.pid, at, size, e); if (!r && !at) err = e; return r; }
+    bool unmapMem(uint64_t at, uint64_t, std::string& err) { return liveos::Free(t.pid, at, err); }
+    bool protectMem(uint64_t at, uint64_t size, uint64_t prot, std::string& err) { return liveos::Protect(t.pid, at, size, prot & 1, prot & 2, prot & 4, err); }
+#endif
 
     bool allocIn(uint64_t size, bool hasNear, uint64_t near, bool dry, uint64_t& at, std::string& err) {
         size = (size + 0xFFF) & ~0xFFFull;
-        const uint64_t prot = 7, flags = 0x22 /* private | anonymous */, noReplace = 0x100000;
         // near: a free gap within 2 GB first. Under Wine there is none (it reserves the address space around the
         // images for itself): then anywhere, and the assembler reaches it with the absolute jump forms.
         std::vector<uint64_t> cand;
         if (hasNear) cand = liveinj::NearCandidates(t.pid, near, size);
         if (dry) { at = !cand.empty() ? cand[0] : hasNear ? 0x7F0000000000ull : 0x10000000ull; return true; }
-        auto anywhere = [&]() {
-            uint64_t r = 0; if (!remote(9 /* mmap */, { 0, size, prot, flags, (uint64_t)-1, 0 }, r, err)) return false;
-            if (SysFailed(r)) { err = "mmap failed (errno " + std::to_string(-(int64_t)r) + ")"; return false; }
-            at = r; return true;
-        };
         for (size_t i = 0; i < cand.size() && i < 12; ++i) {
-            uint64_t r = 0; if (!remote(9, { cand[i], size, prot, flags | noReplace, (uint64_t)-1, 0 }, r, err)) return false;
-            if (!SysFailed(r) && r == cand[i]) { at = r; return true; }
-            if (!SysFailed(r)) { uint64_t r2; remote(11 /* munmap */, { r, size }, r2, err); }   // an old kernel ignored the flag
+            if ((at = mapMem(cand[i], size, err))) return true;
+            if (!err.empty()) return false;
         }
-        return anywhere();
+        at = mapMem(0, size, err); return at != 0;
     }
     // dealloc: the bytes that jumped into it are already back; a thread may still be running inside it, so the
     // unmap waits two seconds.
@@ -461,7 +487,7 @@ public:
         reapers.emplace_back([this, addr, size, pid] {
             for (int i = 0; i < 20 && !quit; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
             if (quit || t.pid != pid) return;
-            uint64_t r; std::string e; remote(11, { addr, (size + 0xFFF) & ~0xFFFull }, r, e);
+            std::string e; unmapMem(addr, (size + 0xFFF) & ~0xFFFull, e);
         });
     }
 
@@ -673,7 +699,7 @@ public:
         return true;
     }
     // Each thread's stack pointer and pc, without the debugger: /proc/<pid>/task/<tid>/syscall ("nr args.. sp pc",
-    // or "-1 sp pc" when not in a system call; "running" when it is on a CPU).
+    // or "-1 sp pc" when not in a system call; "running" when it is on a CPU). Windows: each thread's context.
     struct ThreadInfo { int tid = 0; std::string name, state; uint64_t sp = 0, pc = 0; };
     std::vector<ThreadInfo> procThreads() {
         std::vector<ThreadInfo> v;
@@ -694,6 +720,8 @@ public:
             closedir(d);
         }
         std::sort(v.begin(), v.end(), [](const ThreadInfo& a, const ThreadInfo& b) { return a.tid < b.tid; });
+#else
+        for (auto& x : liveos::Threads(t.pid)) v.push_back({ x.tid, x.name, x.state, x.sp, x.pc });
 #endif
         return v;
     }
@@ -974,15 +1002,14 @@ public:
             }
             o << "]"; return o.str();
         }
-        if (cmd == "protect") {   // x64dbg "Set page rights": mprotect inside the process (ptrace)
+        if (cmd == "protect") {   // x64dbg "Set page rights": inside the process
             uint64_t a = 0; std::string err;
             if (!Resolve(t, r["addr"].str(), a, err)) return fail("address: " + err);
             uint64_t size = r.has("size") ? Num(r["size"]) : 0x1000;
             std::string pm = r["perm"].str(); uint64_t prot = 0;
             for (char c : pm) { if (c == 'r') prot |= 1; else if (c == 'w') prot |= 2; else if (c == 'x') prot |= 4; else if (c != '-') return fail("perm: letters r w x (e.g. rwx, r-x, ---)"); }
-            uint64_t lo = a & ~0xFFFull, hi = (a + std::max<uint64_t>(size, 1) + 0xFFF) & ~0xFFFull, ret = 0;
-            if (!remote(10 /* mprotect */, { lo, hi - lo, prot }, ret, err)) return fail(err);
-            if (SysFailed(ret)) return fail("mprotect failed (errno " + std::to_string(-(int64_t)ret) + ")");
+            uint64_t lo = a & ~0xFFFull, hi = (a + std::max<uint64_t>(size, 1) + 0xFFF) & ~0xFFFull;
+            if (!protectMem(lo, hi - lo, prot, err)) return fail(err);
             return "\"ok\":true,\"base\":\"" + Hex(lo) + "\",\"size\":" + std::to_string(hi - lo);
         }
         if (cmd == "modlist") {
@@ -1036,9 +1063,9 @@ public:
                 std::string fname;
                 if (f.func) { fname = nameAt(mods, f.func); if (fname.empty()) { char b[32]; snprintf(b, sizeof b, "sub_%llX", (unsigned long long)f.func); fname = b; } }
                 std::string where = m ? (fname.empty() ? m->name + "+" + Hex(f.pc - m->base).substr(2) : m->name + "!" + fname + (f.pc > f.func ? "+" + Hex(f.pc - f.func).substr(2) : "")) : Hex(f.pc);
-                if (!m) for (auto& mp : maps) if (f.pc >= mp.lo && f.pc < mp.hi && !mp.path.empty() && mp.path[0] == '/') {   // a Unix library (ntdll.so): its file
+                if (!m) for (auto& mp : maps) if (f.pc >= mp.lo && f.pc < mp.hi && IsFilePath(mp.path)) {   // a Unix library (ntdll.so): its file
                     uint64_t lo = mp.lo; for (auto& q : maps) if (q.path == mp.path) lo = std::min(lo, q.lo);
-                    where = mp.path.substr(mp.path.find_last_of('/') + 1) + "+" + Hex(f.pc - lo).substr(2);
+                    where = BaseName(mp.path) + "+" + Hex(f.pc - lo).substr(2);
                 }
                 o << (i ? "," : "") << "{\"pc\":\"" << Hex(f.pc) << "\",\"sp\":\"" << Hex(f.sp) << "\",\"func\":\"" << (f.func ? Hex(f.func) : std::string()) << "\",\"module\":\"" << Esc(f.module)
                   << "\",\"where\":\"" << Esc(where) << "\",\"how\":\"" << Esc(f.how) << "\"}";
@@ -1257,7 +1284,7 @@ public:
             if (m.perm.size() < 3 || m.perm[0] != 'r') continue;
             if (writable && m.perm[1] != 'w') continue;
             if (m.path == "[vvar]" || m.path == "[vsyscall]" || m.path == "[vdso]") continue;
-            if (imageOnly && (m.path.empty() || m.path[0] != '/')) continue;
+            if (imageOnly && !IsFilePath(m.path)) continue;
             uint64_t a = std::max(m.lo, lo), b = std::min(m.hi, hi);
             if (a < b) v.push_back({ a, b - a });
         }
@@ -1295,18 +1322,17 @@ public:
             if (ev.isObj()) for (auto& kv : ev.o) env.push_back({ kv.first, kv.second.str() });
             std::string cwd = r["cwd"].str(), out = r["log"].str();
             // debug: from the first instruction -- the child stops itself before exec, the debugger seizes it (exec
-            // events on) and a hardware breakpoint waits on the program's entry point (its PE file: preferred image
-            // base + AddressOfEntryPoint; Wine maps a program at its preferred base)
+            // events on) and a hardware breakpoint waits on the program's entry point (its PE file's
+            // AddressOfEntryPoint, from wherever Wine maps the program)
             bool debug = r["debug"].boolean(false), atEntry = r["break_at_entry"].boolean(false);
-            uint64_t entry = 0; std::string exePath = r["exe"].str();
+            uint32_t entry = 0; std::string exePath = r["exe"].str();
             if (debug) {
                 std::ifstream f(exePath, std::ios::binary); std::vector<uint8_t> h(0x400);
                 f.read((char*)h.data(), (std::streamsize)h.size());
                 uint32_t lfa = 0; if (h[0] == 'M' && h[1] == 'Z') memcpy(&lfa, &h[0x3C], 4);
                 uint16_t magic = 0; if (lfa && lfa + 0x40 < h.size()) memcpy(&magic, &h[lfa + 24], 2);
                 if (magic != 0x20B) return fail("debug from the start needs the path of a 64-bit PE program (exe): " + exePath);
-                uint32_t ep = 0; uint64_t ib = 0; memcpy(&ep, &h[lfa + 24 + 16], 4); memcpy(&ib, &h[lfa + 24 + 24], 8);
-                entry = ib + ep;
+                memcpy(&entry, &h[lfa + 24 + 16], 4);
             }
             signal(SIGCHLD, SIG_IGN);   // no zombies; the target's exit is seen in procs
             pid_t c = fork();
@@ -1336,12 +1362,32 @@ public:
             t = Target{}; t.pid = (int)c;
             std::string a = dbg->attach((int)c);
             if (a.find("\"ok\":true") == std::string::npos) { kill(c, SIGKILL); return a; }
-            std::string sres = dbg->setStartup(entry, atEntry);
+            std::string sres = dbg->setStartup(exePath, entry, atEntry);
             if (sres.find("\"ok\":true") == std::string::npos) { dbg->detach(); kill(c, SIGKILL); return sres; }
             kill(c, SIGCONT);   // (ptrace resumes it anyway; this ends the job-control stop too)
-            return "\"ok\":true,\"pid\":" + std::to_string(c) + ",\"debug\":true,\"entry\":\"" + Hex(entry) + "\"";
+            return "\"ok\":true,\"pid\":" + std::to_string(c) + ",\"debug\":true";
 #else
-            return fail("launch: not on Windows yet");
+            const rmjson::Value& av = r["argv"];
+            if (av.size() == 0) return fail("launch needs argv");
+            liveos::SpawnArgs sa; for (size_t i = 0; i < av.size(); ++i) sa.argv.push_back(av[i].str());
+            if (r["env"].isObj()) for (auto& kv : r["env"].o) sa.env.push_back({ kv.first, kv.second.str() });
+            sa.cwd = r["cwd"].str(); sa.log = r["log"].str();
+            int pid = 0; std::string err;
+            if (!r["debug"].boolean(false)) {
+                if (!liveos::Spawn(sa, 0, pid, err)) return fail(err);
+                launched.insert(pid); return "\"ok\":true,\"pid\":" + std::to_string(pid);
+            }
+            // from the first instruction: the debugger's thread creates the process and waits at its entry point
+            { std::lock_guard<std::mutex> g(freezeMu); freezes.clear(); }
+            sc.cancel = true; if (scanThread.joinable()) scanThread.join(); sc.reset();
+            if (dbg->attached()) dbg->detach();
+            patches.clear(); scripts.clear(); { std::lock_guard<std::recursive_mutex> g(exportMu); exportCache.clear(); } storeMods.clear(); resetSessions();
+            std::string a = dbg->launch(sa, pid);
+            if (a.find("\"ok\":true") == std::string::npos) return a;
+            launched.insert(pid); t = Target{}; t.pid = pid;
+            std::string sres = dbg->setStartup("", 0, r["break_at_entry"].boolean(false));
+            if (sres.find("\"ok\":true") == std::string::npos) { dbg->detach(); rmwin_kill(pid, SIGKILL); return sres; }
+            return "\"ok\":true,\"pid\":" + std::to_string(pid) + ",\"debug\":true";
 #endif
         }
         if (cmd == "attach") {
@@ -1737,18 +1783,18 @@ int SelfTest() {
 
 int Run(int argc, char** argv) {
     for (int i = 2; i < argc; ++i) if (std::string(argv[i]) == "--self-test") return SelfTest();
-#ifdef _WIN32
-    fprintf(stderr, "[ERROR] live-server: the Windows backend is not built yet (docs/plans/LIVE_APP.md phase 6)\n");
-    return 2;
-#else
     // the protocol keeps the real stdout to itself; anything else printing to stdout (the CLI code behind the hooks)
     // lands on stderr from now on
     fflush(stdout);
+#ifdef _WIN32
+    int proto = _dup(1);   // not inherited by the programs we start; lines end in \n alone on both sides
+    if (proto >= 0) { _setmode(proto, _O_BINARY); g_proto = _fdopen(proto, "wb"); _dup2(2, 1); }
+#else
     int proto = dup(1);
     if (proto >= 0) { g_proto = fdopen(proto, "w"); dup2(2, 1); }
+#endif
     Server s;
     return s.run();
-#endif
 }
 
 } // namespace liveserver

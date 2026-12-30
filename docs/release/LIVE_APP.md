@@ -5,8 +5,8 @@ memory. It is a separate program from the static GUI (`reverseme-gui`) on purpos
 running process, and you open this one only when you want to.
 
 It brings together what Cheat Engine and x64dbg are each good at: Cheat Engine's value scanner, address list and
-"find out what writes this address"; x64dbg's CPU view, run control and breakpoints. Status: Linux (Windows programs
-under Wine / Proton). Here now: scanning, the address list, freezing, the memory view, the debugger (CPU view,
+"find out what writes this address"; x64dbg's CPU view, run control and breakpoints. Status: Linux (native programs
+and Windows programs under Wine / Proton) and Windows (64-bit programs). Here now: scanning, the address list, freezing, the memory view, the debugger (CPU view,
 stepping, breakpoints with conditions and log text, what writes / accesses), the C view (breakpoints on decompiled
 lines, stepping through the pieces of a line), assembling and patching. Auto-assembler scripts, Cheat Engine tables,
 Lua and the process views follow.

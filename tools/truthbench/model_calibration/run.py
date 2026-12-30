@@ -95,7 +95,7 @@ def build(stage, dest, rm, cl):
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('output',type=Path)
-    parser.add_argument('--rm',type=Path,default=ROOT/'build/rm')
+    parser.add_argument('--rm',type=Path,default=ROOT/'build/reverseme')
     parser.add_argument('--cl',type=Path,default=Path.home()/'tools/msvc/cl.sh')
     parser.add_argument('--stages', nargs='+', choices=('examples','calibration','test','challenge'),
                         default=('examples','calibration','test'))
