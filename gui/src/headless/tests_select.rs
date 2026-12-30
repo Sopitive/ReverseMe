@@ -18,6 +18,7 @@ fn harness(mode: FnMode) -> Harness {
     s.scratch_dir = scratch.join("annot").to_string_lossy().into_owned();
     let mut h = Harness::new(dirs::cache_dir().unwrap_or_default().join("reverseme-gui2").join("unit-tests").join("cfg"), s, (1300, 700));
     fixture::install(&mut h, mode);
+    h.core.dialogs.locate = false;   // open when no engine is found on this computer, and it would take the clicks
     for _ in 0..4 {
         h.frame();
     }

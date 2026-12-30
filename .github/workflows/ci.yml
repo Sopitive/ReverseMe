@@ -19,9 +19,14 @@ jobs:
       - name: Install tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends clang lld llvm python3 gcc-mingw-w64-x86-64
+          sudo apt-get install -y --no-install-recommends clang lld llvm python3 gcc-mingw-w64-x86-64 ccache
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ccache
+          key: ccache-${{ github.sha }}
+          restore-keys: ccache-
       - name: Build
-        run: bash build.sh
+        run: PATH="/usr/lib/ccache:$PATH" bash build.sh && ccache -s
       - name: Test
         run: bash tests/ci.sh
   gui:

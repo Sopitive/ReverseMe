@@ -17,6 +17,12 @@ pub fn candidates(configured: &str) -> Vec<(String, PathBuf)> {
             v.push(("next to this program".into(), d.join("rm")));
         }
     }
+    // built from source: gui/target/<profile>/ and the engine's build/ are in the same checkout
+    if let Ok(me) = std::env::current_exe() {
+        for d in me.ancestors().skip(1).filter(|d| d.join("build.sh").is_file() && d.join("gui").is_dir()) {
+            v.push(("repo build".into(), d.join("build").join(exe_name())));
+        }
+    }
     if let Some(h) = dirs::home_dir() {
         v.push(("repo build".into(), h.join("repos/reverseme/build").join(exe_name())));
     }
