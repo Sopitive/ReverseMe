@@ -9,6 +9,7 @@ use crate::ui::dock::{Dock, Pane};
 use egui::{pos2, vec2, Key, Modifiers, Pos2, Rect};
 use egui_dock::Node;
 
+const INFO: Pane = Pane::Side(crate::ui::side::SideTab::Info);
 fn harness() -> Harness {
     let mut s = Settings::default();
     s.reverseme_path = "/nonexistent/reverseme".into();
@@ -38,14 +39,14 @@ fn a_tab_is_dragged_onto_another_group_and_the_layout_is_kept() {
     let mut h = harness();
     shot(&mut h, "dock-first");
     assert!(h.core.settings.layout.is_empty());
-    let (from, to) = (tab(&mut h, Pane::Functions), leaf(&mut h, Pane::Context).center());
+    let (from, to) = (tab(&mut h, Pane::Functions), leaf(&mut h, INFO).center());
     h.mouse_down(from);
     for i in 1..=8 { h.pointer_move(from + (to - from) * (i as f32 / 8.0)); }
     h.frame();
     shot(&mut h, "dock-dragging");
     h.mouse_up(to);
     h.frame();
-    assert_eq!(leaf(&mut h, Pane::Functions), leaf(&mut h, Pane::Context), "stacked: {}", dock(&mut h).shape());
+    assert_eq!(leaf(&mut h, Pane::Functions), leaf(&mut h, INFO), "stacked: {}", dock(&mut h).shape());
     assert!(!h.core.settings.layout.is_empty(), "kept for the next start");
     // a new window with these settings starts like this
     let layout = h.core.settings.layout.clone();
@@ -148,4 +149,36 @@ fn panels_close_and_come_back_and_focus_mode_clears_the_window() {
     h.key(Key::F11, Modifiers::NONE);
     h.frame();
     assert_eq!(dock(&mut h).shape(), shape);
+}
+
+#[test]
+fn side_panels_are_chosen_and_placed_one_by_one() {
+    use crate::ui::side::SideTab;
+    let mut h = harness();
+    let xrefs = Pane::Side(SideTab::Xrefs);
+    // drag Xrefs under the code
+    let g = leaf(&mut h, INFO);
+    dock(&mut h).bring(xrefs);
+    h.frame();
+    dock(&mut h).put(xrefs, Pane::Doc(TabKind::Function(FN_RVA)), Some(egui_dock::Split::Below));
+    dock(&mut h).put(Pane::Side(SideTab::Calls), INFO, Some(egui_dock::Split::Below));
+    for _ in 0..3 { h.frame(); }
+    assert!(leaf(&mut h, xrefs).top() > leaf(&mut h, Pane::Doc(TabKind::Function(FN_RVA))).top() && leaf(&mut h, INFO).left() == g.left());
+    shot(&mut h, "dock-side-panels");
+    // one off, the others stay; the last one off is the group off, and it is the one that comes back
+    h.core.settings.set_side(SideTab::Notes, false);
+    h.frame();
+    assert!(!dock(&mut h).has(Pane::Side(SideTab::Notes)) && dock(&mut h).has(INFO));
+    for t in SideTab::ALL { if t != SideTab::Calls { h.core.settings.set_side(t, false); } }
+    h.core.settings.set_side(SideTab::Calls, false);
+    h.frame();
+    assert!(!h.core.settings.show_right && !dock(&mut h).has(Pane::Side(SideTab::Calls)));
+    h.core.settings.show_right = true;
+    h.frame();
+    assert!(dock(&mut h).has(Pane::Side(SideTab::Calls)) && !dock(&mut h).has(INFO));
+    // asked for by the program: shown, in front
+    h.core.settings.set_side(SideTab::Calls, false);
+    h.show_callers(FN_RVA);
+    h.frame();
+    assert!(dock(&mut h).has(Pane::Side(SideTab::Calls)));
 }

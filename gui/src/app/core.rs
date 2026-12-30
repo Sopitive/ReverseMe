@@ -100,9 +100,39 @@ pub struct LinkState {
     pub preview_asm: HashMap<usize, Emph>,
     /// Text for the status bar: what the selection maps to.
     pub status: String,
-    /// Rows drawn last frame, to scroll only when the target is out of view.
-    pub vis_code: (usize, usize),
-    pub vis_asm: (usize, usize),
+}
+
+/// Where a code view stands. Kept with the function, not with the place it is drawn in, so that it is the same in Code
+/// and in Split, after its tab was moved, and on coming back.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ViewPlace {
+    /// The scroll area this was last applied to, and its row height.
+    at: Option<(egui::Id, f32)>,
+    /// First row on screen, and how many fit.
+    pub row: f32,
+    pub page: f32,
+    pub x: f32,
+    /// Columns to bring into view with the next jump.
+    pub want_col: Option<(usize, usize)>,
+}
+
+impl ViewPlace {
+    pub fn shows(&self, row: usize) -> bool { let r = row as f32; r >= self.row - 0.1 && r + 1.0 <= self.row + self.page + 0.1 }
+
+    /// The scroll area for this frame: where it was, or at `want` when that row is out of view.
+    pub fn apply(&mut self, mut area: egui::ScrollArea, here: egui::Id, rh: f32, cw: f32, size: egui::Vec2, want: Option<(usize, bool)>) -> egui::ScrollArea {
+        self.page = size.y / rh;
+        if self.at != Some((here, rh)) { area = area.scroll_offset(egui::vec2(self.x, self.row * rh)); self.at = Some((here, rh)); }
+        if let Some((r, force)) = want {
+            if force || !self.shows(r) { area = area.vertical_scroll_offset((r as f32 * rh - size.y / 3.0).max(0.0)); }
+            if let Some((a, b)) = self.want_col.take() {
+                let (a, b) = (a as f32 * cw, (b + 2) as f32 * cw);
+                if a < self.x || b > self.x + size.x { area = area.horizontal_scroll_offset((b - size.x).max(0.0).min(a)); }
+            }
+        }
+        area
+    }
+    pub fn keep(&mut self, offset: egui::Vec2, rh: f32) { self.row = offset.y / rh; self.x = offset.x; }
 }
 
 pub struct FnState {
@@ -111,6 +141,13 @@ pub struct FnState {
     pub code_sel: Selection,
     pub asm_sel: Selection,
     pub focus: Pane,
+    pub code_view: ViewPlace,
+    pub asm_view: ViewPlace,
+    /// The mode drawn last, and the view that has to be brought to the same place as the other after a change.
+    pub drawn: Option<FnMode>,
+    pub align: Option<Pane>,
+    /// Ctrl+F: what was found in this function.
+    pub hits: Option<std::rc::Rc<super::find::Hits>>,
     pub link: LinkState,
     pub insns: Slot<Arc<InsnTable>>,
     /// A copy waiting for the instruction table to load.
@@ -153,6 +190,11 @@ impl FnState {
             code_sel: Selection::default(),
             asm_sel: Selection::default(),
             focus: Pane::Code,
+            code_view: ViewPlace::default(),
+            asm_view: ViewPlace::default(),
+            drawn: None,
+            align: None,
+            hits: None,
             decomp_raw: None,
             link: LinkState::default(),
             insns: Slot::Empty,
@@ -231,6 +273,7 @@ pub struct Loaded {
     pub beside: Option<(TabKind, TabKind)>,
     pub fns: HashMap<u64, FnState>,
     pub history: History,
+    pub find: super::find::FindBar,
     pub current: Option<u64>,
     pub tables: HashMap<TableId, TableState>,
     pub undo: Vec<RenameOp>,
@@ -272,6 +315,8 @@ pub struct Dialogs {
     pub error: Option<RmError>,
     pub locate: bool,
     pub focus_filter: bool,
+    /// The function list has the keyboard: Ctrl+F is its filter then.
+    pub list_focused: bool,
     pub copy_chooser: Option<CopyChooser>,
     pub import: Option<ImportDlg>,
     /// Compare > Compare two versions: the two files and the run that opens and matches them.

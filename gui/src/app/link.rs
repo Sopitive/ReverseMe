@@ -105,6 +105,40 @@ fn previews(st: &mut FnState, dc: &DecompDoc, da: &DisasmDoc) {
     };
 }
 
+/// Before drawing: when a view appears that was not on screen, it is to show what the other one showed.
+pub fn mode_changed(st: &mut FnState) {
+    let has = |m: FnMode, p: Pane| m == FnMode::Split || m == if p == Pane::Code { FnMode::Code } else { FnMode::Asm };
+    let old = st.drawn.replace(st.mode);
+    let Some(old) = old.filter(|o| *o != st.mode) else { return };
+    for (p, other) in [(Pane::Code, Pane::Asm), (Pane::Asm, Pane::Code)] {
+        if has(st.mode, p) && !has(old, p) && has(old, other) { st.align = Some(p); }
+    }
+}
+
+/// Bring view `to` to the place the other one is at: its caret when that is on screen, else what stands a third down
+/// (where a jump puts its target, so that going there and back does not wander).
+fn align(st: &mut FnState, dc: &DecompDoc, da: &DisasmDoc, to: Pane) {
+    let Some(lm) = &dc.linemap else { return };
+    let third = |v: &super::core::ViewPlace| (v.row + v.page / 3.0).round() as usize;
+    if to == Pane::Asm {
+        let rows = CodeSel::new(dc, st.show_hints, &st.collapsed).rows();
+        let caret = st.code_sel.caret_line().and_then(|l| rows.iter().position(|&x| x == l)).filter(|&r| st.code_view.shows(r));
+        let from = caret.unwrap_or_else(|| third(&st.code_view));
+        let hit = rows.iter().skip(from).chain(rows.iter().take(from).rev()).find_map(|&l| {
+            if lm.lines.get(l).is_none_or(|x| x.insns.is_empty()) || l == 0 { return None; }
+            let v = lm.insns_of_lines(&[l]);
+            v.iter().find(|x| x.1).or(v.first()).and_then(|x| da.d.item_covering(x.0))
+        });
+        st.link.scroll_asm = st.link.scroll_asm.or(hit);
+    } else {
+        let caret = st.asm_sel.caret_line().filter(|&i| st.asm_view.shows(i));
+        let from = caret.unwrap_or_else(|| third(&st.asm_view));
+        let hit = da.d.items.iter().skip(from).find_map(|it| match it { crate::model::disasm::Item::Insn(x) => Some(x.rva), _ => None })
+            .and_then(|r| { let v = lm.lines_of_insns(&[r]); v.iter().find(|x| x.1 == Emph::Primary).or(v.first()).map(|x| x.0) });
+        st.link.scroll_code = st.link.scroll_code.or(hit);
+    }
+}
+
 /// Called once per frame after the panes are drawn.
 pub fn update(st: &mut FnState, md: &ModuleData) {
     if let (Some(r), Some(da)) = (st.pending_addr, st.disasm.ready().cloned()) {
@@ -119,6 +153,7 @@ pub fn update(st: &mut FnState, md: &ModuleData) {
         }
     }
     let (Some(dc), Some(da)) = (st.decomp.ready().cloned(), st.disasm.ready().cloned()) else { return };
+    if let Some(to) = st.align.take() { align(st, &dc, &da, to); }
     let (ck, ak) = (key(&st.code_sel), key(&st.asm_sel));
     let (cc, ac) = (ck != st.link.last_code, ak != st.link.last_asm);
     st.link.last_code = ck;

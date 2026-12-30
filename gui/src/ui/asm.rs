@@ -12,7 +12,7 @@ use crate::model::textsel::{Pos, SelDoc};
 use crate::model::ModuleData;
 use egui::{Rect, Sense, Ui, Vec2};
 
-pub fn show(ui: &mut Ui, md: &ModuleData, doc: &DisasmDoc, _dec: Option<&DecompDoc>, st: &mut FnState, acts: &mut Vec<Action>) {
+pub fn show(ui: &mut Ui, md: &ModuleData, doc: &DisasmDoc, _dec: Option<&DecompDoc>, st: &mut FnState, fn_rva: u64, acts: &mut Vec<Action>) {
     let p = pal(ui.ctx());
     let font = mono(ui.ctx());
     let cw = super::theme::char_w(ui.ctx(), &font);
@@ -25,14 +25,9 @@ pub fn show(ui: &mut Ui, md: &ModuleData, doc: &DisasmDoc, _dec: Option<&DecompD
     let n = doc.d.items.len();
     let rows: Vec<usize> = (0..n).collect();
     let width = gut + 80.0 * cw;
-    let mut area = egui::ScrollArea::both().auto_shrink([false, false]).drag_to_scroll(false);
+    let area = egui::ScrollArea::both().id_salt(("asm-scroll", fn_rva)).auto_shrink([false, false]).drag_to_scroll(false);
     let want = st.link.scroll_asm.take().map(|l| (l, false));
-    let (v0, v1) = st.link.vis_asm;
-    if let Some((i, force)) = want {
-        if force || i < v0 + 1 || i + 2 > v1 {
-            area = area.vertical_scroll_offset((i as f32 * rh - ui.available_height() / 3.0).max(0.0));
-        }
-    }
+    let area = st.asm_view.apply(area, ui.id().with(fn_rva), rh, cw, ui.available_size() - Vec2::new(gut, 0.0), want);
     let page = ((ui.available_height() / rh) as usize).saturating_sub(2).max(1);
     let sid = ui.id().with("asm-seltext");
     let mut moved = false;
@@ -43,13 +38,12 @@ pub fn show(ui: &mut Ui, md: &ModuleData, doc: &DisasmDoc, _dec: Option<&DecompD
     let mut hover_item = None;
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
-        area.show_rows(ui, rh, n, |ui, range| {
+        let out = area.show_rows(ui, rh, n, |ui, range| {
             ui.set_min_width(width);
             let left = ui.cursor().left();
             let top0 = ui.cursor().top();
             let x0 = left + gut;
             let sresp = seltext::claim(ui, sid, ui.clip_rect());
-            st.link.vis_asm = (range.start, range.end);
             let g = Geom { rows: &rows, vis: range.clone(), top: top0, rh, x0, cw };
             let out = seltext::process(ui, &sresp, sid, &mut st.asm_sel, &sd, &g);
             seltext::publish(ui, "asm", &g, ui.clip_rect());
@@ -80,6 +74,7 @@ pub fn show(ui: &mut Ui, md: &ModuleData, doc: &DisasmDoc, _dec: Option<&DecompD
                 let (rect, _) = ui.allocate_exact_size(Vec2::new(width.max(ui.available_width()), rh), Sense::hover());
                 row_bg(ui, &p, st, i, rect);
                 let row = sd.row(i);
+                if let Some(h) = &st.hits { sp::paint_hits(ui, crate::model::findtext::on_line(&h.asm, i), rect, x0, cw, p.warn); }
                 sp::paint_row(ui, &st.asm_sel, i, row.text.chars().count(), rect, x0, cw, p.sel_text);
                 ad::paint_row(ui, &p, &font, &row, x0, cw, rect.center().y);
                 if let Some(Item::Insn(x)) = doc.d.items.get(i) {
@@ -112,12 +107,12 @@ pub fn show(ui: &mut Ui, md: &ModuleData, doc: &DisasmDoc, _dec: Option<&DecompD
             let menu_cell = out.menu_pos;
             sresp.context_menu(|ui| super::asm_menu::show(ui, md, doc, st, menu_cell, acts));
         });
+        st.asm_view.keep(out.state.offset, rh);
     });
     st.link.hover_asm_item = hover_item;
     if moved {
         if let Some(l) = st.asm_sel.caret_line() {
-            let (a, b) = st.link.vis_asm;
-            if l < a + 1 || l + 2 > b {
+            if !st.asm_view.shows(l) {
                 st.link.scroll_asm = Some(l);
             }
             st.sel_item = Some(l);

@@ -155,7 +155,7 @@ pub fn install(h: &mut Harness, mode: FnMode) {
         names: Arc::new(names),
         list: crate::app::core::FuncListState { text: String::new(), chips: Chips::default(), sort: Sort::Address, desc: false, visible: vec![], dirty: true, scroll_to: None, last_range: 0..0, grouped: vec![], collapsed_libs: Default::default(), collapsed_ns: Default::default() },
         tabs: vec![crate::app::tabs::TabKind::Function(FN_RVA)],
-        in_view: vec![], beside: None,
+        in_view: vec![], beside: None, find: Default::default(),
             active: 0,
         fns,
         history: Default::default(),

@@ -421,6 +421,22 @@ void Debugger::flushLoads() {
     if (onLoad_) for (auto& [t, v] : loads) for (auto& p : v) onLoad_(p.substr(p.find_last_of("\\/") + 1));
 }
 
+// putBack did it for the events that had arrived. A thread can also be held between running into an int3 and the report of
+// it: nothing is waiting then, and rip is one byte into the instruction. handleEvent and rawStep take the report as it comes.
+void Debugger::rewindQueued() {
+    std::vector<int> ids; for (auto& [t, x] : th_) if (win_->h.count(t) && !win_->owns(t) && !win_->standing.count(t)) ids.push_back(t);
+    for (int t : ids) {
+        CONTEXT c; if (!th_.count(t) || !Ctx(win_->h[t], c, CONTEXT_CONTROL) || !isOurInt3(c.Rip - 1)) continue;
+        std::string mnem; int size = 0; bool call = false, ret = false;
+        if (!decode(c.Rip - 1, mnem, size, call, ret)) continue;
+        if (size > 1) { c.Rip -= 1; SetThreadContext(win_->h[t], &c); }
+        // after a one-byte instruction it may just as well have gone past it: one step tells (and puts it back if not)
+        else if (!win_->open) rawStep(t);
+        if (state_ == State::Exited) return;
+    }
+}
+void Debugger::requeue(int) {}
+
 void Debugger::resumeAll() {
     exc_.valid = false;
     if (!pendingLoads_.empty()) flushLoads();

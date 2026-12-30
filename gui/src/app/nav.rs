@@ -23,8 +23,11 @@ impl Core {
         if record {
             l.history.push(fr);
         }
+        // a function seen for the first time opens in the view that is being used
+        let mode = match l.tabs.get(l.active) { Some(TabKind::Function(r)) if l.beside.is_none() => l.fns.get(r).map(|s| s.mode), _ => None };
         l.current = Some(fr);
-        l.fns.entry(fr).or_insert_with(FnState::new);
+        let opts = l.last_opts.clone();
+        l.fns.entry(fr).or_insert_with(|| { let mut s = FnState::new(); s.opts = opts; if let Some(m) = mode { s.mode = m; } s });
         let tab = TabKind::Function(fr);
         let at = match l.tabs.iter().position(|t| *t == tab) {
             Some(i) => i,
@@ -255,6 +258,10 @@ impl Core {
                 n.mode = o.mode;
                 n.opts = o.opts;
                 n.show_hints = o.show_hints;
+                n.code_view = o.code_view;
+                n.asm_view = o.asm_view;
+                n.focus = o.focus;
+                n.drawn = o.drawn;
             }
             l.fns.insert(rva, n);
         }

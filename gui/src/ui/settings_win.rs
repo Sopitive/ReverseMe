@@ -77,7 +77,7 @@ pub fn settings(ctx: &Context, core: &mut Core, acts: &mut Vec<Action>) {
         }
         ui.add(egui::Slider::new(&mut s.call_timeout_secs, 20..=3600).text("Give up on a command after (seconds)"));
         ui.horizontal(|ui| {
-            ui.checkbox(&mut s.show_right, "Context panel");
+            ui.checkbox(&mut s.show_right, "Side panels");
             ui.checkbox(&mut s.show_bottom, "Console");
             ui.checkbox(&mut s.reopen_last, "Reopen the last file at start");
         });

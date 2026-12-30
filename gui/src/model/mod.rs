@@ -11,6 +11,7 @@ pub mod detail;
 pub mod diff;
 pub mod disasm;
 pub mod filter;
+pub mod findtext;
 pub mod funcs;
 pub mod graph;
 pub mod hexdoc;

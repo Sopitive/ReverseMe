@@ -69,7 +69,8 @@ impl Harness {
     pub fn show_callers(&mut self, rva: u64) {
         self.core.apply(Action::ShowCallers(rva), &self.ctx.clone());
         self.mem.side_tab = Some(crate::ui::side::SideTab::Calls);
-        self.core.settings.show_right = true;
+        self.mem.raise_side = self.mem.side_tab;
+        self.core.settings.set_side(crate::ui::side::SideTab::Calls, true);
     }
 
     /// Run frames until `done` holds (or time runs out).

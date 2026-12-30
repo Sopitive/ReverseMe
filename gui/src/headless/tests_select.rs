@@ -439,7 +439,7 @@ fn workspace_previews() {
         ui.core.settings.show_right=true;
         ui.shot(&dir,&format!("workspace-{w}"));
         if w==800 {
-            ui.key(Key::F, Modifiers::COMMAND);
+            ui.key(Key::F, Modifiers::COMMAND | Modifiers::SHIFT);
             ui.shot(&dir,"small-browser");
             ui.key(Key::Escape, Modifiers::NONE);
             ui.shot(&dir,"closed-browser");
@@ -481,7 +481,7 @@ fn reader_and_palette_work_without_a_mouse() {
 fn hidden_browser_can_be_searched() {
     let mut h = harness(FnMode::Code);
     assert!(!h.core.settings.show_left);
-    h.key(Key::F, Modifiers::COMMAND);
+    h.key(Key::F, Modifiers::COMMAND | Modifiers::SHIFT);
     assert!(h.core.settings.show_left);
     h.pending.push(egui::Event::Text("helper".into()));
     h.frame();

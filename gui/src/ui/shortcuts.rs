@@ -30,7 +30,25 @@ pub fn handle(ctx: &Context, core: &mut Core, acts: &mut Vec<Action>) {
     if k(Key::ArrowRight, alt) { acts.push(Action::Forward); }
     if k(Key::Z, cmd) && !typing { acts.push(Action::Undo); }
     if k(Key::Y, cmd) && !typing { acts.push(Action::Redo); }
-    if !modal && !core.show_diff && !ctx.input(|i| i.modifiers.shift) && k(Key::F, cmd) { core.dialogs.focus_filter = true; }
+    // Ctrl+F searches what you are reading; the function list has its filter when it is the one in use (or on Ctrl+Shift+F)
+    if !modal && !core.show_diff {
+        let list = core.dialogs.list_focused;
+        if core.settings.keymap != crate::settings::Keymap::Ghidra && k(Key::F, cmd | Modifiers::SHIFT) { core.dialogs.focus_filter = true; }
+        if !ctx.input(|i| i.modifiers.shift) && k(Key::F, cmd) {
+            let f = core.loaded().and_then(|l| match l.tabs.get(l.active) { Some(TabKind::Function(r)) if !list => Some(*r), _ => None });
+            match (f, core.loaded()) {
+                (Some(r), Some(l)) => { let md = l.md.clone(); if let Some(st) = l.fns.get_mut(&r) { crate::app::find::open(&mut l.find, st, &md); } }
+                _ => core.dialogs.focus_filter = true,
+            }
+        }
+        if let Some(l) = core.loaded() {
+            let back = k(Key::F3, Modifiers::SHIFT);
+            if (back || k(Key::F3, Modifiers::NONE)) && !l.find.q.text.is_empty() {
+                let md = l.md.clone(); l.find.open = true;
+                if let Some(st) = l.current.and_then(|r| l.fns.get_mut(&r)) { crate::app::find::refresh(&l.find, st, &md); crate::app::find::step(st, &md, back, false); }
+            }
+        }
+    }
     if !typing && !modal && k(Key::Num0, cmd) { core.settings.font_size = 13.; core.settings_dirty = true; }
     if !typing {   // IDA's search keys
         if k(Key::B, alt) { acts.push(Action::OpenSearch(crate::model::search::Mode::Bytes)); }
@@ -136,6 +154,7 @@ pub fn handle(ctx: &Context, core: &mut Core, acts: &mut Vec<Action>) {
             }
         }
     }
+    if on_fn && !ctx.memory(|m| m.any_popup_open()) && core.loaded().is_some_and(|l| l.find.open) && k(Key::Escape, Modifiers::NONE) { if let Some(l) = core.loaded() { l.find.open = false; } return; }
     let had_sel = cur.filter(|_| on_fn).and_then(|r| core.loaded().and_then(|l| l.fns.get_mut(&r))).map(|st| {
         if !st.code_sel.is_empty() || !st.asm_sel.is_empty() {
             if ctx.input(|i| i.key_pressed(Key::Escape)) && !ctx.memory(|m| m.any_popup_open()) {

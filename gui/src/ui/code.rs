@@ -29,18 +29,11 @@ pub fn show(ui: &mut Ui, md: &ModuleData, doc: &DecompDoc, st: &mut FnState, fn_
     let sd = CodeSel::new(doc, st.show_hints, &st.collapsed);
     let rows: Vec<usize> = sd.rows();
     let total_w = m.gutter + (doc.max_cols as f32 + 4.0) * cw;
-    // Per-function scroll id: egui remembers each function's scroll offset on its own, so navigating back to
-    // a function (Back / a return from a call) restores where you were instead of resetting to the top. An
-    // explicit target (scroll_to_line / a linked jump, below) still overrides it for that frame.
-    let mut area = egui::ScrollArea::both().id_salt(("code-scroll", fn_rva)).auto_shrink([false, false]).drag_to_scroll(false);
+    // the place is kept with the function (ViewPlace); a jump asked for (scroll_to_line, a linked jump) overrides it
+    let area = egui::ScrollArea::both().id_salt(("code-scroll", fn_rva)).auto_shrink([false, false]).drag_to_scroll(false);
     let want = st.scroll_to_line.take().map(|l| (l, true)).or_else(|| st.link.scroll_code.take().map(|l| (l, false)));
-    let (vis0, vis1) = st.link.vis_code;
-    if let Some((line, force)) = want {
-        let r = rows.iter().position(|&x| x >= line).unwrap_or(0);
-        if force || r < vis0 + 1 || r + 2 > vis1 {
-            area = area.vertical_scroll_offset((r as f32 * rh - ui.available_height() / 3.0).max(0.0));
-        }
-    }
+    let want = want.map(|(line, force)| (rows.iter().position(|&x| x >= line).unwrap_or(0), force));
+    let area = st.code_view.apply(area, ui.id().with(fn_rva), rh, cw, ui.available_size() - Vec2::new(m.gutter, 0.0), want);
     let page = ((ui.available_height() / rh) as usize).saturating_sub(2).max(1);
     let hover_id = egui::Id::new(HOVER_KEY);
     let mut hover_target: Option<u64> = None;
@@ -58,13 +51,12 @@ pub fn show(ui: &mut Ui, md: &ModuleData, doc: &DecompDoc, st: &mut FnState, fn_
     let mut hover_line: Option<usize> = None;
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
-        area.show_rows(ui, rh, rows.len(), |ui, range| {
+        let out = area.show_rows(ui, rh, rows.len(), |ui, range| {
             ui.set_min_width(total_w);
             let left = ui.cursor().left();
             let top0 = ui.cursor().top();
             let x0 = m.x0(left);
             let sresp = seltext::claim(ui, sid, ui.clip_rect());
-            st.link.vis_code = (range.start, range.end);
             let g = Geom { rows: &rows, vis: range.clone(), top: top0, rh, x0, cw };
             let out = seltext::process(ui, &sresp, sid, &mut st.code_sel, &sd, &g);
             seltext::publish(ui, "code", &g, ui.clip_rect());
@@ -93,6 +85,7 @@ pub fn show(ui: &mut Ui, md: &ModuleData, doc: &DecompDoc, st: &mut FnState, fn_
                 let (rect, _) = ui.allocate_exact_size(Vec2::new(total_w.max(ui.available_width()), rh), Sense::hover());
                 row_bg(ui, &p, st, li, rect);
                 let line = &doc.lines[li];
+                if let Some(h) = &st.hits { sp::paint_hits(ui, crate::model::findtext::on_line(&h.code, li), rect, x0, cw, p.warn); }
                 sp::paint_row(ui, &st.code_sel, li, sd.line_len(li), rect, x0, cw, p.sel_text);
                 let mk = cd::marker(ui, &p, doc, li, rect);
                 cd::number_and_fold(ui, &p, &m, doc, st, li, rect);
@@ -133,12 +126,12 @@ pub fn show(ui: &mut Ui, md: &ModuleData, doc: &DecompDoc, st: &mut FnState, fn_
             let menu_cell = out.menu_pos;
             sresp.context_menu(|ui| super::code_menu::show(ui, md, doc, st, fn_rva, menu_cell, acts));
         });
+        st.code_view.keep(out.state.offset, rh);
     });
     st.link.hover_code_line = hover_line;
     if moved {
         if let Some(cr) = caret_row.or_else(|| st.code_sel.caret_line().and_then(|l| rows.iter().position(|&x| x == l))) {
-            let (a, b) = st.link.vis_code;
-            if cr < a + 1 || cr + 2 > b {
+            if !st.code_view.shows(cr) {
                 st.scroll_to_line = st.code_sel.caret_line();
             }
         }

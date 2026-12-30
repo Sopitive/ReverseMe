@@ -14,7 +14,10 @@ pub struct UiMem {
     pub workspace: Workspace,
     pub docks: super::dock::Docks,
     pub front_doc: bool,
+    /// The tab of the floating panel (a narrow window).
     pub side_tab: Option<SideTab>,
+    /// Bring this side panel to the front.
+    pub raise_side: Option<SideTab>,
     pub comment_buf: String,
     /// Console: show the raw ReverseMe server trace instead of the app activity log.
     pub console_server: bool,
@@ -87,8 +90,9 @@ pub fn draw(ctx: &Context, core: &mut Core, mem: &mut UiMem) {
     // not part of Core, so it is handled here rather than in Core::apply.
     if acts.iter().any(|a| matches!(a, Action::ShowCallers(_))) {
         mem.side_tab = Some(SideTab::Calls);
+        mem.raise_side = Some(SideTab::Calls);
+        core.settings.set_side(SideTab::Calls, true);
         mem.workspace.reveal(Panel::Context);
-        core.settings.show_right = true; // the panel being asked for must actually be visible
     }
     if acts.iter().any(|a| matches!(a, Action::Goto(_) | Action::OpenBeside(_) | Action::GotoAddr(_) | Action::OpenTab(_))) {
         mem.workspace.floating = None;
@@ -263,16 +267,12 @@ fn menu(ctx: &Context, core: &mut Core, mem: &mut UiMem, acts: &mut Vec<Action>)
                 ui.separator();
                 if ui.button("Read as text   Ctrl+Shift+U").clicked() { acts.push(Action::ReadText); ui.close_menu(); }
                 ui.label(RichText::new("Panels").small().weak());
-                for (panel, title, visible) in [(Panel::Functions, "Function list", &mut core.settings.show_left),
-                                                (Panel::Context, "Context panel", &mut core.settings.show_right)] {
-                    if ui.checkbox(visible, title).changed() {
-                        if *visible { mem.workspace.reveal(panel); }
-                        else if mem.workspace.floating == Some(panel) { mem.workspace.floating = None; }
-                        core.settings_dirty = true;
-                    }
-                }
-                if ui.checkbox(&mut core.settings.show_bottom, "Console").changed() {
+                let (left, right) = (core.settings.show_left, core.settings.show_right);
+                if panel_boxes(ui, &mut core.settings) {
                     mem.workspace.focus = false;
+                    for (panel, was, is) in [(Panel::Functions, left, core.settings.show_left), (Panel::Context, right, core.settings.show_right)] {
+                        if is && !was { mem.workspace.reveal(panel); } else if was && !is && mem.workspace.floating == Some(panel) { mem.workspace.floating = None; }
+                    }
                     core.settings_dirty = true;
                 }
                 ui.checkbox(&mut mem.workspace.focus, "Focus mode   F11");
@@ -416,7 +416,6 @@ struct Viewer<'a> {
     hexed: &'a mut crate::app::hexed::HexEd,
     l: &'a mut crate::app::core::Loaded,
     settings: &'a mut crate::settings::Settings,
-    side_tab: &'a mut Option<SideTab>,
     comment_buf: &'a mut String,
     console_server: &'a mut bool,
     log: &'a mut Vec<String>,
@@ -437,7 +436,9 @@ impl egui_dock::TabViewer for Viewer<'_> {
         let full = pane_title(self.l, *t);
         if full.chars().count() > 26 { (full.chars().take(25).collect::<String>() + "\u{2026}").into() } else { full.into() }
     }
-    fn on_tab_button(&mut self, t: &mut Pane, r: &egui::Response) { r.clone().on_hover_text(pane_title(self.l, *t)); }
+    fn on_tab_button(&mut self, t: &mut Pane, r: &egui::Response) {
+        r.clone().on_hover_text(match *t { Pane::Side(x) => format!("{}\nDrag to move it, right-click for more", x.about()), t => pane_title(self.l, t) });
+    }
     fn ui(&mut self, ui: &mut egui::Ui, t: &mut Pane) {
         // a view wider than its pane is cut at the pane's edge
         ui.set_clip_rect(ui.clip_rect().intersect(ui.max_rect().expand(4.0)));
@@ -445,23 +446,24 @@ impl egui_dock::TabViewer for Viewer<'_> {
         let key = self.l.md.name.clone();
         ui.push_id(("module", key), |ui| match *t {
             Pane::Functions => funclist::show(ui, self.l, &mut self.settings.hide_library, &mut self.focus_filter, self.acts),
-            Pane::Context => side::show(ui, self.l, self.side_tab.get_or_insert(SideTab::Info), self.comment_buf, self.acts),
+            Pane::Side(t) => side::panel(ui, self.l, t, self.comment_buf, self.acts),
             Pane::Console => console(ui, self.console_server, self.log, &self.server_log),
             Pane::HexEd => super::hexedit::show(ui, self.hexed, false, self.acts),
             Pane::Doc(k) => document(ui, self.l, k, self.settings, self.tools, self.acts),
-            Pane::Documents => {}
+            Pane::Documents | Pane::Context => {}
         });
     }
-    fn closeable(&mut self, t: &mut Pane) -> bool { !matches!(t, Pane::Doc(_)) || self.l.tabs.len() > 1 }
+    /// The side panels share a narrow place: they are hidden from the menu, so that all their names fit.
+    fn closeable(&mut self, t: &mut Pane) -> bool { match t { Pane::Doc(_) => self.l.tabs.len() > 1, Pane::Side(_) => false, _ => true } }
     /// Closing changes what is open; the layout follows in the next frame.
     fn on_close(&mut self, t: &mut Pane) -> bool {
         match *t {
             Pane::Functions => self.settings.show_left = false,
-            Pane::Context => self.settings.show_right = false,
+            Pane::Side(t) => self.settings.set_side(t, false),
             Pane::Console => self.settings.show_bottom = false,
             Pane::HexEd => self.acts.push(Action::HexEd(crate::app::hexed::HexAct::Show(false))),
             Pane::Doc(k) => if let Some(i) = self.l.tabs.iter().position(|x| *x == k) { self.acts.push(Action::CloseTab(i)); },
-            Pane::Documents => {}
+            Pane::Documents | Pane::Context => {}
         }
         false
     }
@@ -470,14 +472,31 @@ impl egui_dock::TabViewer for Viewer<'_> {
         for (label, m) in [("Move to the right", Move::Split(Split::Right)), ("Move to the left", Move::Split(Split::Left)), ("Move below", Move::Split(Split::Below)), ("Move above", Move::Split(Split::Above)), ("Float in its own window", Move::Window)] {
             if ui.button(label).clicked() { self.moves.push((*t, m)); ui.close_menu(); }
         }
+        if let Pane::Side(x) = *t { if ui.button(format!("Hide {}", x.title())).clicked() { self.settings.set_side(x, false); ui.close_menu(); } }
+        if !matches!(t, Pane::Doc(_)) {   // choose the panels right where they are
+            ui.separator();
+            ui.label(RichText::new("Panels").small().weak());
+            panel_boxes(ui, self.settings);
+        }
     }
     fn scroll_bars(&self, _: &Pane) -> [bool; 2] { [false, false] }   // the views scroll themselves
+}
+
+/// A box for every panel. True when one changed.
+fn panel_boxes(ui: &mut egui::Ui, s: &mut crate::settings::Settings) -> bool {
+    let mut ch = ui.checkbox(&mut s.show_left, "Functions").changed();
+    for t in SideTab::ALL {
+        let mut on = s.side_shown(t);
+        if ui.checkbox(&mut on, t.title()).on_hover_text(t.about()).changed() { s.set_side(t, on); ch = true; }
+    }
+    ch | ui.checkbox(&mut s.show_bottom, "Console").changed()
 }
 
 fn pane_title(l: &crate::app::core::Loaded, t: Pane) -> String {
     match t {
         Pane::Functions => "Functions".into(),
-        Pane::Context => "Context".into(),
+        Pane::Side(t) => t.title().into(),
+        Pane::Context => String::new(),
         Pane::Console => "Console".into(),
         Pane::HexEd => "Hex editor".into(),
         Pane::Documents => String::new(),
@@ -527,7 +546,7 @@ fn dock_style(ctx: &Context, p: &super::theme::Pal) -> egui_dock::Style {
 
 fn main_panes(ctx: &Context, core: &mut Core, mem: &mut UiMem, acts: &mut Vec<Action>) {
     let docks = super::workspace::bar(ctx, core, mem, acts);
-    let panels = [docks.left, docks.right, core.settings.show_bottom && !mem.workspace.focus, core.hexed.show];
+    let panels = super::dock::shown(docks.left, |t| docks.right && core.settings.side_shown(t), core.settings.show_bottom && !mem.workspace.focus, core.hexed.show);
     let server_log = core.jobs.be.as_ref().map(|b| b.server_log()).unwrap_or_default();
     let tools = core.jobs.be.as_ref().and_then(|b| crate::app::recomp_run::find_tools(&b.env.exe));
     let open: Vec<String> = core.open_modules().into_iter().map(|m| m.0).collect();
@@ -560,9 +579,11 @@ fn main_panes(ctx: &Context, core: &mut Core, mem: &mut UiMem, acts: &mut Vec<Ac
     dock.sync(&l.tabs, l.tabs.get(l.active).copied(), panels, shares);
     if let Some((new, old)) = l.beside.take() { dock.place_beside(new, old); }
     if std::mem::take(&mut mem.front_doc) { if let Some(t) = l.tabs.get(l.active) { dock.front(Pane::Doc(*t)); } }
+    if let Some(t) = mem.raise_side.take() { dock.bring(Pane::Side(t)); }
     if std::mem::take(&mut core.hexed.raise) { dock.front(Pane::HexEd); }
     if focus_filter { dock.front(Pane::Functions); }
     core.hexed.focused = core.hexed.show && dock.focused() == Some(Pane::HexEd);
+    core.dialogs.list_focused = dock.focused() == Some(Pane::Functions);
     if core.hexed.show && core.hexed.structs {   // the module's types can be laid over the bytes
         let t = l.tables.get(&TableId::Types);
         core.hexed.catalog = t.and_then(|t| t.data.ready()).and_then(|t| t.types.clone());
@@ -571,10 +592,10 @@ fn main_panes(ctx: &Context, core: &mut Core, mem: &mut UiMem, acts: &mut Vec<Ac
     let held = egui::Id::new("dock-arrangement-at-press");
     let (pressed, released) = ctx.input(|i| (i.pointer.any_pressed(), i.pointer.any_released()));
     if pressed { let a = dock.arrangement(); ctx.data_mut(|d| d.insert_temp(held, a)); }
-    let before = (core.settings.hide_library, core.settings.show_left, core.settings.show_right, core.settings.show_bottom);
+    let before = (core.settings.hide_library, core.settings.show_left, core.settings.show_right, core.settings.show_bottom, core.settings.side_off.clone());
 
     let p = pal(ctx);
-    let mut v = Viewer { l, hexed: &mut core.hexed, settings: &mut core.settings, side_tab: &mut mem.side_tab, comment_buf: &mut mem.comment_buf, console_server: &mut mem.console_server, log: &mut core.log, server_log, tools: tools.as_deref(), focus_filter, acts, moves: vec![] };
+    let mut v = Viewer { l, hexed: &mut core.hexed, settings: &mut core.settings, comment_buf: &mut mem.comment_buf, console_server: &mut mem.console_server, log: &mut core.log, server_log, tools: tools.as_deref(), focus_filter, acts, moves: vec![] };
     egui::CentralPanel::default().frame(egui::Frame::new().fill(p.bg)).show(ctx, |ui| {
         egui_dock::DockArea::new(&mut dock.state).id(egui::Id::new(("dock", &name))).style(dock_style(ctx, &p))
             .show_leaf_close_all_buttons(false).show_leaf_collapse_buttons(false).show_secondary_button_hint(false).secondary_button_on_modifier(false).secondary_button_context_menu(false)
@@ -599,7 +620,7 @@ fn main_panes(ctx: &Context, core: &mut Core, mem: &mut UiMem, acts: &mut Vec<Ac
             if let Ok(j) = serde_json::to_string(&s) { core.settings.layout = j; core.settings_dirty = true; mem.docks.saved = Some(s); }
         }
     }
-    if before != (core.settings.hide_library, core.settings.show_left, core.settings.show_right, core.settings.show_bottom) { core.settings_dirty = true; }
+    if before != (core.settings.hide_library, core.settings.show_left, core.settings.show_right, core.settings.show_bottom, core.settings.side_off.clone()) { core.settings_dirty = true; }
 }
 
 fn console(ui: &mut egui::Ui, server: &mut bool, log: &mut Vec<String>, server_log: &[String]) {
