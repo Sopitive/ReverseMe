@@ -19,7 +19,7 @@ import argparse, hashlib, json, os, random, subprocess, sys, tempfile, concurren
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'permute'))
 import permute as P
 
-RM = os.environ.get('RM_BIN') or os.path.expanduser('~/repos/reverseme/build/reverseme')   # a snapshot for long runs: a rebuild swaps build/rm under them
+RM = os.environ.get('RM_BIN') or os.path.expanduser('~/repos/reverseme/build/reverseme')   # a snapshot for long runs: a rebuild swaps build/reverseme under them
 
 def one(module, tree, va, per, seed):
     rng = random.Random(seed ^ va)

@@ -138,6 +138,7 @@ pub fn run(args: &[String]) -> i32 {
     h.live.mem.open = false;
     // tables
     let tp = crate::headless::scratch_base().join("live-selftest.rmlt");
+    let _ = std::fs::create_dir_all(crate::headless::scratch_base());
     let tps = tp.to_string_lossy().into_owned();
     h.live.save_table(&tps);
     h.live.entries.clear();
@@ -397,7 +398,7 @@ pub fn run(args: &[String]) -> i32 {
     h.live.dbg_attach();
     h.live.tab = super::cpu::Tab::Threads;
     h.wait(1.2);
-    let main_tid = pid;
+    let main_tid = if cfg!(windows) { h.live.call("threads", serde_json::json!({})).and_then(|v| v["threads"][0]["tid"].as_i64()).unwrap_or(0) } else { pid };
     let c0 = h.live.entries.iter().find(|e| e.description == "scaled counter").map(|e| e.value.clone()).unwrap_or_default();
     h.live.suspend_thread(main_tid, true);
     h.wait(0.3);
@@ -541,7 +542,7 @@ pub fn run(args: &[String]) -> i32 {
     h.shot(&shots, "live-23-crash");
     h.live.tab = super::cpu::Tab::Stack;
     h.wait(0.5);
-    check("the crash's call stack starts where it happened and reaches the program", h.live.views.frames.first().map(|f| f.pc == e4.addr && f.how == "exception").unwrap_or(false) && h.live.views.frames.iter().any(|f| f.at.starts_with("rmtarget.exe!")), format!("{:?}", h.live.views.frames.iter().map(|f| (f.at.clone(), f.how.clone())).collect::<Vec<_>>()));
+    check("the crash's call stack starts where it happened and reaches the program", h.live.views.frames.first().map(|f| f.pc == e4.addr && (f.how == "exception" || cfg!(windows) && f.how == "rip")).unwrap_or(false) && h.live.views.frames.iter().any(|f| f.at.starts_with("rmtarget.exe!")), format!("{:?}", h.live.views.frames.iter().map(|f| (f.at.clone(), f.how.clone())).collect::<Vec<_>>()));
     kill(pid);
 
     // ---- startup and sessions: Launch under the debugger ----
@@ -555,6 +556,7 @@ pub fn run(args: &[String]) -> i32 {
     check("Launch under the debugger, stop at the entry point: the CPU view is on the program's first instruction", entry_ok, format!("{} {:X} {:?}", h.live.dbg.reason, h.live.dbg.rip, h.live.modules.iter().map(|m| m.0.clone()).collect::<Vec<_>>()));
     h.shot(&shots, "live-24-entry-point");
     let pid3 = h.live.pid.unwrap_or(0);
+    let add4 = h.live.call("resolve", serde_json::json!({ "expr": "rmtarget.exe+158d" })).map(|v| super::app::hexv(&v["addr"])).unwrap_or(0);   // each run is loaded somewhere else (ASLR)
     h.live.toggle_bp(add4);
     h.live.run_ctl("run");
     h.settle(10.0, |l| l.dbg.state == "stopped");
@@ -564,6 +566,7 @@ pub fn run(args: &[String]) -> i32 {
     h.live.settings.launch_break_entry = false;
     h.live.launch();
     h.settle(25.0, |l| l.dbg.state == "stopped");
+    let add4 = h.live.call("resolve", serde_json::json!({ "expr": "rmtarget.exe+158d" })).map(|v| super::app::hexv(&v["addr"])).unwrap_or(0);   // each run is loaded somewhere else (ASLR)
     check("relaunched (no stop at the entry): the saved breakpoint is restored before the code runs and stops at add4", h.live.dbg.rip == add4 && h.live.dbg.bps.len() == 1, format!("{:X} {} {} bp(s)", h.live.dbg.rip, h.live.dbg.reason, h.live.dbg.bps.len()));
     h.live.toggle_bp(add4);
     let pid4 = h.live.pid.unwrap_or(0);
@@ -634,5 +637,6 @@ pub fn run(args: &[String]) -> i32 {
 }
 
 fn kill(pid: i64) {
-    let _ = std::process::Command::new("kill").arg(pid.to_string()).status();
+    let mut c = if cfg!(windows) { let mut c = std::process::Command::new("taskkill"); c.args(["/F", "/PID"]); c } else { std::process::Command::new("kill") };
+    let _ = c.arg(pid.to_string()).stdout(std::process::Stdio::null()).status();
 }

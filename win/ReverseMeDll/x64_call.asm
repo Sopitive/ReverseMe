@@ -2,9 +2,8 @@
 
 ; uint64_t InvokeOriginal(void* fn, uint64_t v_rcx, uint64_t v_rdx, uint64_t v_r8, uint64_t v_r9, int numArgs, uint64_t* stackArgs)
 ; rcx = fn, rdx = v_rcx, r8 = v_rdx, r9 = v_r8
-; [rsp+20h] = v_r9 (stack arg 1)
-; [rsp+28h] = numArgs (stack arg 2)
-; [rsp+30h] = stackArgs (stack arg 3)
+; at entry [rsp] is the return address and the next 20h bytes the shadow space, so the stack arguments are
+; [rsp+28h] = v_r9, [rsp+30h] = numArgs, [rsp+38h] = stackArgs
 InvokeOriginal PROC
     push rbx
     push rdi
@@ -18,9 +17,9 @@ InvokeOriginal PROC
     mov rax, rcx        ; target fn
     
     ; Offsets from current rsp to entry-args: current_shift(0x78) + entry_offset
-    mov r10, [rsp+098h]            ; v_r9      ([rsp+20h] + 0x78)
-    mov r11d, dword ptr [rsp+0A0h] ; numArgs   ([rsp+28h] + 0x78)
-    mov rbx, [rsp+0A8h]            ; stackArgs ([rsp+30h] + 0x78)
+    mov r10, [rsp+0A0h]            ; v_r9      ([rsp+28h] + 0x78)
+    mov r11d, dword ptr [rsp+0A8h] ; numArgs   ([rsp+30h] + 0x78)
+    mov rbx, [rsp+0B0h]            ; stackArgs ([rsp+38h] + 0x78)
 
     ; Set up registers for target
     mov rcx, rdx

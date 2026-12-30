@@ -26,8 +26,6 @@ pub struct Workspace {
 pub struct Docks {
     pub left: bool,
     pub right: bool,
-    pub max_left: f32,
-    pub max_right: f32,
 }
 
 impl Workspace {
@@ -41,6 +39,10 @@ impl Workspace {
         if self.focus {
             return Docks::default();
         }
+        // arranged by hand: the panels may be anywhere, so the width says nothing about their room
+        if !s.layout.is_empty() {
+            return Docks { left: s.show_left, right: s.show_right };
+        }
         let z = s.font_size.max(13.);
         let reading = z * if split { 60. } else { 43. };
         let room = width - reading;
@@ -50,8 +52,6 @@ impl Workspace {
             return Docks {
                 left: true,
                 right: true,
-                max_left: room - right,
-                max_right: room - left,
             };
         }
         if room < 255. {
@@ -61,8 +61,6 @@ impl Workspace {
         Docks {
             left: s.show_left && !right,
             right,
-            max_left: room,
-            max_right: room,
         }
     }
 }

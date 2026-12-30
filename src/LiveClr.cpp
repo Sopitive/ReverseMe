@@ -81,7 +81,7 @@ std::vector<Target> FindTargets(const std::string& want) {
     return out;
 }
 
-// tools/clrinspect/bin/rmclr.exe, found from this binary's location (build/rm -> ../tools/...)
+// tools/clrinspect/bin/rmclr.exe, found from this binary's location (build/reverseme -> ../tools/...)
 std::string RmclrPath() {
     char buf[PATH_MAX] = {}; ssize_t n = readlink("/proc/self/exe", buf, sizeof buf - 1);
     std::string d = n > 0 ? std::string(buf, (size_t)n) : "";

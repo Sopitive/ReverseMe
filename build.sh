@@ -3,7 +3,7 @@
 # build.sh — Linux build for the ReverseMe reverse-engineering CLI.
 #
 # Compiles the in-scope translation units and links the executable to
-#   build/rm
+#   build/reverseme
 #
 # Injector.cpp is Windows-only and is intentionally NOT built.
 #
@@ -409,7 +409,7 @@ YARAFLAGS=( -std=gnu99 -D_GNU_SOURCE ${RM_OPT:--O2} "${DBG[@]}" "${PREFIX_MAP[@]
 # force-included; the shim dir supplies unistd.h/dirent.h/...); the two
 # compat/win/*.cpp TUs are the only ones that include <windows.h> and are
 # compiled without the force-include. LiveLinux.cpp (ptrace) is left out.
-EXE="$BUILD/rm"
+EXE="$BUILD/reverseme"
 if [ "$RM_TARGET" = windows ]; then
   MSVC="${RM_MSVC_DIR:-$HOME/tools/msvc}"
   # lld-link looks libraries up case-sensitively on Linux and the SDK spells them
@@ -468,7 +468,7 @@ PYEOF
   LINUX_ONLY=( "$SRC/LiveLinux.cpp" "$SRC/LiveClr.cpp" "$SRC/LiveDump.cpp" "$SRC/LiveSessionLinux.cpp" "$SRC/LiveSessionTest.cpp" "$SRC/mcp/McpProc.cpp" "$SRC/mcp/McpNet.cpp" "$SRC/yarascan/YaraLib.cpp" )
   T=(); for tu in "${CXX_TUS[@]}"; do case " ${LINUX_ONLY[*]} " in *" $tu "*) ;; *) T+=("$tu");; esac; done
   CXX_TUS=("${T[@]}")
-  WIN_TUS=( "$SRC/compat/win/win_posix.cpp" "$SRC/compat/win/win_process.cpp" "$SRC/win/LiveWin.cpp"
+  WIN_TUS=( "$SRC/compat/win/win_posix.cpp" "$SRC/compat/win/win_process.cpp" "$SRC/win/LiveWin.cpp" "$SRC/win/OsWin.cpp" "$SRC/win/DebugWin.cpp" "$SRC/win/SampleWin.cpp"
             "$SRC/mcp/McpProc.cpp" "$SRC/mcp/McpNet.cpp" "$SRC/yarascan/YaraLib.cpp" )
   EXE="$BUILD/reverseme.exe"
   OBJ="$BUILD/obj-win"
@@ -675,10 +675,13 @@ if [ "$RM_TARGET" = windows ]; then
   exit 0
 fi
 
-if "$CXX" -g -fno-omit-frame-pointer "${EXTRA[@]}" "${OBJECTS[@]}" "${LDFLAGS[@]}" -o "$BUILD/rm"; then
-  # the binary is called through this name (a bare `rm` in a command line reads as a delete)
-  [ -e "$BUILD/reverseme" ] || ln -s rm "$BUILD/reverseme"
-  echo "LINK  PASS  -> $BUILD/rm  (run it as $BUILD/reverseme)"
+# Linked under another name and moved into place: a copy that is running keeps its own file. Older builds made
+# `rm` with `reverseme` as a link to it, which is easily confused with the system's rm: that one is cleared away.
+if "$CXX" -g -fno-omit-frame-pointer "${EXTRA[@]}" "${OBJECTS[@]}" "${LDFLAGS[@]}" -o "$EXE.new"; then
+  old=""; [ "$(readlink "$EXE" 2>/dev/null)" = rm ] && old="$BUILD/rm"
+  mv -f "$EXE.new" "$EXE"
+  [ -z "$old" ] || rm -f "$old"
+  echo "LINK  PASS  -> $EXE"
 else
   echo "LINK  FAIL"
   exit 1

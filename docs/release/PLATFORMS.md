@@ -20,7 +20,9 @@ Every verb not in this table works the same on both builds.
 
 | Verb | Linux | Windows |
 |---|---|---|
-| `attach`, `detach`, `status`, `read`, `write`, `deref`, `chain`, live `vtable <addr>`, `bp`, `bpclear`, `resume`, `getlogs`, `watch`, `hook`, `unhook`, `callnow`, `call`, `calljson`, `setmax` | yes — ptrace agent, works on native and Wine/Proton processes ([LIVE.md](LIVE.md)) | yes — DLL injection + named pipe (`reverseme_agent.dll`). Ported from the original Windows backend; **not re-tested in this build**. See [LIVE.md](LIVE.md) (Windows section) |
+| `attach`, `detach`, `status`, `read`, `write`, `deref`, `chain`, live `vtable <addr>`, `bp`, `bpclear`, `resume`, `getlogs`, `watch`, `hook`, `unhook`, `callnow`, `call`, `calljson`, `setmax` | yes — ptrace agent, works on native and Wine/Proton processes ([LIVE.md](LIVE.md)) | yes — DLL injection + named pipe (`reverseme_agent.dll`). See [LIVE.md](LIVE.md) (Windows section) for what is tested |
+| the live app (`reverseme-live`): scanning, debugger, profiler | yes, native and Wine/Proton programs | yes, 64-bit programs. Under Wine the Windows build can hang on a hardware execute breakpoint that many threads hit; use the Linux build there |
+| `calllog`, `clr`, `instrument` / `trace` hook sessions, `profile` waits / frame marks / report / diff | yes | not yet |
 | `join` | not ported (prints why) | available — the original SimJoin helper (MCC-specific, hardcoded offsets); a no-op elsewhere |
 | `decompile-all --jobs N` | forked worker processes | worker processes (the exe re-run as a hidden `__emitworker`); same output, a little more start-up cost |
 | `compare --jobs N`, `compare --semantic --jobs N` | parallel worker processes | runs serially (`--jobs` accepted, ignored with a note) |

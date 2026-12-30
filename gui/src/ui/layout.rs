@@ -1,4 +1,5 @@
 //! The main window: menu, toolbar, panes, status/hint bar, dialogs.
+use super::dock::Pane;
 use super::side::SideTab;
 use super::workspace::{Panel, Workspace};
 use super::theme::pal;
@@ -11,6 +12,8 @@ use egui::{Context, RichText};
 #[derive(Default, Clone)]
 pub struct UiMem {
     pub workspace: Workspace,
+    pub docks: super::dock::Docks,
+    pub front_doc: bool,
     pub side_tab: Option<SideTab>,
     pub comment_buf: String,
     /// Console: show the raw ReverseMe server trace instead of the app activity log.
@@ -25,12 +28,13 @@ pub fn draw(ctx: &Context, core: &mut Core, mem: &mut UiMem) {
         core.dialogs.palette.is_none() && !ctx.memory(|m| m.any_popup_open()) &&
         ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
     if close_panel { mem.workspace.floating = None; }
-    else if core.crash_watch.active.is_none() { shortcuts::handle(ctx, core, &mut acts); }
+    else if core.crash_watch.active.is_none() && !core.hexed.focused { shortcuts::handle(ctx, core, &mut acts); }   // the hex editor has its own keys (ui/hexedit.rs)
     if core.dialogs.outline.is_none() && !core.show_diff && matches!(core.screen, Screen::Main(_)) && core.dialogs.reader.is_none() && core.dialogs.palette.is_none()
         && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::F11)) {
         mem.workspace.focus = !mem.workspace.focus;
         mem.workspace.floating = None;
     }
+    if !core.hexed.show || core.show_diff { core.hexed.focused = false; }
     menu(ctx, core, mem, &mut acts);
     status(ctx, core, &mut acts);
     if core.show_diff && core.diff.is_none() { core.show_diff = false; }
@@ -40,6 +44,11 @@ pub fn draw(ctx: &Context, core: &mut Core, mem: &mut UiMem) {
         _ if core.crash_watch.active.is_some() => super::crash_report::show(ctx, &core.crash_watch),
         Screen::Main(_) if core.show_diff => diff_pane(ctx, core, &mut acts),
         Screen::Main(_) => main_panes(ctx, core, mem, &mut acts),
+        _ if core.hexed.show => {   // no module: it has the window to itself
+            core.hexed.focused = true;
+            core.hexed.catalog = None;
+            egui::CentralPanel::default().show(ctx, |ui| super::hexedit::show(ui, &mut core.hexed, true, &mut acts));
+        }
         _ => {
             egui::CentralPanel::default().show(ctx, |ui| welcome::show(ui, core, &mut acts));
         }
@@ -71,6 +80,7 @@ pub fn draw(ctx: &Context, core: &mut Core, mem: &mut UiMem) {
     if core.dialogs.help {
         helpwin::show(ctx, core, &mut acts);
     }
+    super::hexedit::questions(ctx, &mut core.hexed, &mut acts);
     toasts(ctx, core);
     super::languages::show(ctx, core);
     // ShowCallers wants the right panel on Calls; that is UI-only state (this frame's `mem`),
@@ -80,8 +90,9 @@ pub fn draw(ctx: &Context, core: &mut Core, mem: &mut UiMem) {
         mem.workspace.reveal(Panel::Context);
         core.settings.show_right = true; // the panel being asked for must actually be visible
     }
-    if acts.iter().any(|a| matches!(a, Action::Goto(_) | Action::GotoAddr(_) | Action::OpenTab(_))) {
+    if acts.iter().any(|a| matches!(a, Action::Goto(_) | Action::OpenBeside(_) | Action::GotoAddr(_) | Action::OpenTab(_))) {
         mem.workspace.floating = None;
+        mem.front_doc = true;   // it may be behind the hex editor or a panel in the same place
     }
     for a in acts {
         core.apply(a, ctx);
@@ -124,6 +135,11 @@ fn menu(ctx: &Context, core: &mut Core, mem: &mut UiMem, acts: &mut Vec<Action>)
             let have_module = matches!(core.screen, crate::app::core::Screen::Main(_));
             ui.menu_button("File", |ui| {
                 if ui.button("Open...    Ctrl+O").clicked() { acts.push(Action::Browse); ui.close_menu(); }
+                ui.menu_button("Hex editor", |ui| {
+                    if ui.button("Open a file...").clicked() { acts.push(Action::HexEd(crate::app::hexed::HexAct::Browse)); ui.close_menu(); }
+                    if ui.add_enabled(have_module, egui::Button::new("Open this module's file")).clicked() { acts.push(Action::HexEd(crate::app::hexed::HexAct::OpenModule)); ui.close_menu(); }
+                    if ui.add_enabled(!core.hexed.files.is_empty(), egui::Button::new("Show it")).clicked() { acts.push(Action::HexEd(crate::app::hexed::HexAct::Show(true))); ui.close_menu(); }
+                });
                 ui.menu_button("Crash dumps", |ui| {
                     if ui.button("Analyze dump…").clicked() {
                         if let Some(p) = rfd::FileDialog::new().add_filter("Crash dump", &["dmp","mdmp"]).pick_file() {
@@ -260,6 +276,7 @@ fn menu(ctx: &Context, core: &mut Core, mem: &mut UiMem, acts: &mut Vec<Action>)
                     core.settings_dirty = true;
                 }
                 ui.checkbox(&mut mem.workspace.focus, "Focus mode   F11");
+                if ui.add_enabled(!core.settings.layout.is_empty(), egui::Button::new("Reset window layout")).on_hover_text("Panels and tabs back to where they were at first. Drag a tab to move it; right-click it for more").clicked() { core.settings.layout.clear(); core.settings_dirty = true; mem.docks.reset(); ui.close_menu(); }
             });
             ui.menu_button("Analysis", |ui| {
                 use crate::app::diff::DiffAct;
@@ -323,7 +340,8 @@ fn status(ctx: &Context, core: &mut Core, acts: &mut Vec<Action>) {
         ui.allocate_ui_with_layout(size, egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let store_tip = format!("Store: {}\n{}\nCtrl+R reloads from it.  Change the store in Settings.", core.store_path(), core.store_sync_hint());
             let real = core.store_label() == "project";
-            super::widgets::badge(ui, if real { "Edits save to the project" } else { "Edits save to a scratch copy" }, if real { p.lib } else { p.good }).on_hover_text(store_tip);
+            if core.hexed.focused { super::widgets::badge(ui, "Save writes the file itself", p.lib).on_hover_text("The hex editor changes files on disk when you press Save; the version that was there first is kept as .bak"); }
+            else { super::widgets::badge(ui, if real { "Edits save to the project" } else { "Edits save to a scratch copy" }, if real { p.lib } else { p.good }).on_hover_text(store_tip); }
             super::team::badge(ui, core, acts);
             let busy: Vec<String> = core.jobs.busy().iter().map(|j| j.label.to_string()).collect();
             if !busy.is_empty() && ui.small_button("Cancel").clicked() { core.jobs.cancel_all(); }
@@ -365,6 +383,7 @@ fn hint(core: &mut Core) -> Hint {
     use super::keys::{label, Cmd};
     let km = core.settings.keymap;
     let k = |s: &str| s.to_string();
+    if core.hexed.focused { return Hint::Keys(vec![(k("Tab"), "hex / text"), (k("Ins"), "insert"), (k("Ctrl+F"), "find"), (k("F3"), "next"), (k("Ctrl+G"), "go to"), (k("Ctrl+Z"), "undo"), (k("Ctrl+S"), "save")]); }
     match core.tab_of_active() {
         Some(TabKind::Function(r)) => {
             let link = core.loaded().and_then(|l| l.fns.get(&r)).map(|s| s.link.status.clone()).unwrap_or_default();
@@ -392,14 +411,127 @@ fn toasts(ctx: &Context, core: &mut Core) {
     ctx.request_repaint_after(std::time::Duration::from_millis(500));
 }
 
+/// What the dock's tabs show, and what was asked of it while drawing.
+struct Viewer<'a> {
+    hexed: &'a mut crate::app::hexed::HexEd,
+    l: &'a mut crate::app::core::Loaded,
+    settings: &'a mut crate::settings::Settings,
+    side_tab: &'a mut Option<SideTab>,
+    comment_buf: &'a mut String,
+    console_server: &'a mut bool,
+    log: &'a mut Vec<String>,
+    server_log: Vec<String>,
+    tools: Option<&'a std::path::Path>,
+    focus_filter: bool,
+    acts: &'a mut Vec<Action>,
+    moves: Vec<(Pane, Move)>,
+}
+
+#[derive(Clone, Copy)]
+enum Move { Split(egui_dock::Split), Window }
+
+impl egui_dock::TabViewer for Viewer<'_> {
+    type Tab = Pane;
+    fn id(&mut self, t: &mut Pane) -> egui::Id { egui::Id::new(("pane", &self.l.md.name, *t)) }
+    fn title(&mut self, t: &mut Pane) -> egui::WidgetText {
+        let full = pane_title(self.l, *t);
+        if full.chars().count() > 26 { (full.chars().take(25).collect::<String>() + "\u{2026}").into() } else { full.into() }
+    }
+    fn on_tab_button(&mut self, t: &mut Pane, r: &egui::Response) { r.clone().on_hover_text(pane_title(self.l, *t)); }
+    fn ui(&mut self, ui: &mut egui::Ui, t: &mut Pane) {
+        // a view wider than its pane is cut at the pane's edge
+        ui.set_clip_rect(ui.clip_rect().intersect(ui.max_rect().expand(4.0)));
+        // every scroll position / widget id below is per module, so switching modules keeps each one's place
+        let key = self.l.md.name.clone();
+        ui.push_id(("module", key), |ui| match *t {
+            Pane::Functions => funclist::show(ui, self.l, &mut self.settings.hide_library, &mut self.focus_filter, self.acts),
+            Pane::Context => side::show(ui, self.l, self.side_tab.get_or_insert(SideTab::Info), self.comment_buf, self.acts),
+            Pane::Console => console(ui, self.console_server, self.log, &self.server_log),
+            Pane::HexEd => super::hexedit::show(ui, self.hexed, false, self.acts),
+            Pane::Doc(k) => document(ui, self.l, k, self.settings, self.tools, self.acts),
+            Pane::Documents => {}
+        });
+    }
+    fn closeable(&mut self, t: &mut Pane) -> bool { !matches!(t, Pane::Doc(_)) || self.l.tabs.len() > 1 }
+    /// Closing changes what is open; the layout follows in the next frame.
+    fn on_close(&mut self, t: &mut Pane) -> bool {
+        match *t {
+            Pane::Functions => self.settings.show_left = false,
+            Pane::Context => self.settings.show_right = false,
+            Pane::Console => self.settings.show_bottom = false,
+            Pane::HexEd => self.acts.push(Action::HexEd(crate::app::hexed::HexAct::Show(false))),
+            Pane::Doc(k) => if let Some(i) = self.l.tabs.iter().position(|x| *x == k) { self.acts.push(Action::CloseTab(i)); },
+            Pane::Documents => {}
+        }
+        false
+    }
+    fn context_menu(&mut self, ui: &mut egui::Ui, t: &mut Pane, _: egui_dock::SurfaceIndex, _: egui_dock::NodeIndex) {
+        use egui_dock::Split;
+        for (label, m) in [("Move to the right", Move::Split(Split::Right)), ("Move to the left", Move::Split(Split::Left)), ("Move below", Move::Split(Split::Below)), ("Move above", Move::Split(Split::Above)), ("Float in its own window", Move::Window)] {
+            if ui.button(label).clicked() { self.moves.push((*t, m)); ui.close_menu(); }
+        }
+    }
+    fn scroll_bars(&self, _: &Pane) -> [bool; 2] { [false, false] }   // the views scroll themselves
+}
+
+fn pane_title(l: &crate::app::core::Loaded, t: Pane) -> String {
+    match t {
+        Pane::Functions => "Functions".into(),
+        Pane::Context => "Context".into(),
+        Pane::Console => "Console".into(),
+        Pane::HexEd => "Hex editor".into(),
+        Pane::Documents => String::new(),
+        Pane::Doc(k) => match k {
+            TabKind::Overview => "Start".to_string(),
+            TabKind::Function(r) => l.md.name_of(r),
+            TabKind::CallGraph(r) => format!("calls: {}", l.md.name_of(r)),
+            TabKind::Table(id) => id.title().to_string(),
+            TabKind::Hex => if l.extra.hex.view == crate::app::extra::DataView::Hex { "Hex".into() } else { "Listing".into() },
+            TabKind::Sql => "SQL".into(),
+            TabKind::Sdk => "Libraries".into(),
+            TabKind::Triage => "Triage".into(),
+            TabKind::Ai => "AI".into(),
+            TabKind::Bookmarks => "Bookmarks".into(),
+            TabKind::Search => "Search".into(),
+            TabKind::Help => "Help".into(),
+            TabKind::Recompile => "Recompile".into(),
+            TabKind::Probe(r) => format!("probe: {}", l.md.name_of(r)),
+            TabKind::ProbeBatch => "probe: batch".into(),
+        },
+    }
+}
+
+fn dock_style(ctx: &Context, p: &super::theme::Pal) -> egui_dock::Style {
+    let mut s = egui_dock::Style::from_egui(&ctx.style());
+    s.tab_bar.bg_fill = p.panel;
+    s.tab_bar.hline_color = p.border;
+    s.tab_bar.height = (ctx.style().text_styles[&egui::TextStyle::Body].size + 14.0).round();
+    s.tab_bar.corner_radius = egui::CornerRadius::ZERO;
+    let t = &mut s.tab;
+    for (x, bg, fg) in [(&mut t.active, p.surface, p.text), (&mut t.inactive, p.panel, p.muted), (&mut t.focused, p.surface, p.accent), (&mut t.hovered, p.hover_bg, p.text),
+                        (&mut t.active_with_kb_focus, p.surface, p.text), (&mut t.inactive_with_kb_focus, p.panel, p.text), (&mut t.focused_with_kb_focus, p.surface, p.accent)] {
+        x.bg_fill = bg; x.text_color = fg; x.outline_color = p.border; x.corner_radius = egui::CornerRadius::ZERO;
+    }
+    t.tab_body.bg_fill = p.bg;
+    t.tab_body.stroke = egui::Stroke::NONE;
+    t.tab_body.corner_radius = egui::CornerRadius::ZERO;
+    t.tab_body.inner_margin = egui::Margin::same(6);
+    s.separator.width = 1.0;
+    s.separator.extra_interact_width = 6.0;
+    s.separator.color_idle = p.border;
+    s.separator.color_hovered = p.border_strong;
+    s.separator.color_dragged = p.accent;
+    s.overlay.selection_color = p.accent.gamma_multiply(0.35);
+    s
+}
+
 fn main_panes(ctx: &Context, core: &mut Core, mem: &mut UiMem, acts: &mut Vec<Action>) {
     let docks = super::workspace::bar(ctx, core, mem, acts);
-    let (sl, sr, sb) = (docks.left, docks.right, core.settings.show_bottom && !mem.workspace.focus);
-    let mut hide_lib = core.settings.hide_library;
-    let mut focus = std::mem::take(&mut core.dialogs.focus_filter);
-    let (lw, rw, bh) = (core.settings.left_width, core.settings.right_width, core.settings.bottom_height);
-    let log = core.jobs.be.as_ref().map(|b| b.server_log()).unwrap_or_default();
+    let panels = [docks.left, docks.right, core.settings.show_bottom && !mem.workspace.focus, core.hexed.show];
+    let server_log = core.jobs.be.as_ref().map(|b| b.server_log()).unwrap_or_default();
     let tools = core.jobs.be.as_ref().and_then(|b| crate::app::recomp_run::find_tools(&b.env.exe));
+    let open: Vec<String> = core.open_modules().into_iter().map(|m| m.0).collect();
+    let mut focus_filter = std::mem::take(&mut core.dialogs.focus_filter);
     let Screen::Main(l) = &mut core.screen else { return };
     if let Some(panel) = mem.workspace.floating {
         let mut open = true;
@@ -410,114 +542,83 @@ fn main_panes(ctx: &Context, core: &mut Core, mem: &mut UiMem, acts: &mut Vec<Ac
             .anchor(anchor, [0., available.top()]).collapsible(false)
             .fixed_size([(available.width()-44.).min(390.).max(220.), (available.height()-84.).max(120.)]).show(ctx, |ui| {
                 ui.push_id(("floating", l.md.name.clone()), |ui| match panel {
-                    Panel::Functions => funclist::show(ui, l, &mut hide_lib, &mut focus, acts),
+                    Panel::Functions => funclist::show(ui, l, &mut core.settings.hide_library, &mut focus_filter, acts),
                     Panel::Context => side::show(ui, l, mem.side_tab.get_or_insert(SideTab::Info), &mut mem.comment_buf, acts),
                 });
             });
         if !open { mem.workspace.floating = None; }
     }
-    if sl {
-        let r = egui::SidePanel::left("funcs").default_width(lw).width_range(245.0..=docks.max_left.min(700.)).show(ctx, |ui| {
-            // every scroll position / widget id below is per module, so switching modules keeps each one's place
-            let key = l.md.name.clone();
-            ui.push_id(("module", key), |ui| funclist::show(ui, l, &mut hide_lib, &mut focus, acts)).inner
-        });
-        if lw <= docks.max_left && lw != r.response.rect.width() {
-            core.settings.left_width = r.response.rect.width();
-            core.settings_dirty = true;
+
+    if !mem.docks.loaded { mem.docks.loaded = true; mem.docks.saved = super::dock::load(&core.settings.layout); }
+    if core.settings.layout.is_empty() && mem.docks.saved.is_some() { mem.docks.reset(); }
+    mem.docks.keep_only(&open);
+    let name = l.md.name.clone();
+    let area = ctx.available_rect();
+    let share = |v: f32, whole: f32| (v / whole.max(1.0)).clamp(0.1, 0.45);
+    let shares = super::dock::Shares { left: share(core.settings.left_width, area.width()), right: share(core.settings.right_width, area.width()), bottom: share(core.settings.bottom_height, area.height()) };
+    let dock = mem.docks.of(&name);
+    dock.sync(&l.tabs, l.tabs.get(l.active).copied(), panels, shares);
+    if let Some((new, old)) = l.beside.take() { dock.place_beside(new, old); }
+    if std::mem::take(&mut mem.front_doc) { if let Some(t) = l.tabs.get(l.active) { dock.front(Pane::Doc(*t)); } }
+    if std::mem::take(&mut core.hexed.raise) { dock.front(Pane::HexEd); }
+    if focus_filter { dock.front(Pane::Functions); }
+    core.hexed.focused = core.hexed.show && dock.focused() == Some(Pane::HexEd);
+    if core.hexed.show && core.hexed.structs {   // the module's types can be laid over the bytes
+        let t = l.tables.get(&TableId::Types);
+        core.hexed.catalog = t.and_then(|t| t.data.ready()).and_then(|t| t.types.clone());
+        if t.is_none_or(|t| t.data.is_empty()) { acts.push(Action::LoadTable(TableId::Types)); }
+    }
+    let held = egui::Id::new("dock-arrangement-at-press");
+    let (pressed, released) = ctx.input(|i| (i.pointer.any_pressed(), i.pointer.any_released()));
+    if pressed { let a = dock.arrangement(); ctx.data_mut(|d| d.insert_temp(held, a)); }
+    let before = (core.settings.hide_library, core.settings.show_left, core.settings.show_right, core.settings.show_bottom);
+
+    let p = pal(ctx);
+    let mut v = Viewer { l, hexed: &mut core.hexed, settings: &mut core.settings, side_tab: &mut mem.side_tab, comment_buf: &mut mem.comment_buf, console_server: &mut mem.console_server, log: &mut core.log, server_log, tools: tools.as_deref(), focus_filter, acts, moves: vec![] };
+    egui::CentralPanel::default().frame(egui::Frame::new().fill(p.bg)).show(ctx, |ui| {
+        egui_dock::DockArea::new(&mut dock.state).id(egui::Id::new(("dock", &name))).style(dock_style(ctx, &p))
+            .show_leaf_close_all_buttons(false).show_leaf_collapse_buttons(false).show_secondary_button_hint(false).secondary_button_on_modifier(false).secondary_button_context_menu(false)
+            .window_bounds(area).show_inside(ui, &mut v);
+    });
+    let moves = std::mem::take(&mut v.moves);
+    let moved = !moves.is_empty();
+    for (t, m) in moves {
+        match m {
+            Move::Split(s) => dock.put(t, t, Some(s)),
+            Move::Window => dock.float(t, egui::Rect::from_center_size(area.center(), area.size() * 0.5)),
         }
     }
-    let Screen::Main(l) = &mut core.screen else { return };
-    if sr {
-        let r = egui::SidePanel::right("ctx").default_width(rw).width_range(255.0..=docks.max_right.min(700.)).show(ctx, |ui| {
-            let mut t = mem.side_tab.unwrap_or(SideTab::Info);
-            let key = l.md.name.clone();
-            ui.push_id(("module", key), |ui| side::show(ui, l, &mut t, &mut mem.comment_buf, acts));
-            mem.side_tab = Some(t);
-        });
-        if rw <= docks.max_right && rw != r.response.rect.width() {
-            core.settings.right_width = r.response.rect.width();
-            core.settings_dirty = true;
+    if let Some(t) = dock.picked() {
+        if let Some(i) = l.tabs.iter().position(|x| *x == t) { l.active = i; if let TabKind::Function(r) = t { l.current = Some(r); } }
+    }
+    l.in_view = dock.in_view();
+    // moved or resized by hand: from now on this is the layout, for new modules and the next start too
+    let by_hand = moved || (released && ctx.data(|d| d.get_temp::<String>(held)).is_some_and(|a| a != dock.arrangement()));
+    if by_hand {
+        if let Some(s) = super::dock::to_save(&dock.state) {
+            if let Ok(j) = serde_json::to_string(&s) { core.settings.layout = j; core.settings_dirty = true; mem.docks.saved = Some(s); }
         }
     }
-    if sb {
-        let mut clear = false;
-        egui::TopBottomPanel::bottom("console").default_height(bh).resizable(true).show(ctx, |ui| {
-            let p = pal(ui.ctx());
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Console").strong());
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.small_button("Clear").clicked() { clear = true; }
-                    ui.checkbox(&mut mem.console_server, "Server log").on_hover_text("Show the raw ReverseMe server trace instead of activity");
-                });
-            });
-            egui::ScrollArea::vertical().stick_to_bottom(true).show(ui, |ui| {
-                if mem.console_server {
-                    for line in log.iter().rev().take(300).rev() { ui.label(RichText::new(line).monospace().size(11.0).color(p.muted)); }
-                } else if core.log.is_empty() {
-                    ui.label(RichText::new("Results and activity show here \u{2014} opened files, imports, errors.").color(p.muted));
-                } else {
-                    for line in core.log.iter().rev().take(500).rev() {
-                        let err = line.starts_with("ERROR");
-                        ui.label(RichText::new(line).monospace().size(11.5).color(if err { p.bad } else { p.text }));
-                    }
-                }
-            });
-        });
-        if clear { core.log.clear(); }
-    }
-    core.settings.hide_library = hide_lib;
-    let Screen::Main(l) = &mut core.screen else { return };
-    egui::CentralPanel::default().show(ctx, |ui| { let key = l.md.name.clone(); ui.push_id(("module", key), |ui| centre(ui, l, &mut core.settings, tools.as_deref(), acts)); });
+    if before != (core.settings.hide_library, core.settings.show_left, core.settings.show_right, core.settings.show_bottom) { core.settings_dirty = true; }
 }
 
-fn centre(ui: &mut egui::Ui, l: &mut crate::app::core::Loaded, settings: &mut crate::settings::Settings, tools: Option<&std::path::Path>, acts: &mut Vec<Action>) {
+fn console(ui: &mut egui::Ui, server: &mut bool, log: &mut Vec<String>, server_log: &[String]) {
     let p = pal(ui.ctx());
-    let tab_key = ui.id().with("last-active-document");
-    let changed = ui.data_mut(|d| {
-        let old = d.get_temp::<usize>(tab_key);
-        d.insert_temp(tab_key, l.active);
-        old != Some(l.active)
-    });
-    egui::ScrollArea::horizontal().id_salt("documents").auto_shrink([false,true]).show(ui, |ui| {
     ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 2.0;
-        let tabs = l.tabs.clone();
-        for (i, t) in tabs.iter().enumerate() {
-            let title = match t {
-                TabKind::Overview => "Start".to_string(),
-                TabKind::Function(r) => l.md.name_of(*r),
-                TabKind::CallGraph(r) => format!("calls: {}", l.md.name_of(*r)),
-                TabKind::Table(id) => id.title().to_string(),
-                TabKind::Hex => if l.extra.hex.view == crate::app::extra::DataView::Hex { "Hex".into() } else { "Listing".into() },
-                TabKind::Sql => "SQL".into(),
-                TabKind::Sdk => "Libraries".into(),
-                TabKind::Triage => "Triage".into(),
-                TabKind::Ai => "AI".into(),
-                TabKind::Bookmarks => "Bookmarks".into(),
-                TabKind::Search => "Search".into(),
-                TabKind::Help => "Help".into(),
-                TabKind::Recompile => "Recompile".into(),
-                TabKind::Probe(r) => format!("probe: {}", l.md.name_of(*r)),
-                TabKind::ProbeBatch => "probe: batch".into(),
-            };
-            let short: String = if title.chars().count() > 26 { title.chars().take(25).collect::<String>() + "\u{2026}" } else { title.clone() };
-            let r = super::widgets::tab(ui, l.active == i, &short, tabs.len() > 1, &title);
-            if changed && l.active == i { ui.scroll_to_rect(r.rect, None); }
-            if r.clicked { l.active = i; if let TabKind::Function(r) = t { l.current = Some(*r); } }
-            if r.close { acts.push(Action::CloseTab(i)); }
+        ui.checkbox(server, "Server log").on_hover_text("Show the raw ReverseMe server trace instead of activity");
+        if ui.small_button("Clear").clicked() { log.clear(); }
+    });
+    egui::ScrollArea::vertical().auto_shrink([false, false]).stick_to_bottom(true).show(ui, |ui| {
+        if *server {
+            for line in server_log.iter().rev().take(300).rev() { ui.label(RichText::new(line).monospace().size(11.0).color(p.muted)); }
+        } else if log.is_empty() {
+            ui.label(RichText::new("Results and activity show here \u{2014} opened files, imports, errors.").color(p.muted));
+        } else {
+            for line in log.iter().rev().take(500).rev() {
+                let err = line.starts_with("ERROR");
+                ui.label(RichText::new(line).monospace().size(11.5).color(if err { p.bad } else { p.text }));
+            }
         }
-    });
-    });
-    let y = ui.cursor().top();
-    ui.painter().hline(ui.max_rect().x_range(), y - ui.spacing().item_spacing.y + 0.5, egui::Stroke::new(1.0, p.border));
-    ui.add_space(4.0);
-    let Some(t) = l.tabs.get(l.active).copied() else { return };
-    // a view wider than its pane is cut at the pane's edge: the side panels are drawn first and would be painted over
-    let area = ui.available_rect_before_wrap();
-    ui.allocate_new_ui(egui::UiBuilder::new().max_rect(area), |ui| {
-        ui.set_clip_rect(ui.clip_rect().intersect(area.expand2(egui::vec2(6.0, 8.0))));
-        document(ui, l, t, settings, tools, acts);
     });
 }
 

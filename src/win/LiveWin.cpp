@@ -19,6 +19,7 @@
 // declared in LiveLinux.h.
 
 #include "../LiveLinux.h"
+#include "live/OsWin.h"
 
 #include <windows.h>
 #include <tlhelp32.h>
@@ -312,6 +313,18 @@ int Join(const std::string& targetId, const std::string& localId,
     // SimpleNetworkLibrary at hardcoded offsets inside one MCC build, so it is a
     // no-op against anything else. Kept for parity with the original backend.
     return Forward("SIMJOIN " + targetId + " " + localId + " " + xuid + " " + tag);
+}
+
+int FindWinePid(const std::string& exeOrPid) { return liveos::FindPid(exeOrPid); }
+
+int Dump(const std::vector<std::string>& args) {
+    if (args.empty() || args.size() > 2) { fprintf(stderr, "usage: reverseme dump <Prog.exe | pid> [file.dmp]\n"); return 2; }
+    int pid = FindWinePid(args[0]);
+    if (pid <= 0) { fprintf(stderr, "dump: no process runs '%s'\n", args[0].c_str()); return 3; }
+    std::string out = args.size() > 1 ? args[1] : std::to_string(pid) + ".dmp", err;
+    if (!liveos::WriteDump(pid, out, err)) { fprintf(stderr, "dump: %s\n", err.c_str()); return 4; }
+    printf("wrote %s: process %d, all memory\n", out.c_str(), pid);
+    return 0;
 }
 
 // The persistent ptrace agent is Linux-only; never invoked on Windows.

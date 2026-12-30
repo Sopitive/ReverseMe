@@ -72,7 +72,7 @@ def compact(f):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--rm", default="build/rm")
+    ap.add_argument("--rm", default="build/reverseme")
     ap.add_argument("--src", required=True); ap.add_argument("--src-dll", required=True)
     ap.add_argument("--rva", required=True, help="hex rva of the known function in the source build")
     ap.add_argument("--dst", required=True); ap.add_argument("--dst-dll", required=True)

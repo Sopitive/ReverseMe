@@ -356,12 +356,14 @@ fn launch_window(ctx: &Context, l: &mut Live) {
             ui.label("Arguments:");
             ui.add(egui::TextEdit::singleline(&mut l.settings.launch_args).desired_width(340.0));
             ui.end_row();
+            if !cfg!(windows) {
             ui.label("");
             ui.checkbox(&mut l.settings.launch_wine, "Start it with wine (a Windows program)");
             ui.end_row();
             ui.label("WINEPREFIX:");
             ui.add_enabled(l.settings.launch_wine, egui::TextEdit::singleline(&mut l.settings.launch_prefix).desired_width(340.0).hint_text("empty: wine's default (~/.wine)"));
             ui.end_row();
+            }
             ui.label("");
             ui.checkbox(&mut l.settings.launch_debug, "Debug it from the start").on_hover_text("The debugger is attached before the program's first instruction: breakpoints saved for its modules are set before its code runs, and every exception is caught");
             ui.end_row();
@@ -369,7 +371,7 @@ fn launch_window(ctx: &Context, l: &mut Live) {
             ui.add_enabled(l.settings.launch_debug, egui::Checkbox::new(&mut l.settings.launch_break_entry, "Stop at the entry point"));
             ui.end_row();
         });
-        ui.label(RichText::new("Do not point this at a Proton / Steam prefix with the system wine: use the game's own launcher and Open process instead.").color(pal(ctx).muted).size(11.5));
+        if !cfg!(windows) { ui.label(RichText::new("Do not point this at a Proton / Steam prefix with the system wine: use the game's own launcher and Open process instead.").color(pal(ctx).muted).size(11.5)); }
         if ui.add_enabled(!l.settings.launch_exe.trim().is_empty(), crate::ui::widgets::primary(ui.ctx(), if l.settings.launch_debug { "Launch under the debugger" } else { "Launch and attach" })).clicked() { go = true; }
     });
     if go { l.show_launch = false; l.launch(); }

@@ -13,7 +13,7 @@ Only the program's own functions (in the .cpp) are kept; CRT startup is not ours
 """
 import argparse, json, os, re, subprocess, sys
 
-RM = os.environ.get('RM_BIN') or os.path.expanduser('~/repos/reverseme/build/reverseme')   # a snapshot for long runs: a rebuild swaps build/rm under them
+RM = os.environ.get('RM_BIN') or os.path.expanduser('~/repos/reverseme/build/reverseme')   # a snapshot for long runs: a rebuild swaps build/reverseme under them
 FN_COMMENT = re.compile(r'^/\* 0x[0-9A-Fa-f]+[ \t]')
 
 def map_names(path):

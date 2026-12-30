@@ -6,6 +6,8 @@ use super::tabs::{TabKind, TableId};
 #[derive(Clone, Debug)]
 pub enum Action {
     Goto(u64),
+    /// The function in a tab of its own beside the active one, so both can be read at once.
+    OpenBeside(u64),
     /// Any address: the containing function, or the hex view for data.
     GotoAddr(u64),
     /// Open the function and switch the right-side panel to Calls: the low-friction
@@ -119,6 +121,8 @@ pub enum Action {
     CloseModuleNamed(String),
     /// The Compare (version differences) view.
     Diff(super::diff::DiffAct),
+    /// The hex editor (app/hexed.rs).
+    HexEd(super::hexed::HexAct),
     Recomp(super::recomp::RecompAct),
     /// File > Shared names (pool): push / find / apply (app/pool.rs).
     Pool(super::pool::PoolAct),

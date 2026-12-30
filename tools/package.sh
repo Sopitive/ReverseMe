@@ -90,7 +90,7 @@ build_linux() {
         RM_EXTRA_FLAGS=--gcc-toolchain=/opt/rh/gcc-toolset-14/root/usr bash /src/build.sh > /out/build.log 2>&1 \
         || { tail -40 /out/build.log; exit 1; }
       tail -1 /out/build.log'
-  [ -x "$WORK/build-linux/rm" ] || die "Linux build produced no binary"
+  [ -x "$WORK/build-linux/reverseme" ] || die "Linux build produced no binary"
 }
 
 build_windows() {
@@ -144,12 +144,10 @@ stage() {   # stage <platform> <exe-src> <exe-name> [gui-exe-src] [gui-exe-name]
   mkdir -p "$dir/docs" "$dir/sigs"
   if [ -n "$guiexe" ]; then
     install -m 755 "$guiexe" "$dir/$guiname"   # same folder as the CLI: `reverseme gui` finds it next to itself, no install step
-    # reverseme-live (running processes, a separate program; docs/plans/LIVE_APP.md): Linux only until the Windows
-    # live-server backend exists
-    if [ "$plat" = linux ]; then
-      [ -x "$(dirname "$guiexe")/reverseme-live" ] || die "the GUI build produced no reverseme-live"
-      install -m 755 "$(dirname "$guiexe")/reverseme-live" "$dir/reverseme-live"
-    fi
+    # reverseme-live: running processes, a separate program (docs/plans/LIVE_APP.md)
+    local live=reverseme-live; [ "$plat" = windows ] && live=reverseme-live.exe
+    [ -f "$(dirname "$guiexe")/$live" ] || die "the GUI build produced no $live"
+    install -m 755 "$(dirname "$guiexe")/$live" "$dir/$live"
   fi
   install -m 755 "$exe" "$dir/$name"
   # Windows live backend: ship the injected agent DLL next to the exe.
@@ -176,10 +174,10 @@ stage() {   # stage <platform> <exe-src> <exe-name> [gui-exe-src] [gui-exe-name]
   # the Linux binary just built when there is one (the help text is the same on Windows), else
   # the committed docs/reverseme.1. A stale committed COMMANDS.md fails the package.
   cp "$SRCTREE/docs/COMMANDS.md" "$dir/docs/COMMANDS.md"
-  if [ -x "$WORK/build-linux/rm" ]; then
-    "$WORK/build-linux/rm" help --markdown | cmp -s - "$SRCTREE/docs/COMMANDS.md" \
+  if [ -x "$WORK/build-linux/reverseme" ]; then
+    "$WORK/build-linux/reverseme" help --markdown | cmp -s - "$SRCTREE/docs/COMMANDS.md" \
       || die "docs/COMMANDS.md is stale: run \`build/reverseme help --markdown > docs/COMMANDS.md\` and commit"
-    "$WORK/build-linux/rm" help --man > "$dir/reverseme.1"
+    "$WORK/build-linux/reverseme" help --man > "$dir/reverseme.1"
   else
     cp "$SRCTREE/docs/reverseme.1" "$dir/reverseme.1"
   fi
@@ -330,7 +328,7 @@ for t in "${TARGETS[@]}"; do
     linux)
       build_linux
       gui="" ; build_gui_linux && gui="$WORK/gui-target-linux/release/reverseme-gui"
-      stage linux "$WORK/build-linux/rm" reverseme "$gui" reverseme-gui
+      stage linux "$WORK/build-linux/reverseme" reverseme "$gui" reverseme-gui
       check_linux_binary "$WORK/stage/reverseme-$VERSION-linux-x64/reverseme"
       [ -n "$gui" ] && check_gui_linux_binary "$WORK/stage/reverseme-$VERSION-linux-x64/reverseme-gui"
       ;;
@@ -340,7 +338,8 @@ for t in "${TARGETS[@]}"; do
       stage windows "$WORK/build-windows/reverseme.exe" reverseme.exe "$gui" reverseme-gui.exe
       check_windows_binary "$WORK/stage/reverseme-$VERSION-windows-x64/reverseme.exe"
       check_windows_binary "$WORK/stage/reverseme-$VERSION-windows-x64/reverseme_agent.dll"
-      [ -n "$gui" ] && check_windows_binary "$WORK/stage/reverseme-$VERSION-windows-x64/reverseme-gui.exe" 1
+      [ -n "$gui" ] && check_windows_binary "$WORK/stage/reverseme-$VERSION-windows-x64/reverseme-gui.exe" 1 \
+        && check_windows_binary "$WORK/stage/reverseme-$VERSION-windows-x64/reverseme-live.exe" 1
       ;;
     *) die "unknown target $t (linux|windows)";;
   esac

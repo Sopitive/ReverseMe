@@ -88,7 +88,7 @@ fn hex_body(ui: &mut Ui, h: &mut HexState, image_base: u64, acts: &mut Vec<Actio
         let idx_at = |p: egui::Pos2| -> Option<usize> {
             let row = (((p.y - origin.y) / rh).floor().max(0.0)) as usize;
             let cx = (p.x - origin.x) / cw;
-            let col = if cx >= asc_x0 - 0.5 { (cx - asc_x0).floor().max(0.0) as usize } else { (((cx - hex_x0 + 0.3) / 3.0).floor().max(0.0) as usize).min(15) };
+            let col = if cx >= asc_x0 - 0.5 { (cx - asc_x0).floor().max(0.0) as usize } else { crate::app::hexed::Geometry::at(cx - hex_x0 + crate::app::hexed::HEX_AT).0 };
             let i = row * 16 + col.min(15);
             (i < bytes.len()).then_some(i.min(bytes.len() - 1))
         };

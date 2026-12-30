@@ -98,6 +98,15 @@ impl Core {
         }
     }
 
+    pub fn open_beside(&mut self, rva: u64) {
+        let Screen::Main(l) = &mut self.screen else { return };
+        let Some(f) = l.md.containing(rva).map(|f| f.rva) else { return };
+        let (new, old) = (TabKind::Function(f), l.tabs.get(l.active).copied());
+        if !l.tabs.contains(&new) { l.tabs.push(new); }
+        if let Some(old) = old.filter(|o| *o != new) { l.beside = Some((new, old)); }
+        self.goto(rva);
+    }
+
     pub fn open_tab(&mut self, t: TabKind) {
         let Screen::Main(l) = &mut self.screen else { return };
         if let TabKind::Function(r) = t {
@@ -125,9 +134,16 @@ impl Core {
     }
 
     /// Start whatever the visible function tab needs and does not have yet.
+    /// Load what the functions on screen need: the active one, and those in view beside it.
     pub fn ensure_visible(&mut self) {
         let Screen::Main(l) = &mut self.screen else { return };
-        let Some(TabKind::Function(rva)) = l.tabs.get(l.active).copied() else { return };
+        let mut v: Vec<TabKind> = l.tabs.get(l.active).copied().into_iter().collect();
+        for t in &l.in_view { if !v.contains(t) && l.tabs.contains(t) { v.push(*t); } }
+        for t in v { if let TabKind::Function(r) = t { self.ensure_function(r); } }
+    }
+
+    fn ensure_function(&mut self, rva: u64) {
+        let Screen::Main(l) = &mut self.screen else { return };
         let md = l.md.clone();
         let names = l.names.clone();
         let module = md.name.clone();

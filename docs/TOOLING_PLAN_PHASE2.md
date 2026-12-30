@@ -409,8 +409,7 @@ that something is absent, use a verb that is exhaustive by construction — `gua
 
 ## STATUS — Round 5 (2026-09-22): the index becomes the graph; symbols for stripped builds; Jev
 
-Invoke the Linux binary as `build/reverseme` (symlink). It is literally named `rm`, and
-a permission checker reads `build/rm symbols …` as a delete.
+The Linux binary is `build/reverseme` (at the time a link to `build/rm`, its name until 0.2.20).
 
 ### Bugs fixed
 - **Tail calls were not call edges.** `ScanFnTraits` (the index) and `digestx::Analyzer`

@@ -28,7 +28,7 @@ const char* kSchema = "reverseme://schema/sql";
 std::string Upper(std::string s) { for (auto& c : s) c = (char)std::toupper((unsigned char)c); return s; }
 std::string Lower(std::string s) { for (auto& c : s) c = (char)std::tolower((unsigned char)c); return s; }
 
-// docs/*.md next to the executable (a source checkout: <repo>/build/rm -> <repo>/docs;
+// docs/*.md next to the executable (a source checkout: <repo>/build/reverseme -> <repo>/docs;
 // a release folder: <dir>/reverseme -> <dir>/docs). name (upper case) -> path.
 std::vector<std::pair<std::string, std::string>> DiskDocs(const Options& opt) {
     namespace fs = std::filesystem;

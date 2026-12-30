@@ -1,5 +1,6 @@
 //! reverseme-live: the Cheat Engine-style app for running processes (docs/plans/LIVE_APP.md). A separate program from
 //! reverseme-gui on purpose: running a target is not always wanted.
+#![cfg_attr(windows, windows_subsystem = "windows")]
 use reverseme_gui::live::{app::Live, view};
 
 struct LiveApp {

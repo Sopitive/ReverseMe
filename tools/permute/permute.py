@@ -17,7 +17,7 @@ compiled bytes, and an accepted one still goes through the grouped msvcbuild + b
 import argparse, hashlib, json, os, random, re, subprocess, sys, tempfile, concurrent.futures as cf
 import tree_sitter, tree_sitter_c
 
-RM = os.environ.get('RM_BIN') or os.path.expanduser('~/repos/reverseme/build/reverseme')   # a snapshot for long runs: a rebuild swaps build/rm under them
+RM = os.environ.get('RM_BIN') or os.path.expanduser('~/repos/reverseme/build/reverseme')   # a snapshot for long runs: a rebuild swaps build/reverseme under them
 PARSER = tree_sitter.Parser(tree_sitter.Language(tree_sitter_c.language()))
 TIER = {'exact': 4, 'exact_reloc': 3, 'regs_only': 2, 'differs': 1, 'compile-error': 0}
 

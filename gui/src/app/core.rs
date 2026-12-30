@@ -225,6 +225,10 @@ pub struct Loaded {
     pub list: FuncListState,
     pub tabs: Vec<TabKind>,
     pub active: usize,
+    /// Tabs that can be seen now: the front one of every group (ui/dock.rs).
+    pub in_view: Vec<TabKind>,
+    /// (new, active before): the layout is to put the first beside the second.
+    pub beside: Option<(TabKind, TabKind)>,
     pub fns: HashMap<u64, FnState>,
     pub history: History,
     pub current: Option<u64>,
@@ -352,6 +356,8 @@ pub struct Core {
     pub diff: Option<Box<super::diff::DiffState>>,
     /// The Compare view is on screen instead of the active module's panes.
     pub show_diff: bool,
+    /// The hex editor: any file, with or without a module open. On screen while `hexed.show`.
+    pub hexed: super::hexed::HexEd,
     /// Team menu: the team server connection and its sync (app/team.rs).
     pub team: super::team::TeamState,
 }

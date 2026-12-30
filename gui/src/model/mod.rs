@@ -13,6 +13,8 @@ pub mod disasm;
 pub mod filter;
 pub mod funcs;
 pub mod graph;
+pub mod hexdoc;
+pub mod hexlayout;
 pub mod history;
 pub mod insnjson;
 pub mod lex;

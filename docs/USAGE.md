@@ -31,7 +31,7 @@ output, compare against IDA/Ghidra — being written).
 
 | What | Where |
 |---|---|
-| Binary | `~/repos/reverseme/build/rm`. **Always invoke it as `build/reverseme`** (a symlink to `rm`): a command line starting `build/rm` is treated as a delete by the permission rules. |
+| Binary | `~/repos/reverseme/build/reverseme` (before 0.2.20 it was built as `build/rm`). |
 | Build | `cd ~/repos/reverseme && bash build.sh` (about 2 min). `RM_BUILD_DIR=<dir>` builds elsewhere, e.g. for a git worktree. |
 | Store | `~/repos/reverseme/.reverseme/` holds `annotations/` (names, tags), `cache/` (analysis index), `profile` and `dllpaths.txt` (where modules live). |
 | Logs | Each run prints `[ReverseMe] store: <path>  (why)` and `[ReverseMe] names: <module> sha … store=N project=N export=N` on **stderr**, so stdout and `--json` stay clean. **If you see `sub_`/`FUN_` where you expect names, read those two lines first.** |

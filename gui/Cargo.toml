@@ -41,6 +41,7 @@ rfd = "0.14"
 dirs = "6"
 png = "0.17"
 egui = "0.31"
+egui_dock = { version = "0.16", features = ["serde"] }
 egui_extras = { version = "0.31", default-features = false }
 roxmltree = "0.20"
 

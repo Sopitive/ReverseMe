@@ -339,4 +339,4 @@ to exercise the CLI and MCP. To include the desktop loader and parsers,
 build the GUI library and run the headless check.
 
     cargo build --release --manifest-path gui/Cargo.toml --lib --bin reverseme-gui
-    bash tests/arm_integration.sh build/rm --gui
+    bash tests/arm_integration.sh build/reverseme --gui

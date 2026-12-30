@@ -16,8 +16,8 @@ For MCC captures, open `UE4Minidump.dmp` in its original crash folder so the ana
 The activity model checks function names, protocol strings, and diagnostic messages against labeled examples. The report follows the unwound callers and shows the evidence for each inferred role. It uses the selected project’s annotations and verifies each module file before decompiling. A second model can use confirmed diagnoses from your project. Record a labeled case, then select the resulting JSONL under **Use known crash cases**. A match is reported as a previous diagnosis.
 
 ```sh
-python3 tools/crash/describe.py --rm ./build/rm --dump confirmed.dmp --label "Frame count was zero during startup" >> cases.jsonl
-python3 tools/crash/describe.py --rm ./build/rm --watch ./CrashDumps --modules ./bin --cases cases.jsonl --notify
+python3 tools/crash/describe.py --rm ./build/reverseme --dump confirmed.dmp --label "Frame count was zero during startup" >> cases.jsonl
+python3 tools/crash/describe.py --rm ./build/reverseme --watch ./CrashDumps --modules ./bin --cases cases.jsonl --notify
 ```
 
 ## Build

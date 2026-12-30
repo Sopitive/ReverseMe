@@ -12,7 +12,7 @@ pub struct Harness {
     pub ctx: egui::Context,
     pub core: Core,
     rx: Receiver<UiTask>,
-    mem: crate::ui::layout::UiMem,
+    pub mem: crate::ui::layout::UiMem,
     raster: Raster,
     size: (usize, usize),
     t0: Instant,

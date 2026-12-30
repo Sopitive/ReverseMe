@@ -52,6 +52,7 @@ impl Core {
             opening_bg: None,
             diff: None,
             show_diff: false,
+            hexed: Default::default(),
             team: Default::default(),
         };
         core.load_verbs();
@@ -82,6 +83,7 @@ impl Core {
     pub fn apply(&mut self, a: Action, ctx: &egui::Context) {
         match a {
             Action::Goto(r) => self.goto(r),
+            Action::OpenBeside(r) => self.open_beside(r),
             Action::GotoAddr(r) => self.goto(r),
             // The right panel's switch to Calls is UI-only state (ui::layout::UiMem), set by the
             // caller in layout.rs before this loop runs; here we just navigate like Goto.
@@ -178,6 +180,7 @@ impl Core {
             Action::CycleModule(d) => self.cycle_module(d),
             Action::CloseModuleNamed(n) => self.close_module_named(&n),
             Action::Diff(d) => self.diff_act(d),
+            Action::HexEd(h) => self.hex_act(h),
             Action::Recomp(a) => self.recomp_act(a),
             Action::SetMode(r, m) => {
                 if let Some(st) = self.loaded().and_then(|l| l.fns.get_mut(&r)) {
