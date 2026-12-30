@@ -1,0 +1,34 @@
+name: Wrong decompiled code
+description: The C that comes out does not do what the machine code does, or is hard to read
+labels: [bug, decompiler]
+body:
+  - type: textarea
+    id: asm
+    attributes:
+      label: The machine code
+      description: From `reverseme func <module> <function> --raw`. Only the part that matters is fine.
+      render: text
+    validations: { required: true }
+  - type: textarea
+    id: got
+    attributes:
+      label: What ReverseMe prints
+      render: c
+    validations: { required: true }
+  - type: textarea
+    id: want
+    attributes:
+      label: What it should say, and why
+    validations: { required: true }
+  - type: input
+    id: target
+    attributes:
+      label: Kind of program
+      placeholder: Windows x64 built with MSVC 2022, ELF ARM64 with clang...
+    validations: { required: true }
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: What `reverseme --version` prints
+    validations: { required: true }

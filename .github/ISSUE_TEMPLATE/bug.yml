@@ -1,0 +1,41 @@
+name: Bug
+description: Something crashes, hangs or gives a wrong result
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations: { required: true }
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to make it happen
+      description: The exact command, or the clicks in the app.
+    validations: { required: true }
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where
+      options: [Command line, Desktop app, Live (running processes / debugger), Import (IDA / Ghidra / PDB), Rebuild, Building from source, Other]
+    validations: { required: true }
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: What `reverseme --version` prints
+    validations: { required: true }
+  - type: input
+    id: os
+    attributes:
+      label: System
+      placeholder: Windows 11, Ubuntu 24.04, Wine 11...
+    validations: { required: true }
+  - type: textarea
+    id: log
+    attributes:
+      label: Output or crash text
+      render: text
+  - type: markdown
+    attributes:
+      value: Please do not attach programs you have no right to share. Its name and version, or a small sample you compiled yourself, is enough.

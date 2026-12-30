@@ -19,7 +19,8 @@ ReverseMe is free and open source. If it's useful to you, [donations on Patreon]
 
 ## Build
 
-You need clang with C++20 and, for the desktop app, a Rust toolchain. `build.sh` builds the bundled libraries too.
+You need clang with C++20 and, for the desktop app, a Rust toolchain. `build.sh` builds the libraries too, and
+downloads the Capstone source the first time.
 
     bash build.sh                              # build/reverseme
     cd gui && cargo build --release            # gui/target/release/reverseme-gui
@@ -65,6 +66,11 @@ An administrator can turn it off for a machine with `{"ai": false}` in `/etc/rev
 - [docs/ARM_MACHO.md](docs/ARM_MACHO.md): ARM, Mach-O and Swift
 - [docs/MCP.md](docs/MCP.md): use from a coding agent
 - [CONTRIBUTING.md](CONTRIBUTING.md): how the code is laid out, tests
+
+## Getting help
+
+Questions: [Discussions](https://github.com/Sopitive/ReverseMe/discussions). Bugs and feature requests:
+[Issues](https://github.com/Sopitive/ReverseMe/issues). Security problems: [SECURITY.md](SECURITY.md).
 
 ## Support
 

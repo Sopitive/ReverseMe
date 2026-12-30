@@ -45,6 +45,11 @@ else
     COMMON="$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
     [ -n "$COMMON" ] && VENDOR_CS="$(dirname "$COMMON")/vendor/capstone"
   fi
+  # a fresh clone has neither: fetch the pinned source
+  if [ ! -f "$VENDOR_CS/cs.c" ] && [ ! -f "$VENDOR_CS/libcapstone.a" ]; then
+    VENDOR_CS="$ROOT/vendor/capstone"
+    bash "$ROOT/tools/get-capstone.sh" "$VENDOR_CS"
+  fi
 fi
 
 # Local checkouts may have an x86-only archive. Use the release decoder set

@@ -1,0 +1,16 @@
+name: Feature request
+description: Something ReverseMe should be able to do
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: The task, and what gets in the way today.
+    validations: { required: true }
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help?
+      description: Does another tool do it well? Say which, and what you like about it.
+    validations: { required: true }
