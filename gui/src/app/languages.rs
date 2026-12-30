@@ -246,8 +246,13 @@ fn inspect(path: &Path, ext: &str, env: Option<&Env>, cancel: &Cancel) -> Result
                 break;
             }
             let mut file = archive.by_index(i).map_err(|e| e.to_string())?;
-            if !file.name().ends_with(".class") {
-                continue;
+            match file.name() {
+                Ok(n) if n.ends_with(".class") => {}
+                Ok(_) => continue,
+                Err(_) => {
+                    skipped += 1;
+                    continue;
+                }
             }
             let mut bytes = vec![];
             let max = ENTRY_LIMIT.min(budget);
@@ -474,6 +479,33 @@ mod tests {
         assert!(pyc(&h).is_err());
         assert!(class(&h, &mut Report::new("")).is_err());
     }
+}
+
+#[test]
+fn a_jar_lists_its_classes_and_counts_the_broken_ones() {
+    use std::io::Write;
+    // abstract class A { abstract void run(); }
+    let mut class: Vec<u8> = vec![0xCA, 0xFE, 0xBA, 0xBE, 0, 0, 0, 52, 0, 7];
+    let utf = |c: &mut Vec<u8>, s: &str| { c.extend([1, 0, s.len() as u8]); c.extend(s.as_bytes()); };
+    utf(&mut class, "A");
+    class.extend([7, 0, 1]);
+    utf(&mut class, "java/lang/Object");
+    class.extend([7, 0, 3]);
+    utf(&mut class, "run");
+    utf(&mut class, "()V");
+    class.extend([4, 0x20, 0, 2, 0, 4, 0, 0, 0, 0, 0, 1, 4, 0, 0, 5, 0, 6, 0, 0, 0, 0]);
+    let path = std::env::temp_dir().join(format!("rm-jar-{}.jar", std::process::id()));
+    let mut z = zip::ZipWriter::new(File::create(&path).unwrap());
+    for (name, data) in [("A.class", &class[..]), ("Broken.class", b"no class"), ("notes.txt", b"skipped quietly")] {
+        z.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+        z.write_all(data).unwrap();
+    }
+    z.finish().unwrap();
+    let r = inspect(&path, "jar", None, &Cancel::new());
+    let _ = std::fs::remove_file(&path);
+    let r = r.unwrap();
+    assert!(r.rows.iter().any(|s| s.contains("A.run")), "{:?}", r.rows);
+    assert!(r.title.contains("1 classes · 1 unreadable"), "{}", r.title);
 }
 
 #[test]
