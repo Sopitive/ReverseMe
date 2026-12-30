@@ -110,6 +110,7 @@ fn two_functions_side_by_side_and_the_clicked_one_is_active() {
 fn the_hex_editor_sits_beside_the_code_and_takes_the_keys_only_when_clicked() {
     let mut h = harness();
     let f = dirs::cache_dir().unwrap().join("reverseme-gui2").join("unit-tests").join("dock").join("x.bin");
+    std::fs::create_dir_all(f.parent().unwrap()).unwrap();
     std::fs::write(&f, (0..=255u8).collect::<Vec<_>>()).unwrap();
     h.do_actions(vec![Action::HexEd(crate::app::hexed::HexAct::Open(f))]);
     for _ in 0..2 { h.frame(); }
