@@ -23,6 +23,8 @@ pub struct Progress {
     pub matches: u64,
     pub behaves: u64,
     pub improved: u64,
+    /// Shown to do what the original does: these left the review queue.
+    pub settled: u64,
     /// Results put into the source so far, and those a hand edit kept out.
     pub applied: u64,
     pub skipped: u64,
@@ -43,10 +45,6 @@ impl Progress {
         }
         self.log.push_back(s);
     }
-    /// The most recent line (what to show on one row).
-    pub fn last(&self) -> Option<&String> {
-        self.log.back()
-    }
 }
 
 /// What autovar made of one function.
@@ -66,6 +64,8 @@ pub struct FixResult {
     pub applied: bool,
     /// The behaviour check of the result: ok / partial / differs / uncheckable ("" = not run).
     pub behavior: String,
+    /// ... and of the C it started from (a review queue search checks that first; "" = not run).
+    pub start_behavior: String,
     /// Similarity of the result to the original, 0..1.
     pub score: Option<f32>,
 }
@@ -83,9 +83,17 @@ impl FixResult {
     pub fn matched(&self) -> bool {
         self.best_verdict == "exact" || self.best_verdict == "exact_reloc"
     }
-    /// Fewer differing instructions than it started with.
+    /// It did not do what the original does (or could not be shown to), and now it does.
+    pub fn fixed(&self) -> bool {
+        self.behavior == "ok" && !self.start_behavior.is_empty() && self.start_behavior != "ok"
+    }
+    /// The C as it was already does what the original does: nothing to change, only the check's result to record.
+    pub fn already_right(&self) -> bool {
+        self.start_behavior == "ok" && self.error.is_empty()
+    }
+    /// Fewer differing instructions than it started with, or it now does what the original does.
     pub fn improved(&self) -> bool {
-        self.matched() || if self.quick {
+        self.matched() || self.fixed() || if self.quick {
             self.matching_bytes.is_some_and(|(before, after)| after > before)
         } else {
             self.best_edits < self.start_edits
@@ -104,6 +112,12 @@ impl FixResult {
         }
         if self.matched() {
             return format!("now byte-exact (was {} edits), {}s", self.start_edits, self.seconds);
+        }
+        if self.already_right() {
+            return format!("already behaves the same: nothing to change, {}s", self.seconds);
+        }
+        if self.fixed() {
+            return format!("now behaves the same, {}s", self.seconds);
         }
         if self.quick {
             if let Some((before, after)) = self.matching_bytes {
@@ -136,6 +150,8 @@ pub struct RunCfg {
     pub budget_s: u32,
     pub jobs: u32,
     pub quick: bool,
+    /// Only these functions (the review queue as the list shows it), each until one version behaves like the original.
+    pub review: Option<Vec<u64>>,
     /// The toolset the tree was last built with: a search under another compiler finds matches the build does not have.
     pub msvc_ver: String,
 }
@@ -156,6 +172,10 @@ impl Applier {
     }
     /// Apply one result. Ok(false): nothing to apply, or it is not safe to.
     fn apply(&mut self, rva: u64, name: &str, r: &mut FixResult) -> Result<bool, String> {
+        if r.already_right() {   // its row leaves the review queue as it is
+            self.pending.push(RowUpdate { va: self.base + rva, name: name.into(), orig: 0, check: r.as_recheck(), sim: r.score });
+            return Ok(false);
+        }
         if r.applied || !r.safe_to_apply() { return Ok(false); }
         let (Some(c), Some(src)) = (r.c_path.clone(), self.files.get(&rva)) else { return Ok(false) };
         let start = c.with_extension("start.c");
@@ -205,7 +225,7 @@ pub fn stream(env: &Env, mut cmd: Command, p: &Shared, cancel: &Cancel) -> Resul
     cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
-    let mut child = cmd.spawn().map_err(|e| format!("could not start it ({e}). Is python available?"))?;
+    let mut child = cmd.spawn().map_err(|e| format!("could not start {} ({e})", cmd.get_program().to_string_lossy()))?;
     let streams = [child.stdout.take().map(|s| Box::new(s) as Box<dyn std::io::Read + Send>), child.stderr.take().map(|s| Box::new(s) as Box<dyn std::io::Read + Send>)];
     let readers: Vec<_> = streams.into_iter().flatten().map(|s| {
         let p2 = p.clone();
@@ -246,6 +266,11 @@ pub fn run(env: &Env, python: &Path, script: &Path, cfg: &RunCfg, p: &Shared, ca
         cmd.arg("--rows").arg(rows).arg("--resume");
     }
     if cfg.quick { cmd.arg("--quick"); }
+    if let Some(queue) = &cfg.review {
+        let list = cfg.out_dir.join("review.txt");
+        std::fs::write(&list, queue.iter().map(|rva| format!("0x{:X}\n", cfg.base + rva)).collect::<String>()).map_err(|e| format!("cannot write {}: {e}", list.display()))?;
+        cmd.arg("--review").arg("--vas-file").arg(list);
+    }
     for rva in &cfg.targets {
         cmd.arg(format!("0x{:X}", cfg.base + rva));
     }
@@ -311,6 +336,7 @@ pub fn run(env: &Env, python: &Path, script: &Path, cfg: &RunCfg, p: &Shared, ca
                                     }
                                     Err(e) => { g.skipped += 1; g.push(e); }
                                 }
+                                g.settled += u64::from(result.matched() || result.fixed() || result.already_right());
                                 g.matches += u64::from(result.matched());
                                 g.improved += u64::from(result.improved() && !result.matched());
                                 g.behaves += u64::from(value["best"]["behavior"].as_str() == Some("ok"));
@@ -397,6 +423,7 @@ fn fix_result(out: &Path, path: PathBuf, rva: u64, value: &serde_json::Value, qu
         c_path,
         error: value["error"].as_str().unwrap_or_default().to_string(),
         applied,
+        start_behavior: start["behavior"].as_str().unwrap_or_default().to_string(),
         behavior: best["behavior"].as_str().unwrap_or_default().to_string(),
         score: best["score"].as_f64().map(|x| x as f32),
     }
@@ -596,7 +623,7 @@ pub fn record_rechecks(rows_json: &Path, updates: &[RowUpdate]) -> Result<(), St
         o.insert("recheck".into(), json!(r.verdict));
     }
     }
-    // one row per line, as bytecmp.py writes it: behavecmp (and --missing / --baseline) read rows.json line by line
+    // one row per line, as `bytecmp` writes it: behavecmp (and --missing / --baseline) read rows.json line by line
     let rows: Vec<String> = v.as_array().unwrap().iter().map(|x| serde_json::to_string(x).unwrap_or_default()).collect();
     let text = format!("[{}]\n", rows.join(",\n "));
     let tmp = rows_json.with_extension("json.tmp");
@@ -717,7 +744,7 @@ mod tests {
         st.data = crate::app::slot::Slot::Ready(RecompData { dir: tree.clone(), rows_path: None, equiv_label: None, rows: vec![row], grades: Default::default(), notes: vec![] });
         let shared: Shared = Default::default();
         shared.lock().unwrap().results.insert(0x1000, r0);
-        st.auto = Some(AutoRun { shared, cancel: Cancel::new(), rva: None, quick: true, library: false });
+        st.auto = Some(AutoRun { shared, cancel: Cancel::new(), rva: None, quick: true, review: false, library: false });
         st.take_auto_results();
         assert_eq!(st.data.ready().unwrap().rows[0].auto, crate::model::recomp::Auto::Exact);
         // a search that found nothing better, for a function that already holds an earlier result: its row stays where it is
@@ -727,6 +754,26 @@ mod tests {
         st.take_auto_results();
         assert_eq!(st.data.ready().unwrap().rows[0].auto, crate::model::recomp::Auto::Exact);
         let _ = std::fs::remove_dir_all(&tree);
+    }
+
+    /// A review queue result counts by what it does, not by its bytes: fixed ones go into the source, right ones leave the queue.
+    #[test]
+    fn review_results_count_by_behaviour() {
+        let dir = std::env::temp_dir().join(format!("rm-review-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("1800.c"), "int f(void)\n{\n}\n").unwrap();
+        let read = |start: &str, best: &str, after: u64| {
+            let v = serde_json::json!({"va": "0x1800", "start": {"verdict": "differs", "edits": 5, "matching_bytes": 50, "behavior": start}, "best": {"verdict": "differs", "edits": 9, "matching_bytes": after, "behavior": best}, "seconds": 3});
+            result_from_json(&dir, 0x1000, &v, true).unwrap().1
+        };
+        let fixed = read("differs", "ok", 40);   // fewer bytes match, but it now does the right thing
+        assert!(fixed.fixed() && fixed.improved() && fixed.safe_to_apply() && !fixed.already_right(), "{fixed:?}");
+        let right = read("ok", "ok", 50);
+        assert!(right.already_right() && !right.fixed() && !right.improved(), "{right:?}");
+        let still = read("differs", "differs", 40);
+        assert!(!still.fixed() && !still.improved() && !still.already_right(), "{still:?}");
+        assert!(!read("", "ok", 40).fixed(), "an ordinary search does not say what it started from");
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     /// Opt-in: a real quick run on a SCRATCH COPY of a recompile folder. RM_LIVE_TREE, RM_LIVE_MODULE, RM_BIN, RM_LIVE_SECS.
@@ -741,7 +788,7 @@ mod tests {
         let load = || crate::model::recomp::load(&tree, Some(&rows), base, &names).unwrap().rows;
         let env = Env { exe: PathBuf::from(std::env::var("RM_BIN").unwrap()), root: std::env::current_dir().unwrap().parent().unwrap().into(), annot: std::env::var_os("REVERSEME_ANNOT_DIR").map(PathBuf::from), timeout_secs: 600, extra: vec![] };
         let (py, script) = tooling(&crate::app::recomp_run::find_tools(&env.exe).unwrap()).unwrap();
-        let cfg = RunCfg { module: std::env::var("RM_LIVE_MODULE").unwrap(), tree: tree.clone(), out_dir: tree.join("autovar-quick"), base, targets: vec![], rows: Some(rows.clone()), record: Some(rows.clone()), budget_s: 60, jobs: 8, quick: true, msvc_ver: "14.16".into() };
+        let cfg = RunCfg { module: std::env::var("RM_LIVE_MODULE").unwrap(), tree: tree.clone(), out_dir: tree.join("autovar-quick"), base, targets: vec![], review: None, rows: Some(rows.clone()), record: Some(rows.clone()), budget_s: 60, jobs: 8, quick: true, msvc_ver: "14.16".into() };
         let shared: Shared = Default::default();
         let cancel = Cancel::new();
         let (s2, c2) = (shared.clone(), cancel.clone());
@@ -749,7 +796,7 @@ mod tests {
         use crate::app::recomp::{AutoRun, RecompData, RecompState};
         let mut st = RecompState::default();
         st.data = crate::app::slot::Slot::Ready(RecompData { dir: tree.clone(), rows_path: Some(rows.clone()), equiv_label: None, rows: load(), grades: Default::default(), notes: vec![] });
-        st.auto = Some(AutoRun { shared: shared.clone(), cancel: cancel.clone(), rva: None, quick: true, library: false });
+        st.auto = Some(AutoRun { shared: shared.clone(), cancel: cancel.clone(), rva: None, quick: true, review: false, library: false });
         let secs: u64 = std::env::var("RM_LIVE_SECS").ok().and_then(|s| s.parse().ok()).unwrap_or(60);
         let t0 = std::time::Instant::now();
         while t0.elapsed().as_secs() < secs && !t.is_finished() {

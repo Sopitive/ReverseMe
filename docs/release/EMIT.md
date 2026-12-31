@@ -402,7 +402,7 @@ blob needs it.
 ### Checking a hybrid: `reverseme bytesverify`
 
 `reverseme bytesverify <dir> <original.dll> <linked.dll> <link.map> [--map pieces.tsv]` (native; it replaces
-`tools/emit/bytesverify.py`, which needed Python with pefile and capstone) compares, for every code piece,
+`reverseme bytesverify`, which needed Python with pefile and capstone) compares, for every code piece,
 the linked image with the original after zeroing the fixed fields, then follows each fixed field in the linked
 image to the symbol the expression names (the `lld-link /MAP` address) and to the original target (an import
 slot must hold the same import), recursing into unwind data, tables and sibling pieces, checks the linked

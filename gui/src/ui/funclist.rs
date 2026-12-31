@@ -57,7 +57,7 @@ pub fn show(ui: &mut Ui, l: &mut Loaded, hide_library: &mut bool, focus: &mut bo
             super::widgets::section(ui, "Show");
             ui.horizontal_wrapped(|ui| {
                 let c = &mut l.list.chips;
-                let mut chip = |ui: &mut Ui, v: &mut bool, t: &str, tip: &str| {
+                let chip = |ui: &mut Ui, v: &mut bool, t: &str, tip: &str| {
                     if super::widgets::chip(ui, *v, t, None).on_hover_text(tip).clicked() { *v = !*v; true } else { false }
                 };
                 changed |= chip(ui, &mut c.named, "Named", "Only functions that have a real name");

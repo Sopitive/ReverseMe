@@ -268,7 +268,7 @@ fn open_messages_leave_the_recompile_page_usable() {
         st.view = crate::model::recomp::View::All;
         st.dirty = true;
         st.run = Some((std::sync::Arc::new(std::sync::Mutex::new(run)), Default::default()));
-        st.auto = Some(AutoRun { shared: std::sync::Arc::new(std::sync::Mutex::new(auto)), cancel: Default::default(), rva: None, quick: true, library: false });
+        st.auto = Some(AutoRun { shared: std::sync::Arc::new(std::sync::Mutex::new(auto)), cancel: Default::default(), rva: None, quick: true, review: false, library: false });
         for _ in 0..3 { h.frame(); }
         shot(&mut h, &format!("recomp-messages-{}-{ended}", size.1));
         // over the page's own margin of cards and tiles: the wheel moves the page

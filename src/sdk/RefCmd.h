@@ -5,8 +5,6 @@
 
 namespace sdkverb {
 
-inline int TierRank(const std::string& t) { return t == "reflection" ? 0 : t == "from" ? 1 : t == "T3" ? 2 : t == "T1" ? 3 : t == "T2" ? 4 : t == "T5" ? 5 : t == "T4" ? 6 : 7; }
-
 struct RefReport { std::string refDir, lib, version, toolset, opt; size_t xAgree = 0, xDisagree = 0, xNone = 0; std::vector<std::string> xBad; size_t refFns = 0, pinned = 0, chain = 0, inconsistent = 0, anchorDisagree = 0; bool have = false; std::map<char, size_t> perRaw; std::map<std::string, size_t> tierCounts; };
 
 // runs the tiers; returns the proposals (unsorted, unfiltered)

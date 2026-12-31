@@ -85,7 +85,6 @@ struct Symbolizer {
         if (!ok) err = "no procedures or code publics in the PDB";
         return ok;
     }
-    bool guidMatches(const uint8_t guid[16]) const { return pdb.hasGuid && memcmp(pdb.pdbGuid, guid, 16) == 0; }
 
     // Frames for one rva, innermost first. Empty when nothing covers it. For a return address pass rva-1.
     std::vector<SymFrame> lookup(uint32_t rva) {

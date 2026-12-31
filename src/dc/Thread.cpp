@@ -102,7 +102,7 @@ void ThreadFlagBranches(Function& fn) {
             }
             for (auto& s : P.succ) {
                 if (s != (int)bi) continue;
-                Block c; c.start = fn.b[bi].start; c.end = fn.b[bi].end; c.t = fn.b[bi].t; c.succ = fn.b[bi].succ;
+                Block c; c.start = fn.b[bi].start; c.end = fn.b[bi].end; c.t = fn.b[bi].t; c.succ = fn.b[bi].succ; c.tryMask = fn.b[bi].tryMask;
                 fn.b.push_back(c);
                 s = (int)fn.b.size() - 1;
             }

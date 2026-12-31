@@ -256,15 +256,15 @@ fn group_by_library_clusters_the_main_list_and_collapsing_hides_only_its_rows() 
 /// Recompile > Library source: a copy given for a library is what the match is told, and it survives closing the window.
 #[test]
 fn library_sources_are_chosen_per_library() {
-    use crate::app::libsrc::{match_args, LibWin};
+    use crate::app::libsrc::{match_args, Fetched, LibWin};
     let mut h = harness();
     let module = h.core.loaded().unwrap().md.name.clone();
     let run = |sdk: &str, members: u64, version: &str| crate::app::extra::SdkRun { sdk: sdk.into(), kind: "sdk".into(), members, bytes: 500, runs: vec![], verdict: "embedded".into(), seeds: 3, version: version.into(), version_evidence: String::new(), version_ref_dir: String::new() };
-    h.core.loaded().unwrap().extra.sdk.runs = Slot::Ready(vec![run("openssl", 9290, "1.0.2j (confirmed)"), run("havok", 3051, "unknown"), run("fmod", 1865, "unknown")]);
+    h.core.loaded().unwrap().extra.sdk.runs = Slot::Ready(vec![run("openssl", 9290, "1.0.2j (confirmed)"), run("havok", 3051, "unknown"), run("fmod", 1865, "unknown"), run("freetype", 400, "unknown"), run("msvc-crt", 178, "unknown")]);
     let dir = std::env::temp_dir().to_string_lossy().into_owned();
     h.core.settings.library_sources = vec![crate::settings::LibSource { module: "another.dll".into(), lib: "havok".into(), path: dir.clone(), flags: "/O2 /GS-".into(), off: false }];
-    h.core.dialogs.library_sources = Some(LibWin { published: vec![("openssl".into(), "1.0.2".into())], add: String::new() });
-    for _ in 0..3 { h.frame(); }
+    h.core.dialogs.library_sources = Some(LibWin { fetched: Some(vec![Fetched { lib: "openssl".into(), title: "OpenSSL".into(), version: "1.0.2j".into(), ..Default::default() }, Fetched { lib: "flac".into(), title: "libFLAC".into(), ..Default::default() }]), origins: std::sync::Arc::new(crate::app::libsrc::origins(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("tools"))), ..Default::default() });
+    for _ in 0..4 { h.frame(); std::thread::sleep(std::time::Duration::from_millis(60)); }   // the window takes clicks once it has finished opening
     if let Some(d) = std::env::var_os("RM_SHOT_DIR") { h.shot(std::path::Path::new(&d), "library-source"); }
     assert!(h.core.dialogs.library_sources.is_some());
     assert!(match_args(&h.core.settings.library_sources, &module).is_empty(), "nothing is written down before a match");

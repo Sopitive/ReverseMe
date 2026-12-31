@@ -52,7 +52,6 @@ enum class FK : uint8_t {   // Flags kinds (what produced the flags)
 };
 
 enum CondCode : uint8_t { CC_O, CC_NO, CC_B, CC_AE, CC_E, CC_NE, CC_BE, CC_A, CC_S, CC_NS, CC_P, CC_NP, CC_L, CC_GE, CC_LE, CC_G };
-inline CondCode NegateCC(CondCode c) { return (CondCode)(c ^ 1); }
 
 // Type hints carried on expressions/variables. Width is separate (size).
 enum class Ty : uint8_t { Unk, Int, SInt, UInt, Bool, Ptr, Float, Vec, Char };
@@ -204,6 +203,17 @@ struct Block {
     Term t;
     std::vector<int> succ, pred;
     bool dead = false;
+    uint64_t tryMask = 0;          // TryCatch.cpp: bit t = inside the try block fn.tries[t]
+};
+
+// A C++ try block (TryCatch.cpp): its code by the IP-to-state map, and its catch blocks (separate functions in the image).
+struct TryRegion {
+    struct Catch { uint32_t funclet = 0, end = 0, type = 0 /* TypeDescriptor, 0 = `...` */, adj = 0; int64_t obj = 0; int block = -1; std::string decl = "..."; bool byValue = false; };
+    int lo = 0, hi = 0;                                   // states
+    std::vector<std::pair<uint32_t, uint32_t>> ranges;    // rva
+    std::vector<Catch> catches;
+    std::vector<std::pair<uint32_t, uint32_t>> after;     // code after the try statement whose calls the map still counts in: cl knew they do not throw
+    bool has(uint32_t rva) const;
 };
 
 struct ParamInfo { int slot = 0; bool isFloat = false; uint8_t size = 8; int var = -1; Ty ty = Ty::Unk;
@@ -264,11 +274,17 @@ struct Function {
     int hvaReg = 0;                                    // ... its rows start at xmm<hvaReg>
     std::map<int, int> hvaRowVar;                      // its rows: live-in xmm var -> row (0 = the parameter's own var)
     bool computedRet = false;    // InferSignature: rax at a return is computed here only to be returned (a void source would not compute it)
+    bool retIntByCallers = false;    // RetUse.h onlyIntAtOnce: rax is the result, whatever the body left in xmm0
+    bool retFltAtOnce = false;       // RetUse.h fltAtOnce: xmm0 is the result, also where it looks like a copy temporary
     bool retFloatByCallers = false;                    // RetUse.h: callers read xmm0 but never rax -> the return is a float (int/float tiebreak, even in readable mode; never voids an int return)
     uint8_t retSize = 0; bool retFloat = false; Ty retTy = Ty::Unk;
     bool noReturn = false;
     std::set<int> topTested;             // UnrotateLoops: headers of loops the original compiled from a top-tested `for (;;)` (printed so)
     struct EhObj { int64_t off; uint32_t dtor; std::string body; bool scoped = false; uint64_t ctorIp = 0, dtorIp = 0; std::vector<uint64_t> siteIps; };   // body: the destructor's own statement over `this` when /Ob1 inlined it (else D is called)
+    std::vector<TryRegion> tries;        // TryCatch.cpp: its C++ try blocks (compilable output)
+    std::string tryWhy;                  // ... why they are not in the C
+    std::set<uint64_t> quiet;                              // with tries: the calls that cannot throw (either side of a try block's edge is the same to them)
+    std::vector<std::pair<int64_t, int64_t>> trySlots;   // frame bytes written in a try block and read outside it
     std::vector<EhObj> ehObjs;           // EhObjects.cpp: frame objects with a destructor (C++ EH tables), printed as C++ objects
     int64_t ehUnwindHelp = INT64_MIN;    // EhObjects.cpp: the FuncInfo unwind-help slot (`mov [rsp+X], -2`; MSVC writes its own for C++ objects)
     bool foldTailReturn = false;         // printing: a user-declared void return (EmitSig.cpp UserVoidFix) -> `if (c) return; REST` prints as `if (!c) { REST }`
@@ -281,6 +297,7 @@ struct Function {
     std::vector<std::string> notes;
     size_t ninsns = 0;                   // instructions lifted into live blocks
     size_t ndecoded = 0;                 // instructions decoded
+    bool noSaves = false;   // the convention has no callee-saved registers but the frame pointer (Go): a store of another unwritten register is no save
     uint32_t extentEnd = 0;
     // Lift facts for the semantic checker (Sem.cpp): the decoded instruction
     // ranges of the live blocks and the call sites the lifter treats as noreturn.

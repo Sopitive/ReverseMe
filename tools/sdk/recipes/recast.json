@@ -1,0 +1,41 @@
+{
+ "name": "recast",
+ "title": "Recast / Detour",
+ "profile": "recast-detour",
+ "present": "rcBuildCompactHeightfield: |rcBuildPolyMesh: |buildRegionsMonotone: ",
+ "try": [
+  "1.5.0",
+  "1.5.1",
+  "1.6.0"
+ ],
+ "url_template": [
+  "https://github.com/recastnavigation/recastnavigation/archive/refs/tags/{version}.tar.gz",
+  "https://github.com/recastnavigation/recastnavigation/archive/refs/tags/v{version}.tar.gz"
+ ],
+ "versions": {},
+ "sources": [
+  "Recast/Source/*.cpp",
+  "Detour/Source/*.cpp",
+  "DetourCrowd/Source/*.cpp",
+  "DetourTileCache/Source/*.cpp"
+ ],
+ "includes": [
+  "Recast/Include",
+  "Detour/Include",
+  "DetourCrowd/Include",
+  "DetourTileCache/Include"
+ ],
+ "defines": [
+  "_CRT_SECURE_NO_WARNINGS",
+  "_CRT_NONSTDC_NO_WARNINGS",
+  "NDEBUG"
+ ],
+ "cflags": [
+  "/Gy",
+  "/EHsc"
+ ],
+ "link_libs": [
+  "libvcruntime.lib",
+  "kernel32.lib"
+ ]
+}

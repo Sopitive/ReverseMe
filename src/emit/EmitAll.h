@@ -52,7 +52,7 @@ int RunRebuildVerb(const std::string& module, const std::string& dll, int argc, 
 int RunTodoVerb(int argc, char** argv);                                    // `reverseme todo` (EmitWork.cpp): what to fix next
 bool WriteVsProject(const std::filesystem::path& dir, std::string& report);   // <stem>.sln / .vcxproj / rm.props / compile_commands.json (EmitProject.cpp)
 int RunProjectVerb(int argc, char** argv);   // `reverseme project <emit dir>`
-// EmitVerify.cpp: the rebuild / hybrid checks without Python (were tools/emit/relocverify.py, initcmp.py, bytesverify.py)
+// EmitVerify.cpp: the rebuild / hybrid checks without Python
 int RunRelocVerifyVerb(int argc, char** argv);   // `reverseme relocverify <orig> <tree> <rebuilt> <lld map>`
 int RunInitCmpVerb(int argc, char** argv);       // `reverseme initcmp <orig> <tree> <lld map> <orig.dump> <rebuilt.dump>`
 int RunBytesVerifyVerb(int argc, char** argv);   // `reverseme bytesverify <emit dir> <orig> <linked> <map>`

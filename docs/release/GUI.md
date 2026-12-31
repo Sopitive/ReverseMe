@@ -400,13 +400,21 @@ likely wins first. A better version goes into `src/` as soon as it is found, onc
 behaves the same, and the tiles and the list move with it. The version it replaced stays in `edits/`. A function you edit
 while it runs is left as you wrote it. *Cancel* keeps what was found.
 
+*Super quick: review queue only* skips everything that is already right. It takes the functions in the review queue, checks each
+one again first, and searches it only until a version behaves the same as the original, even if fewer of its bytes match.
+
 **Library source**: much of a program can be libraries whose real source exists. *Library source...* lists the libraries found
 in the module. *Match* compiles their source with the compilers the original was built with (its Rich header names them),
 tries the usual flags on a sample, builds the rest with the best, and looks for every function in the module. One counts as
 byte-exact when every byte outside its relocated addresses is the same and what it calls agrees with the other matches; its
 details then name the library, file and function. Where several functions of a library have the very same code, all are named.
 
-* *Published source* is downloaded from the project's own site (now: OpenSSL 1.0.2; needs `perl` and `make`).
+* *Published source* is downloaded from the project's own site, for 56 libraries and versions: OpenSSL (needs `perl`; 1.0.2 also
+  `make`), zlib, zstd, LZ4, libpng, libjpeg-turbo, libcurl, SQLite, Lua, SDL2 and SDL3, Dear ImGui, FreeType, HarfBuzz, Bullet,
+  Opus, FLAC, Vorbis, protobuf, mbedTLS and others (`tools/sdk/recipes` has one file for each). The program's own version text
+  says which release; where it has none (OpenSSL, Ogg, Vorbis), releases are compiled until the best fitting one is found.
+* Any other library shows where its source is: a link for an open one (download the version the program uses and choose its
+  folder), the `.lib` that comes with Visual C++ for the C and C++ runtime, or that it is commercial.
 * **Your own copy**, for a library that is not public or a version you have: *Choose folder...* takes a folder with source,
   `.lib` / `.obj` files or both, *Choose .lib...* one built library. Built files are used as they are, so they need no
   compiler. For source, the include folders are worked out; give `/D`, `/I` or other cl flags if it needs them. x64 code
@@ -415,8 +423,10 @@ details then name the library, file and function. Where several functions of a l
 
 A match says what a function is and that its source gives the same bytes. The rebuilt DLL still compiles the decompiled C for
 it. The results are in `library/matches.jsonl`. From a terminal:
-`python3 tools/libmatch/libmatch.py --module <image> --tree <results folder> --own havok=<folder>`.
-A program from 2015-2017 may need Visual Studio 2015's compiler: `tools/msvc/get_vs2015.sh` installs it on Linux.
+`reverseme sdk match <image> --tree <results folder> --own havok=<folder>`.
+A library matches best with the very compiler build it was made with. *Match* says which one is missing;
+`tools/msvc/get_exact_cl.sh` installs it on Linux (`31104 14.31` for a Visual Studio 2022 one), `tools/msvc/get_vs2015.sh`
+Visual Studio 2015's.
 
 **Folder and project**: *Open folder* opens the results folder in the file manager; *Make project* writes a Visual Studio
 solution for it (`reverseme project`: the same build as its Makefile, plus `compile_commands.json` for clangd editors) and

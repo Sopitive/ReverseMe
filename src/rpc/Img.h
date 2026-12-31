@@ -20,7 +20,6 @@ struct Img {
     // file-backed bytes at rva (n bytes), or nullptr when any of them lies outside a section's raw data
     const uint8_t* at(uint64_t rva, size_t n = 1) const;
     bool va2rva(uint64_t va, uint32_t& rva) const;               // false unless va lies inside the image
-    bool ok32(uint64_t rva) const { return at(rva, 4) != nullptr; }
     uint8_t u8(uint64_t rva) const { const uint8_t* p = at(rva, 1); return p ? *p : 0; }
     uint16_t u16(uint64_t rva) const { const uint8_t* p = at(rva, 2); return p ? wa::R16(p) : 0; }
     uint32_t u32(uint64_t rva) const { const uint8_t* p = at(rva, 4); return p ? wa::R32(p) : 0; }

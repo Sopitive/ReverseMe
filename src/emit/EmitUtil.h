@@ -47,6 +47,7 @@ struct Options {
     bool msvc = false;               // --target msvc: MSVC prelude and text (EmitMsvc.cpp); default clang
     uint64_t tlsIndex = 0;           // --tls-index-global <rva|va>: the global holding the thread index (--target msvc)
     bool link = false;               // --link: C text fixes for miscompiles that crash a linked DLL (EmitModel.cpp, LinkFixText)
+    bool shareInlined = true;        // pasted-in copies of a helper become calls of one definition (EmitInlined.h); --no-share-inlined: only labelled
     std::string flagsMap;            // --flags-map <csv>: start,end,flags per address region (manifest `opt`, Makefile)
     // --bytes*: functions kept as original machine code (EmitBytes.h)
     std::vector<std::string> bytesList, bytesEquiv, bytesLedger;
@@ -131,6 +132,7 @@ inline bool ParseOptions(int argc, char** argv, Options& o, bool decompile) {
         else if (a == "--bytes-from-equiv") { o.bytesOn = true; o.bytesEquiv.push_back(next()); }
         else if (a == "--bytes-ledger") { o.bytesOn = true; o.bytesLedger.push_back(next()); }
         else if (a == "--bytes-primitives") { o.bytesPrimitives = next(); o.bytesOn = true; }
+        else if (a == "--no-share-inlined") o.shareInlined = false;
         else if (a == "--no-bytes-primitives") o.noBytesPrimitives = true;
         else if (a == "--bytes-class") o.bytesClass = next();
         else if (a == "--bytes-eh") { o.bytesEh = next(); o.bytesOn = true; if (o.bytesEh != "none" && o.bytesEh != "catch" && o.bytesEh != "all") { fprintf(stderr, "[ERROR] --bytes-eh %s: expected catch, all or none\n", o.bytesEh.c_str()); return false; } }

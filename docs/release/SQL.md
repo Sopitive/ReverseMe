@@ -199,7 +199,7 @@ reverseme sql mylib.dll "SELECT s.func, s.start_rva, s.end_rva FROM inline_sites
 
 `inline_sites` holds what `reverseme inlines <m> --all` prints: one row per region of a function that repeats a small function of
 the module (`kind = 'function'`) or a region repeated across the module with no function of its own (`kind = 'repeated'`; `template` is a
-function holding the first copy, `template_start` that copy). `conf` is 2 / 1 / 0 (about 80% / 74% / below 60% right against a PDB's inline
+function holding the first copy, `template_start` that copy). `conf` is 2 / 1 / 0 (about 80-95% / 65-90% / below 60% right against a PDB's inline
 records, less on game code), `template_callers` the template's direct callers plus code that takes its address (0 caps conf at 0).
 Schema version 4 added the table. The scan costs 2 to 8 s on a 2 to 5 million instruction module and survives a rebuild.
 See DECOMPILER.md "Inlined functions".

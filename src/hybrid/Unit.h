@@ -1,6 +1,6 @@
 #pragma once
-// hybrid/Unit.h -- the data model the planner fills and the builder applies. Ports tools/hybrid/rmh/
-// unit.py and areas.py (plain holders; the logic lives in Plan/Build) plus classify.py's Facts.
+// hybrid/Unit.h -- the data model the planner fills and the builder applies.
+// Plain holders; the logic lives in Plan / Build.
 #include "AsmParse.h"
 #include <cstdint>
 #include <map>

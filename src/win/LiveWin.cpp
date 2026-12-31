@@ -43,13 +43,6 @@ std::string WideToUtf8(const wchar_t* w) {
     WideCharToMultiByte(CP_UTF8, 0, w, -1, out.data(), len, nullptr, nullptr);
     return out;
 }
-std::wstring Utf8ToWide(const std::string& s) {
-    if (s.empty()) return {};
-    int len = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), nullptr, 0);
-    std::wstring w(len, L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), w.data(), len);
-    return w;
-}
 
 std::string ExeDir() {
     wchar_t path[MAX_PATH]{};

@@ -13,6 +13,7 @@
 #include <unordered_map>
 #include <cstring>
 #include <cctype>
+#include <mutex>
 
 namespace dc {
 
@@ -956,7 +957,13 @@ const ImportProto* LookupImportProto(const std::string& name) {
     size_t o = n.find(".dll_Ord");   // an import by ordinal: the DLL name is not case-sensitive
     if (o != std::string::npos) for (size_t i = 0; i < o; ++i) n[i] = (char)tolower((unsigned char)n[i]);
     auto it = t.m.find(n);
-    return it == t.m.end() ? nullptr : &it->second;
+    if (it != t.m.end()) return &it->second;
+    if (n.empty() || n[0] != '?') return nullptr;
+    static std::mutex mu; static std::unordered_map<std::string, std::pair<bool, ImportProto>> cxx;   // node-stable
+    std::lock_guard<std::mutex> lk(mu);
+    auto j = cxx.find(n);
+    if (j == cxx.end()) { ImportProto ip; bool ok = MangledProto(n, ip); j = cxx.emplace(n, std::make_pair(ok, ip)).first; }
+    return j->second.first ? &j->second.second : nullptr;
 }
 
 int ImportLetterSize(char c) {
@@ -1004,8 +1011,22 @@ std::string ImportRetCType(const std::string& name) {
     }
 }
 
+std::string ImportFloatParams(const std::string& name) {
+    const ImportProto* ip = LookupImportProto(name);
+    if (!ip || ip->variadic || ip->params.find_first_of("fd") == std::string::npos) return "";
+    std::string s = "(";
+    int n = 0;
+    for (char c : ip->params) {
+        if (n++) s += ", ";
+        s += c == 'f' ? "float a" : c == 'd' ? "double a" : c == 'p' || c == 's' || c == 'w' ? "void *a" : "__int64 a";
+        s += std::to_string(n);
+    }
+    return s + ")";
+}
+
 } // namespace dc
 
 namespace dcbridge {
+std::string ImportFloatParams(const std::string& name) { return dc::ImportFloatParams(name); }
 std::string ImportRetCType(const std::string& name) { return dc::ImportRetCType(name); }
 }

@@ -99,9 +99,6 @@ struct Module {
         auto it = tables.upper_bound(r); if (it == tables.begin()) return nullptr; --it;
         const Table& t = it->second; if (r >= t.rva + 8 * t.n || ((r - t.rva) & 7)) return nullptr;
         idx = (r - t.rva) / 8; return &t; }
-    std::string vtLabel(uint32_t vt) const {
-        auto it = vtClass.find(vt); if (it != vtClass.end()) return it->second;
-        char b[32]; snprintf(b, sizeof b, "vtbl_%llX", (unsigned long long)(base + vt)); return b; }
 
     void Build(const std::vector<uint8_t>& im, const std::vector<ExSec>& ss, uint64_t imageBase, std::vector<uint32_t> starts);
 };

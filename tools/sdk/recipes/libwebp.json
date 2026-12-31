@@ -1,0 +1,61 @@
+{
+ "name": "libwebp",
+ "title": "WebP",
+ "profile": "image-codecs",
+ "present": "Premature end-of-partition0 encountered|Could not decode alpha data|Incorrect keyframe parameters",
+ "try": [
+  "0.4.0",
+  "0.4.1",
+  "0.4.2",
+  "0.4.3",
+  "0.4.4",
+  "0.5.0",
+  "0.5.1",
+  "0.5.2",
+  "0.6.0",
+  "0.6.1",
+  "1.0.0",
+  "1.0.1",
+  "1.0.2",
+  "1.0.3",
+  "1.1.0",
+  "1.2.0",
+  "1.2.1",
+  "1.2.2",
+  "1.2.3",
+  "1.2.4",
+  "1.3.0",
+  "1.3.1",
+  "1.3.2",
+  "1.4.0",
+  "1.5.0",
+  "1.6.0"
+ ],
+ "url_template": "https://github.com/webmproject/libwebp/archive/refs/tags/v{version}.tar.gz",
+ "versions": {},
+ "sources": [
+  "src/dec/*.c",
+  "src/demux/*.c",
+  "src/dsp/*.c",
+  "src/enc/*.c",
+  "src/mux/*.c",
+  "src/utils/*.c",
+  "sharpyuv/*.c"
+ ],
+ "includes": [
+  ".",
+  "src"
+ ],
+ "defines": [
+  "_CRT_SECURE_NO_WARNINGS",
+  "_CRT_NONSTDC_NO_WARNINGS",
+  "NDEBUG"
+ ],
+ "cflags": [
+  "/Gy"
+ ],
+ "link_libs": [
+  "libvcruntime.lib",
+  "kernel32.lib"
+ ]
+}

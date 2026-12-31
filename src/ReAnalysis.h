@@ -270,7 +270,7 @@ bool Scan(const std::string& moduleName, std::vector<EnumTable>& out, std::strin
 namespace NativeDecompile {
 bool Decompile(const std::string& moduleName, uint64_t rva, uint32_t maxBytes,
                const std::string& dllOverride, bool pseudo, bool clean, bool pretty,
-               bool withContext, bool noBridge, std::string& out);
+               std::string& out);
 }
 
 // ---- crash-dump analysis (GLOBAL symbols in the lib, not NativeAnalyze) -----

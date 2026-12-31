@@ -260,6 +260,24 @@ reverseme sdk names haloreach.dll openssl --ref REF --holdout 1.0 # hide every n
 reverseme sdk names haloreach.dll openssl --ref REF --cross reach_tag_test.exe   # same library, other build: how often do the two names agree
 ```
 
+### Matching functions against a library's own source (`sdk match`)
+
+```
+reverseme sdk match <image> --list [--json]                  # which libraries with public source are in it, and which release
+reverseme sdk match <image> --tree <emit dir> [-j N] [--only RECIPE] [--skip LIB]
+reverseme sdk match <image> --tree <emit dir> --own havok=<folder> [--flags havok="/O2 /GS-"]
+```
+
+For every recipe that recognises the image, the release its version string names is downloaded and compiled with the toolset and
+options that make a sample of functions agree; then every function of the image is compared with the compiled ones, relocated
+fields aside. The result is `<emit dir>/library/matches.jsonl`, one row per function: address, library, version, source file,
+symbol, and whether the bytes are identical. The desktop app reads the same file ("Match library source"). A library whose
+release is not known from a string is tried release by release.
+
+`--own NAME=PATH` uses a copy you have (a source folder, a `.lib` or an `.obj`) for a library that is not published.
+`--no-public` leaves the published ones out. `--list` works on any file; matching needs an x64 image. Building needs the
+MSVC tools `sdk refbuild` uses, and downloads the published source; nothing about the image is sent anywhere.
+
 ### Reference builds (`sdk refbuild`)
 
 `sdk refbuild <lib> [--version V] [--toolset 14.16|14.29|clang] [--opt O2] [--ltcg] [--flags "..."] [--out DIR] [--src DIR] [--recipe FILE] [-j N]`

@@ -71,8 +71,8 @@ void ConvertStackSlots(Function& fn, const SummaryFn& sum, bool preserveHome) {
                 if (s.k != SK::Store || !s.addr || s.addr->op != Op::StackAddr || !s.val || s.val->op != Op::Var) continue;
                 int v = (int)s.val->k; if (fn.vars[v].version != -1) continue;
                 const Loc& l = fn.locs[fn.vars[v].loc];
-                bool cs = (l.kind == LocKind::Reg && (l.idx == RBX || l.idx == RBP || l.idx == RSI || l.idx == RDI || l.idx >= R12)) ||
-                          (l.kind == LocKind::Xmm && l.idx >= 6);
+                bool cs = fn.noSaves ? l.kind == LocKind::Reg && l.idx == RBP : (l.kind == LocKind::Reg && (l.idx == RBX || l.idx == RBP || l.idx == RSI || l.idx == RDI || l.idx >= R12)) ||
+                          (l.kind == LocKind::Xmm && l.idx >= 6 && l.idx < 16);
                 auto fw = firstWrite.find(fn.vars[v].loc);
                 if (cs && (fw == firstWrite.end() || fw->second > s.ip)) saveOffs.insert((int64_t)s.addr->k);
             }
@@ -185,6 +185,39 @@ void ConvertStackSlots(Function& fn, const SummaryFn& sum, bool preserveHome) {
         for (const Access& a : acc) if (a.off != w.off && a.off < w.off + w.size && w.off < a.off + a.size) { clash = true; break; }
         if (!clash) acc.push_back(w);
     }
+    // A frame address indexed by a register that counts down (`mov [rsp+rax+23h], cl; sub rax, r12`): the array lies below it too.
+    // The bytes there that the code only ever loads are its elements (sub_1802AEE44 tested three of four flags as never-written locals).
+    std::set<int64_t> countedDown;
+    {
+        std::set<int> down;   // registers stepped down somewhere
+        for (auto& B : fn.b) if (!B.dead) for (auto& s : B.st) {
+            if (s.k != SK::Assign || s.dst < 0 || !s.val || s.val->a.size() != 2 || s.val->a[0]->op != Op::Var) continue;
+            const int l = fn.vars[(int)s.val->a[0]->k].loc, dl = fn.vars[s.dst].loc;
+            if (dl != l && fn.locs[dl].kind != LocKind::Tmp) continue;   // (`sub rax, r12` is lifted through a temporary)
+            if (s.val->op == Op::Sub || (s.val->op == Op::Add && s.val->a[1]->op == Op::Const && (int64_t)s.val->a[1]->k < 0)) down.insert(l);
+        }
+        std::function<void(const EP&, std::vector<int64_t>&, bool&)> terms = [&](const EP& e, std::vector<int64_t>& bases, bool& dn) {
+            if (e->op == Op::StackAddr) bases.push_back((int64_t)e->k);
+            else if (e->op == Op::Var) dn = dn || down.count(fn.vars[(int)e->k].loc);
+            else if (e->op == Op::Add) for (auto& k : e->a) terms(k, bases, dn);
+        };
+        auto addr = [&](const EP& a) { if (!a || a->op != Op::Add) return; std::vector<int64_t> bases; bool dn = false; terms(a, bases, dn); if (dn) countedDown.insert(bases.begin(), bases.end()); };
+        std::function<void(const EP&)> loads = [&](const EP& e) { if (!e) return; if (e->op == Op::Load && !e->a.empty()) addr(e->a[0]); for (auto& k : e->a) loads(k); };
+        for (auto& B : fn.b) if (!B.dead) { for (auto& s : B.st) { if (s.k == SK::Store) addr(s.addr); ForEachExpr(s, [&](EP& e) { loads(e); }); } ForEachExpr(B.t, [&](EP& e) { loads(e); }); }
+    }
+    auto belowOf = [&](int64_t x) {
+        for (bool grew = true; grew;) {
+            grew = false;
+            for (size_t ai = 0; ai < realAcc && !grew; ++ai) {
+                const Access& a = acc[ai];
+                if (a.store || a.off + a.size != x) continue;
+                bool stored = false;
+                for (size_t k = 0; k < realAcc; ++k) if (acc[k].store && acc[k].off < x && acc[k].off + acc[k].size > a.off) stored = true;
+                if (!stored) { x = a.off; grew = true; }
+            }
+        }
+        return x;
+    };
     // escaped intervals
     std::vector<std::pair<int64_t, int64_t>> esc;
     std::vector<int64_t> tv(taken.begin(), taken.end());
@@ -279,9 +312,11 @@ void ConvertStackSlots(Function& fn, const SummaryFn& sum, bool preserveHome) {
                 if (!inner && !reach && x + sz < end) end = sz <= 8 && end - x > 8 ? std::min<int64_t>(end, x + 16) : x + sz;
             }
         }
-        esc.push_back({ x, end });
+        const int64_t lo = x < 0 && countedDown.count(x) ? belowOf(x) : x;
+        esc.push_back({ lo, end });
         if (getenv("REVERSEME_DC_TRACE")) fprintf(stderr, "[dc] escaped frame 0x%llX..0x%llX (fn 0x%X)\n", (long long)x, (long long)end, fn.rva);
     }
+    for (auto& r : fn.trySlots) esc.push_back(r);   // shared by a try block and its catch block (TryCatch.cpp)
     fn.escapedSlots = taken;
     auto escaped = [&](int64_t off, int64_t sz) {
         for (auto& r : esc) if (off < r.second && off + sz > r.first) return true;

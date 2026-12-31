@@ -60,13 +60,15 @@ static std::vector<ToolDef> MakeTools() {
         Access::Read, true, true, false, false, nullptr});
     t.push_back({"callers", "Callers of a function",
         "The functions that call `function` (direct call/tail-jmp edges, plus indirect edges: "
-        "vtable, function-pointer table, data pointer). JSON {fn, callers[], indirect[]}.",
+        "vtable, function-pointer table, data pointer). JSON {fn, callers[], indirect[], inlined[]}; "
+        "inlined = functions with no call that probably contain its body, pasted in by the compiler or linker.",
         OBJ(S_MODULE "," S_FN("function", "The callee.")
             R"J(,"direct":{"type":"boolean","description":"Only direct call and tail-jmp edges."},)J"
             S_PAGE("callers", "200"), R"J("module","function")J"),
         Access::Read, true, true, false, false, nullptr});
     t.push_back({"callees", "Callees of a function",
-        "The functions `function` calls (direct, then indirect targets). JSON {fn, callees[], indirect[]}.",
+        "The functions `function` calls (direct, then indirect targets). JSON {fn, callees[], indirect[], inlined[]}; inlined = functions "
+        "whose body was probably pasted in here instead of called.",
         OBJ(S_MODULE "," S_FN("function", "The caller.")
             R"J(,"direct":{"type":"boolean","description":"Only direct call and tail-jmp targets."},)J"
             S_PAGE("callees", "200"), R"J("module","function")J"),
@@ -250,10 +252,10 @@ static std::vector<ToolDef> MakeTools() {
     t.push_back({"inlines", "Inlined function bodies",
         "Where the compiler inlined a function: regions of a function whose instructions repeat a small function of the "
         "module (field accesses and calls in order, registers renamed). JSON {module, sites:[{func, start, end, template, "
-        "template_name, conf (2 high, 1 medium), matched, len, bindings}]}. Heuristic: conf 2 is right about 80% of the time "
+        "template_name, conf (2 high, 1 medium), matched, len, bindings}]}. Heuristic: conf 2 is right 80-95% of the time "
         "on a PDB ground truth. Read-only.",
-        OBJ(S_MODULE R"J(,"function":{"type":"string","description":"Only the regions inside this function (RVA, hex)."},)J"
-            R"J("template":{"type":"string","description":"Only the regions that inline this function (RVA, hex): who inlines it."},)J"
+        OBJ(S_MODULE R"J(,"function":{"type":"string","description":"Only the regions inside this function (name, RVA or VA)."},)J"
+            R"J("template":{"type":"string","description":"Only the regions that inline this function (name, RVA or VA): who inlines it."},)J"
             R"J("all":{"type":"boolean","description":"Also low-confidence sites and repeated regions with no function of their own."},)J"
             S_PAGE("sites", "100"), R"J("module")J"),
         Access::Read, true, true, false, false, nullptr});

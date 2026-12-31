@@ -6,7 +6,6 @@
 //   auto db = types::Db::Load(inputs, err);          // facts from the disk cache, solve (~seconds)
 //   const types::Signature* s = db->signature(fnRva);
 //   s->params[0].pointee        -> type id of the struct param 1 points to (-1 = not a struct pointer)
-//   const types::Field* f = db->fieldAt(typeId, 0x10);
 //   db->cName(typeId)           -> "t_Player_SetUnit_a1" / "c_http_stream" / "scenario_struct_definition"
 //   db->header()                -> the whole types.h text
 //
@@ -95,9 +94,7 @@ public:
     const GlobalVar* global(uint32_t rva) const;
     const std::vector<GlobalVar>& globals() const { return globals_; }
     // The field covering [off, off+1) of type id (innermost; nullptr = none).
-    const Field* fieldAt(int typeId, int32_t off) const;
     // What dc asks: param `idx` (0-based) of fn -> pointee type (-1 none); field at +off -> its type.
-    int paramPointee(uint32_t fnRva, int idx, int32_t* delta = nullptr) const;
     std::string cName(int typeId) const;
     std::string cType(const ValType& v) const;           // "struct t_x *", "float", "__int64", "int *", "void *"
     std::string cFieldDecl(const Field& f) const;        // "float field_10" / "struct t_y *field_18"

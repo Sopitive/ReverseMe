@@ -1,12 +1,13 @@
 /* tools/emit/loadhost.c — a tiny Windows host that loads a DLL and looks at its exports, nothing more.
  *
- *   loadhost.exe <dll path> [--unload] [--call name[:int]] [--ord N[:int]] [--dump file] [export ...]
+ *   loadhost.exe <dll path> [--unload] [--call name[:args]] [--ord N[:args]] [--dump file] [export ...]
  *
  * LoadLibraryA runs DllMain(DLL_PROCESS_ATTACH) and the static initialisers; a failure prints GetLastError
  * (126 = a dependency or an import is missing, 193 = bad image, 998 = DllMain crashed ...). Each export name
  * (default: every name in the export table) is resolved with GetProcAddress and printed with its offset from
  * the image base; none is called. --unload frees the library (DLL_PROCESS_DETACH). --call name[:N] calls that export
- * as int f(int) with N (default 0) and prints the result (for a test module; never for a game DLL); --ord N[:M] does
+ * as int f(...) with up to four arguments N,N,.. (default 0; `@` is a table of 64 ints) and prints the result and what became
+ * of the table (for a test module; never for a game DLL); --ord N[:M] does
  * the same for an export by ordinal. --dump file writes the writable sections as loaded (after DllMain attach): records of
  * u32 rva, u32 size, bytes (tools/emit/initcmp.py compares two dumps). Exit 0 = loaded and every export resolved inside the image.
  * Build: x86_64-w64-mingw32-gcc -O1 -o loadhost.exe loadhost.c   Run: wine loadhost.exe C:\path\x.dll
@@ -90,12 +91,19 @@ int main(int argc, char** argv) {
     }
     for (int i = 0; i < ncalls; ++i) {
         char buf[128]; strncpy(buf, calls[i], sizeof buf - 1); buf[sizeof buf - 1] = 0;
-        char* colon = strchr(buf, ':'); int arg = 0;
-        if (colon) { *colon = 0; arg = atoi(colon + 1); }
+        char* colon = strchr(buf, ':'); const char* args = "0"; INT_PTR a[4] = { 0 };
+        static int table[64]; unsigned sum = 0;
+        for (int k = 0; k < 64; ++k) table[k] = (k * 2654435 ^ k << 7) % 2003 - 700;
+        if (colon) { *colon = 0; args = colon + 1; }
+        const char* s = args;
+        for (int k = 0; k < 4 && s; ++k) { a[k] = *s == '@' ? (INT_PTR)table : atoi(s); s = strchr(s, ','); if (s) ++s; }
         FARPROC p = GetProcAddress(h, callord[i] ? (LPCSTR)(ULONG_PTR)atoi(buf) : buf);
         if (!p) { printf("call %s: no such export\n", buf); bad = 1; continue; }
-        int v = ((int (*)(int))p)(arg);
-        printf("call %s(%d) = %d (0x%x)\n", buf, arg, v, (unsigned)v);
+        int v = ((int (*)(INT_PTR, INT_PTR, INT_PTR, INT_PTR))p)(a[0], a[1], a[2], a[3]);
+        for (int k = 0; k < 64; ++k) sum = sum * 31 + (unsigned)table[k];
+        printf("call %s(%s) = %d (0x%x)", buf, args, v, (unsigned)v);
+        if (strchr(args, '@')) printf(" table %08x", sum);
+        printf("\n");
     }
     if (unload) { BOOL ok = FreeLibrary(h); printf("FreeLibrary: %s\n", ok ? "ok" : "failed"); if (!ok) bad = 1; }
     printf(bad ? "RESULT: exports bad\n" : "RESULT: ok\n");

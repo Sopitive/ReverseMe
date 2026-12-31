@@ -46,7 +46,7 @@ struct Tpi {
         uint32_t headerSize = rd32(&buf[4]);
         begin = rd32(&buf[8]); end = rd32(&buf[12]);
         size_t p = headerSize;
-        for(uint32_t idx = begin; p + 4 <= buf.size(); idx++){
+        while(p + 4 <= buf.size()){
             uint16_t len = rd16(&buf[p]); if(len < 2) break;
             Rec r; r.off = (uint32_t)(p + 2); r.len = len; r.leaf = rd16(&buf[p + 2]);
             if(r.off + (len - 2) > buf.size()) break;

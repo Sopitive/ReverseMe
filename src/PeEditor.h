@@ -36,8 +36,6 @@ struct Pe {
     _IMAGE_OPTIONAL_HEADER64* opt64() const;
     _IMAGE_DATA_DIRECTORY*    dataDirs() const;
     unsigned short            numDataDirs() const;
-    unsigned int              sizeOfImage() const;
-    void                      setSizeOfImage(unsigned int);
 };
 
 // Free functions (globals.txt) — defined in the lib.
@@ -45,7 +43,6 @@ bool Load(const std::string& path, Pe& out, std::string& err);
 bool ReadAtRva(const Pe& pe, unsigned int rva, void* dst, uint64_t n);
 _IMAGE_SECTION_HEADER* FindSectionByName(Pe& pe, const char* name);
 bool FindImportIatRva(const Pe& pe, const std::string& api, unsigned int& outRva);
-bool RvaToFileOffset(const Pe& pe, unsigned int rva, unsigned int& outOff);
 _IMAGE_SECTION_HEADER* SectionContainingRva(Pe& pe, unsigned int rva);
 
 } // namespace PeEditor

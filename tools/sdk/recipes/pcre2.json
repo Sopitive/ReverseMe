@@ -1,0 +1,59 @@
+{
+ "name": "pcre2",
+ "title": "PCRE2",
+ "profile": "pcre-icu",
+ "detect": "\\x00(10\\.[0-9]{2}) 20[0-9]{2}-[0-9]{2}-[0-9]{2}\\x00",
+ "url_template": "https://github.com/PCRE2Project/pcre2/archive/refs/tags/pcre2-{version}.tar.gz",
+ "versions": {},
+ "prep": [
+  {
+   "op": "copy",
+   "from": "src/config.h.generic",
+   "to": "src/config.h",
+   "ignore_fail": true
+  },
+  {
+   "op": "copy",
+   "from": "src/pcre2.h.generic",
+   "to": "src/pcre2.h",
+   "ignore_fail": true
+  },
+  {
+   "op": "copy",
+   "from": "src/pcre2_chartables.c.dist",
+   "to": "src/pcre2_chartables.c",
+   "ignore_fail": true
+  }
+ ],
+ "sources": [
+  "src/pcre2_*.c"
+ ],
+ "exclude": [
+  "src/pcre2_jit_match.c",
+  "src/pcre2_jit_misc.c",
+  "src/pcre2_printint.c",
+  "src/pcre2_dftables.c",
+  "src/pcre2_fuzzsupport.c",
+  "src/pcre2_ucptables.c",
+  "src/pcre2_jit_*inc.c"
+ ],
+ "includes": [
+  "src"
+ ],
+ "defines": [
+  "_CRT_SECURE_NO_WARNINGS",
+  "_CRT_NONSTDC_NO_WARNINGS",
+  "NDEBUG",
+  "HAVE_CONFIG_H",
+  "PCRE2_CODE_UNIT_WIDTH=8",
+  "PCRE2_STATIC",
+  "SUPPORT_UNICODE"
+ ],
+ "cflags": [
+  "/Gy"
+ ],
+ "link_libs": [
+  "libvcruntime.lib",
+  "kernel32.lib"
+ ]
+}

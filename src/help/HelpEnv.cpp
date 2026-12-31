@@ -83,6 +83,7 @@ void AddEnvVars(std::vector<EnvVar>& v) {
     v.push_back({"REVERSEME_DC_NOCACHE", D, "1 = do not read or write the callee-summary cache (<cache>/<sha16>.dcsum)."});
     v.push_back({"REVERSEME_DC_DEPTH", D, "limit how deep callee summaries recurse (also disables the summary cache)."});
     v.push_back({"REVERSEME_DC_NOPTR", D, "1 = print pointer parameters, returns and locals as integers (__int64) instead of typed pointers (_QWORD *, void *)."});
+    v.push_back({"REVERSEME_DC_NO_TRY", D, "1 = do not recover C++ try / catch statements (the function is printed as if nothing throws)."});
     v.push_back({"REVERSEME_DC_NOREFINE", D, "1 = skip dc's structure-refinement pass (debugging the structurer)."});
     v.push_back({"REVERSEME_SEM_NOAST", D, "1 = the semantic gate (compare --semantic) interprets only the IR, not the structured AST the C text is printed from."});
     v.push_back({"REVERSEME_DC_NOFOR", D, "1 = print counted loops as while loops (no `for ( init; cond; step )` header)."});
@@ -219,6 +220,7 @@ void AddEnvVars(std::vector<EnvVar>& v) {
     v.push_back({"REVERSEME_DC_TIE_LOG", G, "FILE = append each argument slot decided as a float where both registers were set."});
     v.push_back({"REVERSEME_DC_CLOBBER_LOG", G, "FILE = append each address built on an undefined value (function, instruction)."});
     v.push_back({"REVERSEME_DC_ZEROFOLD_LOG", G, "1 = print how many zero-valued variables were folded per function."});
+    v.push_back({"REVERSEME_DC_TRACE_GO", G, "1 = print the instruction that shows each argument and result register of a Go function."});
     v.push_back({"REVERSEME_DC_TRACE_CLOB", G, "1 = print the registers each call is taken to clobber."});
     v.push_back({"REVERSEME_DC_NO_CALLEE_EXTENT", G, "1 = do not size stack objects from what their callees access."});
     v.push_back({"REVERSEME_DC_NO_EH_OBJECTS", G, "1 = do not recover stack objects from exception-handling data."});

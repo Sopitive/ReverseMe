@@ -1,6 +1,5 @@
 #pragma once
 // hybrid/Pdata.h -- the x64 exception directory (RUNTIME_FUNCTION table) and UNWIND_INFO decoding.
-// Port of tools/hybrid/rmh/pdata.py.
 #include "Pe.h"
 #include <array>
 #include <cstdint>

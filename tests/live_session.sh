@@ -28,7 +28,9 @@ ok()   { printf 'ok    %s\n' "$*"; PASS=$((PASS + 1)); }
 [ -x "$S/t/itarget.exe" ] || [ -f "$S/t/itarget.exe" ] || { echo "SKIP: $S/t/itarget.exe not built"; exit 0; }
 P="$(pgrep -x itarget.exe | head -1)"
 if [ -z "$P" ]; then
-  (cd "$S/t" && setsid wine ./itarget.exe 50 > itarget.out 2>&1 &)
+  # under ptrace_scope=1 the target itself has to allow the debugger (tests/live_target/ptracer_any.c)
+  gcc -shared -fPIC -O1 -o "$S/run/ptracer_any.so" "$ROOT/tests/live_target/ptracer_any.c" || { echo "FAIL  build ptracer_any.so"; exit 1; }
+  (cd "$S/t" && LD_PRELOAD="$S/run/ptracer_any.so" setsid wine ./itarget.exe 50 > itarget.out 2>&1 < /dev/null &) > /dev/null 2>&1
   for _ in $(seq 1 50); do sleep 0.2; P="$(pgrep -x itarget.exe | head -1)"; [ -n "$P" ] && break; done
   sleep 2
 fi

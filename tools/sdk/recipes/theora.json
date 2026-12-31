@@ -1,0 +1,45 @@
+{
+ "name": "theora",
+ "title": "Theora",
+ "detect": "Xiph\\.Org libtheora (1\\.[0-9](?:\\.[0-9])?)[ a-z]",
+ "version_names": {
+  "1.1": "1.1.1",
+  "1.1.0": "1.1.0",
+  "1.2.0": "1.2.0"
+ },
+ "present": "Xiph\\.Org libtheora|\\x80theora",
+ "try": [
+  "1.1.0",
+  "1.1.1"
+ ],
+ "url_template": "https://ftp.osuosl.org/pub/xiph/releases/theora/libtheora-{version}.tar.bz2",
+ "versions": {},
+ "deps": [
+  {
+   "lib": "libogg",
+   "version": "1.3.5"
+  }
+ ],
+ "sources": [
+  "lib/*.c"
+ ],
+ "exclude": [
+  "lib/encoder_disabled.c"
+ ],
+ "includes": [
+  "include",
+  "lib"
+ ],
+ "defines": [
+  "_CRT_SECURE_NO_WARNINGS",
+  "_CRT_NONSTDC_NO_WARNINGS",
+  "NDEBUG"
+ ],
+ "cflags": [
+  "/Gy"
+ ],
+ "link_libs": [
+  "libvcruntime.lib",
+  "kernel32.lib"
+ ]
+}

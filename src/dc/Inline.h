@@ -54,6 +54,7 @@ struct InlineSite {
     // against the PDB ground truth: precision about 80% / 74% / 25% on the truthbench O2 build, docs/DECOMPILER.md)
     int conf() const {
         if (kind == 'c') return evTotal >= 4 && evMatched == evTotal ? 1 : 0;
+        if (immsEq < imms) return 0;                 // another offset or constant: a sibling of the template (23% right against 60-97%, tools/inlines)
         if (callerRule && tcallers == 0) return 0;   // an out-of-line copy nothing calls (a script callback, a twin) was not what got inlined
         if (evTotal >= 2 && evMatched == evTotal && 2 * exact >= tmplLen) return 2;
         return evMatched * 10 >= evTotal * 7 ? 1 : 0;

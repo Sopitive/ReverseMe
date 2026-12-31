@@ -177,7 +177,7 @@ bool WriteBytes(Model& m, const Ctx& c, const std::string& outDir, BytesPlan& pl
     if (!xdata.empty()) S += "\n\t.section .xdata,\"dr\"\n" + xdata;
     if (!rdata.empty()) S += "\n\t.section .rdata,\"dr\"\n" + rdata;
     WriteFile(outDir + "/bytes.S", S);
-    {   // the link recipe (link.rsp, `make dll`) takes bytes.S as one more object. dllMakeRules() (EmitLink.cpp)
+    if (!text.empty() || !rdata.empty()) {   // the link recipe (link.rsp, `make dll`) takes bytes.S as one more object. dllMakeRules() (EmitLink.cpp)
         // already writes an `obj/bytes<ox>: bytes.S` rule, links it, and adds it to link.rsp whenever byteFns is
         // non-empty -- which is exactly when this code runs -- so this append is a fallback, skipped when that
         // rule is present. (Adding it anyway built bytes.S twice, as obj/bytes<ox> and obj/bytes_s<ox>, and linked
@@ -196,7 +196,7 @@ bool WriteBytes(Model& m, const Ctx& c, const std::string& outDir, BytesPlan& pl
                 ? "\n# ---- original bytes (emit --bytes*): bytes.S is assembled by clang and linked with the rest\nobj/bytes_s.obj: bytes.S\n\t@mkdir -p $(dir $@)\n\t$(CLANG) -target x86_64-pc-windows-msvc -c $< -o $@\n$(OUT_DLL): obj/bytes_s.obj\n"
                 : "\n# ---- original bytes (emit --bytes*): bytes.S is assembled by clang and linked with the rest\nobj/bytes_s.o: bytes.S\n\t@mkdir -p $(dir $@)\n\t$(CC) $(TARGET_FLAGS) -c $< -o $@\n$(OUT_DLL): obj/bytes_s.o\n"));
     }
-    {   // every fixup: where, what, the symbol expression and the original target (tools/emit/bytesverify.py)
+    {   // every fixup: where, what, the symbol expression and the original target (`bytesverify`)
         std::string j;
         auto line = [&](const Piece& p) {
             j += "{\"rva\":\"0x" + HexS(p.rva) + "\",\"size\":" + std::to_string(p.size) + ",\"sym\":\"" + sy.pieceSym(p) + "\",\"code\":" + (p.code ? "true" : "false") +

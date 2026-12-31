@@ -91,7 +91,9 @@ struct SemCall {
                                     // width and missed the (unsigned __int16) page-rounding argument of memory_set_protection
     std::vector<uint64_t> x;        // machine only: xmm0..3 low qwords
     bool tail = false;
-    uint32_t fresh = 0;             // machine only: argument slots (bit k: a[k]) written since the call before
+    uint8_t gOnly = 0;              // machine only: rcx rdx r8 r9 written since the call before and not read since: only this call can use them
+    uint8_t xOnly[4] = {};          // the same of xmm0..3 (bytes of the scalar written, 0 = none)
+    uint64_t fresh = 0;             // machine only: argument slots (bit k: a[k]) written since the call before
     struct Obj { uint64_t at = 0; std::vector<uint8_t> b; std::vector<char> own; };
     std::vector<Obj> obj;           // machine only: what argument k (0..7) points to in this function's frame (own: bytes the function stored)
     std::vector<uint8_t> aw;        // machine only: bytes of rcx rdx r8 r9 the caller last wrote (1 / 2: only that low part is the argument)

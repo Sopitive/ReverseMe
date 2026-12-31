@@ -55,4 +55,9 @@ with tempfile.TemporaryDirectory(dir=os.path.expanduser('~/.cache') if os.path.i
     assert autovar.undo_wrong(A, [dict(r, behave='uncheckable') for r in rows]) == {autoclean[0]}
     assert mine not in now(autoclean[0]) and '\n'.join(autoclean[1]).strip() in now(autoclean[0]); assert mine in now(clean[0])
     assert os.path.exists(e(autoclean[0]) + '.old.c') and not os.path.exists(e(autoclean[0]) + '.c')
+# a review search and a quick one do not stand in for each other, unless the function is byte-exact
+with tempfile.TemporaryDirectory() as t:
+    s = t + '/s.jsonl'; row = lambda va, v, **k: json.dumps(dict({'va': '0x%X' % va, 'start': {'verdict': 'differs'}, 'best': {'verdict': v}, 'key': 'k'}, **k)) + '\n'
+    write(s, row(1, 'differs') + row(2, 'differs', review=True) + row(3, 'exact', review=True)); key = lambda va: 'k'
+    assert autovar.completed_addresses(s, key) == {1, 3}; assert autovar.completed_addresses(s, key, True) == {2, 3}
 print('ok    edits: merged, kept or replaced as they should be; only wrong auto-fix results are undone')

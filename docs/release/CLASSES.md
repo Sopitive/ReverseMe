@@ -75,14 +75,14 @@ The first call on a module scans it (about 1 s for a 100 000-function binary, le
 caches the result in `<cache>/<sha16>.clsinf`; the cache is rebuilt when the tool's inference changes
 (`class infer --rebuild` forces it).
 
-`func <module> <fn>` starts with one line when the function has a class **in the store** (yours, or stored by
-`class infer --apply`), so a plain `func` stays what it was until you opt in:
+`func <module> <fn>` starts with one line when the function has a class: yours, one stored by `class infer --apply`, or
+the one the tool inferred (the end of the line says which):
 
 ```
 // class c_widget : c_object  (ctor)  vtable 0x180A4ECD8 ; 12 methods, 3 virtual   [user]
 ```
 
-`--class` also uses the cached inference, `--class-context` adds the class's other members (name and address) and its
+`--class-context` adds the class's other members (name and address) and its
 derived classes, `--no-class` hides the line. `callers`, `callees` and `explain` mark a function `[class c_widget]` the same way, and
 `explain --json` / `callers --json` carry a `class` key (only when there is one).
 

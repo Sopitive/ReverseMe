@@ -129,6 +129,16 @@ RM_INL unsigned long long __rm_m32_64(unsigned int x) { unsigned long long v; *(
  * and an explicit `& 63` would stay an `and` the original never had */
 #define __RM_SHC64(n) (n)
 #define __RM_SHC32(n) (n)
+/* dc prints C++ try blocks; compiled as C (nothing throws there) the body simply runs */
+#ifndef __cplusplus
+#define try if (1)
+#define catch(...) else if (0)
+#define __rm_exception() 0
+#define __rm_exception_value() 0
+#else
+#define __rm_exception() ((__int64)&__rm_exc)   /* the object `catch (T &__rm_exc)` caught */
+#define __rm_exception_value() ((__int64)__rm_exc)   /* ... `catch (T *__rm_exc)`: a thrown pointer or number */
+#endif
 /* a frame object the C++ EH tables destroy (dc/EhObjects.cpp): in C++ its type has the destructor, so MSVC regenerates the
  * original's EH state (unwind-help slot, cleanup funclet, frame) -- and the explicit destructor call is left out. The array form
  * keeps 8-byte storage (no /GS buffer), indexes as bytes / elements and decays to any pointer like the array it stands for. */
@@ -402,6 +412,15 @@ RM_INL __declspec(safebuffers) int __rm_cpuid(int leaf, int sub, int reg) { int 
 #define __stosw(d, v, n) (__stosw)((unsigned short*)(unsigned long long)(d), (unsigned short)(v), (size_t)(n))
 #define __stosd(d, v, n) (__stosd)((unsigned long*)(unsigned long long)(d), (unsigned long)(v), (size_t)(n))
 #define __stosq(d, v, n) (__stosq)((unsigned long long*)(unsigned long long)(d), (unsigned long long)(v), (size_t)(n))
+/* AVX loads and stores of the lanes a mask selects, on the 16-byte halves dc splits a ymm register into */
+#define __rm_maskload_ps(p, m) _mm_maskload_ps((const float *)(p), __RML(m))
+#define __rm_maskload_pd(p, m) _mm_castpd_ps(_mm_maskload_pd((const double *)(p), __RML(m)))
+#define __rm_maskload_epi32(p, m) _mm_maskload_ps((const float *)(p), __RML(m))
+#define __rm_maskload_epi64(p, m) _mm_castpd_ps(_mm_maskload_pd((const double *)(p), __RML(m)))
+#define __rm_maskstore_ps(p, m, v) _mm_maskstore_ps((float *)(p), __RML(m), __RMV(v))
+#define __rm_maskstore_pd(p, m, v) _mm_maskstore_pd((double *)(p), __RML(m), __RMD(v))
+#define __rm_maskstore_epi32(p, m, v) _mm_maskstore_ps((float *)(p), __RML(m), __RMV(v))
+#define __rm_maskstore_epi64(p, m, v) _mm_maskstore_pd((double *)(p), __RML(m), __RMD(v))
 #define __movsb(d, s, n) (__movsb)((unsigned char*)(unsigned long long)(d), (const unsigned char*)(unsigned long long)(s), (size_t)(n))
 #define __movsw(d, s, n) (__movsw)((unsigned short*)(unsigned long long)(d), (const unsigned short*)(unsigned long long)(s), (size_t)(n))
 #define __movsd(d, s, n) (__movsd)((unsigned long*)(unsigned long long)(d), (const unsigned long*)(unsigned long long)(s), (size_t)(n))

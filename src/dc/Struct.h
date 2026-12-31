@@ -16,6 +16,7 @@ enum class NK : uint8_t {
     Case,       // vals (+ isDefault); kids[0] = body
     Break, Continue,
     Goto,       // goto label of `block`
+    Try,        // C++ try block fn.tries[block]: kids[0] = its body, kids[1..] = the catch blocks
     Return,     // return of fn.b[block]'s terminator
     Unreachable // noreturn tail / undecodable
 };

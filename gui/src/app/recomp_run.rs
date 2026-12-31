@@ -10,7 +10,7 @@ use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 pub const STEPS: [&str; 6] = ["Decompile", "Emit C", "Compile", "Compare bytes", "Check behaviour", "Link DLL"];
 /// Share of the whole run each step usually takes (for the overall bar and the time estimate).
@@ -162,11 +162,11 @@ pub fn built_toolset(tree: &Path, b: &crate::settings::RecompBuild) -> String {
     }
 }
 
-/// Where the shipped Python tools are: next to the reverseme executable (a release folder), or one level up (a source
+/// Where the shipped tools are: next to the reverseme executable (a release folder), or one level up (a source
 /// checkout: build/reverseme -> tools/).
 pub fn find_tools(exe: &Path) -> Option<PathBuf> {
     let d = exe.parent()?;
-    [d.join("tools"), d.parent().map(|p| p.join("tools")).unwrap_or_default()].into_iter().find(|t| t.join("emit").join("bytecmp.py").is_file())
+    [d.join("tools"), d.parent().map(|p| p.join("tools")).unwrap_or_default()].into_iter().find(|t| t.join("sdk").join("recipes").is_dir())
 }
 
 /// The MSVC compiler the build will run: the configured one, else a wine wrapper in the usual places.
@@ -204,15 +204,6 @@ fn begin(p: &Shared, i: usize, total: u64) {
 
 fn end(p: &Shared, i: usize, ok: bool) {
     set(p, |g| { let s = &mut g.steps[i]; s.state = if ok { StepState::Done } else { StepState::Failed }; s.took = s.started.map(|t| t.elapsed()); if ok && s.total > 0 { s.done = s.total; } });
-}
-
-/// Files in `dir` with `ext` written since `since` (a step's own output, not a previous run's).
-fn count_new(dir: &Path, ext: &str, since: SystemTime) -> u64 {
-    let Ok(rd) = std::fs::read_dir(dir) else { return 0 };
-    rd.filter_map(|e| e.ok())
-        .filter(|e| e.path().extension().is_some_and(|x| x == ext))
-        .filter(|e| e.metadata().and_then(|m| m.modified()).map(|t| t >= since).unwrap_or(false))
-        .count() as u64
 }
 
 fn count_ext(dir: &Path, ext: &str) -> u64 {
@@ -342,7 +333,6 @@ pub fn run(env: &Env, cfg: &RunCfg, p: &Shared, cancel: &Cancel) -> Result<(), R
     let build = cfg.dir.join("build");
     let obj = build.join("obj");
     std::fs::create_dir_all(&obj).ok();
-    let since = SystemTime::now() - Duration::from_secs(1);
     let r = match cfg.build.compiler {
         RecompCompiler::Msvc => {
             let mut args: Vec<String> = vec!["msvcbuild".into(), dir.clone(), build.to_string_lossy().into_owned(), "--jobs".into(), jobs.clone()];

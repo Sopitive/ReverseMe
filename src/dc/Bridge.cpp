@@ -96,12 +96,13 @@ bool DecompileForCompare(const std::string& pePath, uint32_t rva, std::string& o
 }
 
 
+static bool g_inlineMarks = false;
+void SetInlineMarks(bool on) { g_inlineMarks = on; }
 static bool g_compilable = false, g_siteMarks = false, g_nameLocals = true, g_flow = false, g_showCookie = false;
 void SetCompilable(bool on) { g_compilable = on; dc::SetVoidUnreadReturns(on || dc::ReadableVoidAll()); }
 void SetSiteMarks(bool on) { g_siteMarks = on; }
 void SetNameLocals(bool on) { g_nameLocals = on; }
 void SetShowCookie(bool on) { g_showCookie = on; }
-void SetFlow(bool on) { g_flow = on; }
 
 // Machine-readable workflow snapshots. Consumers can compare CFGs without parsing IR.
 void ObserveGraph(dc::Inspection& view, std::string stage, std::string& output) {
@@ -136,7 +137,7 @@ bool Decompile(const std::string& pePath, uint32_t rva, bool ir, const NameFn& f
     dc::Decompiler* d = Get(pePath, err);
     if (!d) return false;
     d->fnName = fnName; d->dataName = dataName; d->typeDb = g_types; d->flowOn = g_flow;
-    dc::DecompileOptions o; o.inspect = inspect; o.ir = ir; o.compilable = g_compilable; o.siteMarks = g_siteMarks; o.nameLocals = g_nameLocals; o.showCookie = g_showCookie;
+    dc::DecompileOptions o; o.inspect = inspect; o.ir = ir; o.compilable = g_compilable; o.inlineMarks = g_inlineMarks && g_compilable; o.siteMarks = g_siteMarks; o.nameLocals = g_nameLocals; o.showCookie = g_showCookie;
     return d->decompile(rva, out, err, o);
 }
 

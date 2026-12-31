@@ -3,7 +3,7 @@ use super::copy::{AddrKind, CopyKind, TokenCopy};
 use super::core::{Core, FnState, Pane, Screen};
 use super::seldocs::{AsmSel, CodeSel};
 use crate::model::copy_asm::{self, AddrFmt};
-use crate::model::copy_bytes::{self, ByteFmt};
+use crate::model::copy_bytes;
 use crate::model::copy_code;
 use crate::model::insnjson::InsnTable;
 use crate::model::textsel::SelDoc;
@@ -282,6 +282,3 @@ fn code_copy(kind: CopyKind, st: &mut FnState, md: &crate::model::ModuleData, fn
         _ => return Err("That copy does not apply to the C code".into()),
     })
 }
-
-#[allow(dead_code)]
-fn _fmt_used(_: ByteFmt) {}

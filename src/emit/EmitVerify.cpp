@@ -1,10 +1,10 @@
 // EmitVerify.cpp -- checks of a rebuilt / hybrid image against the original, without Python (docs/EMIT.md):
 //   relocverify  every base-relocated pointer of the original's data points, in the rebuilt DLL, at the same symbol + offset;
-//                pointer-free data objects keep their bytes; the section tables side by side   (was tools/emit/relocverify.py)
+//                pointer-free data objects keep their bytes; the section tables side by side
 //   initcmp      after DllMain: did the rebuilt DLL's start-up leave each writable data object as the original's did
-//                (two tools/emit/loadhost.c --dump files)                                         (was tools/emit/initcmp.py)
+//                (two tools/emit/loadhost.c --dump files)
 //   bytesverify  an `emit --bytes*` hybrid: every original-bytes piece identical outside its fixed fields, every field pointing
-//                where the original's did, .pdata / unwind data and base relocations in place     (was tools/emit/bytesverify.py)
+//                where the original's did, .pdata / unwind data and base relocations in place
 // Output lines and exit codes are those of the Python originals (kept in tools/emit/ for reference).
 #include "EmitAll.h"
 #include <capstone/capstone.h>

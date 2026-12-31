@@ -55,7 +55,7 @@ pub struct RecompBuild {
     pub msvc_ver: String,
     /// `msvc_ver` was written by a version where empty means automatic (older ones filled in 14.16 by themselves).
     pub msvc_ver_auto: bool,
-    /// cl flags; empty = tools/msvc/build.py's defaults.
+    /// cl flags; empty = `msvcbuild`'s defaults.
     pub msvc_flags: String,
     pub clang: String,
     pub python: String,

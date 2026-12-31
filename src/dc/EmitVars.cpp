@@ -6,6 +6,7 @@
 // signedness vote over the comparisons/shifts/extensions that read it.
 // Escaped frame regions become locals too (scalars, or _BYTE arrays).
 #include "dc/EmitC.h"
+#include "dc/GoAbi.h"
 #include "types/Db.h"
 #include <algorithm>
 #include <cctype>
@@ -14,6 +15,65 @@
 #include <set>
 
 namespace dc {
+
+// May parameter `pv` and its home slot at `off` print as ONE C variable? Only while no reader can see them differ: the code keeps
+// two copies of the value (the register and the slot), and either may change alone. sub_18024BE50 zeroes the slot and passes it as an
+// output while the register still holds the bytes left; as one variable `a3 = 0; n = f(&a3); a3 -= n;` ended its loop after one round.
+// A forward walk over the paths: the slot changed since the two agreed (a read of the register's variable would now be wrong), the
+// variable changed (a read of the slot would), the slot's address was taken (a call or a store elsewhere may read and write it).
+static bool HomeSlotIsParam(Function& fn, int pv, int64_t off) {
+    enum : uint8_t { kSlotNew = 1, kVarNew = 2, kTaken = 4 };
+    const int web = fn.vars[pv].web;
+    auto ours = [&](int v) { return v >= 0 && v < (int)fn.vars.size() && fn.vars[v].web == web; };
+    auto inSlot = [&](const EP& a) { return a && a->op == Op::StackAddr && (int64_t)a->k >= off && (int64_t)a->k < off + 8; };
+    struct Seen { bool var = false, slot = false, taken = false, calls = false; };
+    std::function<void(const EP&, Seen&)> look = [&](const EP& e, Seen& r) {
+        if (!e) return;
+        if (e->op == Op::Var) { r.var |= ours((int)e->k); return; }
+        if (e->op == Op::Load && e->a.size() == 1 && inSlot(e->a[0])) { r.slot = true; return; }
+        if (inSlot(e)) { r.taken = true; return; }
+        r.calls |= e->op == Op::Call;
+        for (auto& x : e->a) look(x, r);
+    };
+    bool ok = true;
+    auto reads = [&](const Seen& r, uint8_t& st) {
+        if ((r.var && (st & kSlotNew)) || ((r.slot || r.taken) && (st & kVarNew))) ok = false;
+        if (r.taken) st |= kTaken;
+    };
+    auto elsewhere = [&](uint8_t& st) { if (st & kTaken) { if (st & kVarNew) ok = false; st |= kSlotNew; } };
+    auto walk = [&](Block& B, uint8_t st) {
+        for (auto& s : B.st) {
+            if (s.k == SK::Nop) continue;
+            const bool toSlot = s.k == SK::Store && inSlot(s.addr);
+            Seen r; ForEachExpr(s, [&](EP& e) { if (!(toSlot && e == s.addr)) look(e, r); });
+            reads(r, st);
+            if (s.k == SK::Call || s.k == SK::Asm || r.calls || (s.k == SK::Store && s.addr && s.addr->op != Op::StackAddr)) elsewhere(st);
+            if (toSlot) {
+                EP v = s.val; if (v && v->op == Op::Low && v->a.size() == 1) v = v->a[0];
+                if (v && v->op == Op::Var && ours((int)v->k)) st &= ~(kSlotNew | kVarNew);
+                else st |= kSlotNew;
+            }
+            const bool fromSlot = s.k == SK::Assign && s.val && s.val->op == Op::Load && s.val->a.size() == 1 && inSlot(s.val->a[0]);
+            for (int d : StmtDefs(s))
+                if (ours(d)) { st &= ~kSlotNew; if (fromSlot) st &= ~kVarNew; else st |= kVarNew; }
+        }
+        Seen r; ForEachExpr(B.t, [&](EP& e) { look(e, r); });
+        reads(r, st);
+        if (B.t.k == TK::TailCall || B.t.k == TK::IndirJmp) elsewhere(st);
+        return st;
+    };
+    // each block once per state it is entered in (at most 8): the flags of different paths are not mixed
+    std::vector<uint8_t> done(fn.b.size(), 0);
+    std::vector<std::pair<int, uint8_t>> todo{ { fn.entry, 0 } };
+    while (ok && !todo.empty()) {
+        auto [b, st] = todo.back(); todo.pop_back();
+        if (b < 0 || fn.b[b].dead || (done[b] >> st & 1)) continue;
+        done[b] |= (uint8_t)(1u << st);
+        const uint8_t out = walk(fn.b[b], st);
+        for (int n : fn.b[b].succ) todo.push_back({ n, out });
+    }
+    return ok;
+}
 
 std::string QuoteC(const std::string& s, bool wide) {
     std::string o = wide ? "L\"" : "\"";
@@ -85,6 +145,7 @@ std::string CPrinter::fnName(uint32_t rva) const {
             return CIdent(n);
         }
     }
+    if (dec.go) { std::string n = dec.go->name(rva); if (!n.empty()) return CIdent(n); }
     auto it = dec.image().exports.find(rva);
     if (!dec.fnName && it != dec.image().exports.end()) return CIdent(it->second);
     char b[32]; snprintf(b, sizeof b, "sub_%llX", (unsigned long long)(dec.image().base + rva)); return b;
@@ -131,6 +192,7 @@ std::string CPrinter::dataName(uint32_t rva, uint8_t size, bool isFloat) const {
             return CIdent(n);
         }
     }
+    if (dec.go) { std::string n = dec.go->dataName(rva); if (!n.empty()) return CIdent(n); }
     const char* p = size == 1 ? "byte_" : size == 2 ? "word_" : size == 4 ? "dword_" : size == 8 ? "qword_" : size == 16 ? "xmmword_" : "unk_";
     if (isFloat && size == 4) p = "flt_";
     if (isFloat && size == 8) p = "dbl_";
@@ -212,8 +274,10 @@ void CPrinter::analyzeVars() {
                     if (fn.vars[w].size == 16) {
                         if (s.val->size == 16 && (s.val->op == Op::Load || s.val->op == Op::Const || s.val->op == Op::Undef))
                             wholeVectorDefs.insert(w);
-                        else
+                        else if (!(s.val->size == 16 && s.val->op == Op::ZExt && s.val->a[0]->size >= 4 && (s.val->a[0]->op == Op::Load || s.val->a[0]->ty == Ty::Float)))   // (`movss xmm0, [m]`, spilled whole)
                             incompatibleVectorDefs.insert(w);
+                        else
+                            wholeVectorDefs.insert(w);
                     }
                     if (s.val->ty == Ty::Bool || IsCmpOp(s.val->op)) boolDefs[w]++; else nonBoolDefs[w]++;
                 }
@@ -244,7 +308,7 @@ void CPrinter::analyzeVars() {
     std::function<void(const EP&, uint8_t, bool)> reads = [&](const EP& e, uint8_t low, bool vectorOperand) {
         if (e->op == Op::Var) {
             int w = W((int)e->k);
-            if (fn.vars[w].size == 16) (vectorOperand ? vectorRead : otherRead).insert(w);
+            if (fn.vars[w].size == 16 && (vectorOperand || !low)) (vectorOperand ? vectorRead : otherRead).insert(w);   // (its low lane alone, `movd eax, xmm2`, is there either way)
             if (low) { int& r = lowRead[w]; r = (r == 0 || r == low) ? low : -1; } else fullRead.insert(w);
             return;
         }
@@ -480,7 +544,7 @@ void CPrinter::analyzeVars() {
             sv.lo = 0x28 + (ps - 4) * 8; sv.hi = sv.lo + 8; sv.isParam = true; sv.name = "a" + std::to_string(ps + 1);
         // (integer parameters only: a pointer one's slot is also read as an integer (`v8 = a1;` into an __int64), which C++ rejects)
         } else if (castArgs && !DcVariant("no-homed") && rp >= 0 && rp < (int64_t)fn.params.size() && r.second <= r.first + 8 && !fn.params[rp].isFloat && !fn.params[rp].ptr &&
-                   fn.params[rp].var >= 0 && HomeStoreOf(r.first) == fn.params[rp].var) {
+                   fn.params[rp].var >= 0 && HomeStoreOf(r.first) == fn.params[rp].var && HomeSlotIsParam(fn, fn.params[rp].var, r.first)) {
             sv.lo = r.first; sv.hi = r.first + 8; sv.isParam = true; sv.name = "a" + std::to_string(rp + 1);
             homedParam[r.first] = fn.params[rp].var;
         } else sv.name = "v" + std::to_string(k++);

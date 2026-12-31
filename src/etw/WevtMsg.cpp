@@ -58,12 +58,4 @@ std::string FieldFlagsText(const Template& t, const Field& f) {
     return s;
 }
 
-std::string EventSummary(const Provider& p, const Event& e) {
-    (void)p; char b[96]; snprintf(b, sizeof b, "id %u v%u level %u keywords 0x%llX", e.id, e.version, e.level, (unsigned long long)e.keywords);
-    std::string s = b;
-    if (!e.taskName.empty()) s += " task " + e.taskName;
-    if (!e.opcodeName.empty()) s += " opcode " + e.opcodeName;
-    return s;
-}
-
 } // namespace etw

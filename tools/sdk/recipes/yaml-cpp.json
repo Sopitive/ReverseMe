@@ -1,0 +1,43 @@
+{
+ "name": "yaml-cpp",
+ "title": "yaml-cpp",
+ "profile": "json-yaml",
+ "present": "yaml-cpp: error at line",
+ "try": [
+  "0.6.0",
+  "0.6.1",
+  "0.6.2",
+  "0.6.3",
+  "0.7.0",
+  "0.8.0"
+ ],
+ "url_template": [
+  "https://github.com/jbeder/yaml-cpp/archive/refs/tags/yaml-cpp-{version}.tar.gz",
+  "https://github.com/jbeder/yaml-cpp/archive/refs/tags/{version}.tar.gz",
+  "https://github.com/jbeder/yaml-cpp/archive/refs/tags/release-{version}.tar.gz"
+ ],
+ "versions": {},
+ "sources": [
+  "src/*.cpp",
+  "src/contrib/*.cpp"
+ ],
+ "includes": [
+  "include",
+  "src"
+ ],
+ "defines": [
+  "_CRT_SECURE_NO_WARNINGS",
+  "_CRT_NONSTDC_NO_WARNINGS",
+  "NDEBUG",
+  "YAML_CPP_STATIC_DEFINE",
+  "_NOEXCEPT=noexcept"
+ ],
+ "cflags": [
+  "/Gy",
+  "/EHsc"
+ ],
+ "link_libs": [
+  "libvcruntime.lib",
+  "kernel32.lib"
+ ]
+}

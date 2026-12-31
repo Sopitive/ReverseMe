@@ -37,6 +37,5 @@ int CmdModules(Session& s);
 int CmdUrls(Session& s);
 std::string FuncRefJson(Session& s, wa::W& w, uint32_t id);
 void FuncObj(Session& s, wa::W& w, uint32_t id);       // {"id":..,"name":..,"module":..}
-std::string ModuleHint(const Bundle& b, const Index& ix, int mi);
 
 } // namespace hbc

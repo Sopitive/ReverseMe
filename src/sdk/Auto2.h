@@ -69,7 +69,7 @@ inline int CmdDetect(const Args& a, const std::string& mod) {
         for (size_t f = 0; f < I.n(); ++f) m[f] = A.owner[f] == (int)i; r.runs = Runs(I, m, 0x4000); std::sort(r.runs.begin(), r.runs.end(), [](const RunSum& x, const RunSum& y) { return x.bytes > y.bytes; }); rows.push_back(r); }
     std::sort(rows.begin(), rows.end(), [](const Row& x, const Row& y) { return x.bytes > y.bytes; });
     auto verdict = [&](const Row& r) { return A.ps[r.i].scattered ? (r.strong >= 3 ? "embedded" : "traces") : r.strong >= 10 && r.members >= 30 ? "embedded" : r.strong >= 3 ? "probable" : "traces"; };
-    size_t attr = 0, ab = 0; for (size_t f = 0; f < I.n(); ++f) if (A.owner[f] >= 0) { ++attr; ab += I.size(f); }
+    size_t attr = 0; for (size_t f = 0; f < I.n(); ++f) if (A.owner[f] >= 0) ++attr;
     std::map<size_t, sdk::VerInfo> ver; if (!a.noVersion) for (auto& r : rows) ver[r.i] = DetectVersionFull(X.C, A.ps[r.i].name, LibMask(I, A, r.i));
     if (a.json) { printf("{\"module\":\"%s\",\"functions\":%zu,\"attributed\":%zu,\"contested\":%zu,\"sdks\":[", JsonEsc(X.L.modName).c_str(), I.n(), attr, A.contested);
         for (size_t k = 0; k < rows.size(); ++k) { auto& r = rows[k]; printf("%s{\"sdk\":\"%s\",\"kind\":\"%s\",\"verdict\":\"%s\",\"strong_seeds\":%zu,\"members\":%zu,\"bytes\":%zu,\"runs\":[", k ? "," : "", A.ps[r.i].name.c_str(), A.ps[r.i].kind.c_str(), verdict(r), r.strong, r.members, r.bytes);

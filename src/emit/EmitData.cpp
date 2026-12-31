@@ -380,7 +380,7 @@ void Model::writeDataImage(const std::string& dir) {
     }
     rs.asmBytes = out.size();
     WriteFile(dir + "/globals.S", out);
-    {   // the zeroed ranges, for a check of the rebuilt image (tools/emit/relocverify.py)
+    {   // the zeroed ranges, for a check of the rebuilt image (`relocverify`)
         std::string h = "# rva length why: ranges of the image the linker writes itself; globals.S has zeros there\n";
         for (size_t i = 0; i < pe.linkerOwned.size(); ++i)
             h += Hex(pe.linkerOwned[i].first) + " " + Hex(pe.linkerOwned[i].second - pe.linkerOwned[i].first) + " " + pe.linkerOwnedWhy[i] + "\n";

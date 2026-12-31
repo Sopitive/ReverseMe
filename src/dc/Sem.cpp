@@ -314,6 +314,7 @@ bool SameTarget(uint64_t a, uint64_t b) { return a == b || (((a | b) >> 48) && (
 // unknown: only bytes both sides stored themselves are compared, in the first 16 -- past the object the two frames differ).
 bool SameObject(const SemWorld& W, const SemCall& a, const SemCall& b, const SemCall* salted, size_t j, uint16_t ext, std::string& why) {
     if (j >= a.obj.size() || j >= b.obj.size() || a.obj[j].b.empty() || b.obj[j].b.empty()) return true;
+    if (j < a.aw.size() && a.aw[j] < 8) return true;   // `lea rdx, [local]; cmp rcx, rdx; setne dl`: the argument is the byte, the pointer above it a leftover
     const auto& x = a.obj[j]; const auto& y = b.obj[j];
     size_t n = std::min({ x.b.size(), y.b.size(), ext ? (size_t)ext : (size_t)16 });
     auto word = [](const std::vector<uint8_t>& v, size_t q) { uint64_t w = 0; if (q + 8 <= v.size()) memcpy(&w, &v[q], 8); return w; };
@@ -430,8 +431,21 @@ std::vector<std::string> DiffMachines(Decompiler& d, uint32_t rva, const SemWorl
             }
             s = &f->second;
         }
-        if (!s || !s->known) {   // nothing known about the callee: the argument registers both sides set for this call
-            for (size_t j = 0; j < 4 && (a.fresh & b.fresh) >> j & 1; ++j) {
+        if (!s || !s->known) {   // nothing known about the callee: the argument registers both sides set for this call,
+            // and those the original wrote for nothing but this call (a tolerance in xmm2 passed as a leftover r8 went unseen)
+            for (size_t j = 0; j < 4; ++j) {
+                if (!a.xOnly[j] || (a.gOnly >> j & 1)) continue;
+                uint64_t mk = MaskOf(a.xOnly[j]);
+                if (salted) mk &= DefinedMask(a.x[j], salted->calls[i].x[j]);
+                const uint64_t va = a.x[j] & mk, vb = b.x[j] & mk;
+                if (va == vb) continue;
+                out.push_back(at + " -> " + Hx(a.target) + " float arg " + std::to_string(j + 1) + ": original " + Hx(va) + ", rebuilt " + Hx(vb)); break;
+            }
+            if (!out.empty()) break;
+            bool run = true;
+            for (size_t j = 0; j < 4; ++j) {
+                run = run && ((a.fresh & b.fresh) >> j & 1);
+                if (!run && !(a.gOnly >> j & 1)) continue;
                 uint64_t mk = a.aw[j] ? MaskOf(std::min<uint8_t>(a.aw[j], 8)) : ~0ull;
                 if (salted) mk &= DefinedMask(a.a[j], salted->calls[i].a[j]);
                 const uint64_t va = a.a[j] & mk, vb = b.a[j] & mk;
@@ -447,7 +461,7 @@ std::vector<std::string> DiffMachines(Decompiler& d, uint32_t rva, const SemWorl
         bool bad = false;
         // a variadic callee: past its named parameters, what the original set for this call -- registers, then contiguous stack slots
         if (s->variadic)
-            for (size_t j = s->params.size(); j < a.a.size() && j < 24 && (a.fresh >> j & 1) && !bad; ++j) {
+            for (size_t j = s->params.size(); j < a.a.size() && j < 64 && (a.fresh >> j & 1) && !bad; ++j) {
                 uint64_t mk = j < a.aw.size() && a.aw[j] ? MaskOf(a.aw[j]) : ~0ull;
                 if (salted) mk &= DefinedMask(a.a[j], salted->calls[i].a[j]);
                 const uint64_t va = a.a[j] & mk, vb = b.a[j] & mk;

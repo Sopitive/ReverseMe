@@ -27,7 +27,7 @@ runs it. Every gate must be 0 (exit status = number of failed gates):
   align-local a frame object whose address is masked down (`(__int64)v9 & ~0x1F`) declared with less alignment than
               the mask assumes: the mask moves the pointer into the neighbouring locals (tools/emit/alignmask.py)
   ib-table    (with a DLL + map) an indexed displacement still at an original preserved function's address (ibdisp.py)
-  reloc       (with a DLL + map) every relocated pointer in the original's data points at its symbol (relocverify.py)
+  reloc       (with a DLL + map) every relocated pointer in the original's data points at its symbol (`reverseme relocverify`)
   null-deref  (with a DLL + map) an absolute memory operand below 0x10000 the original's function does not have: clang
               dereferencing a pointer the C made a constant near zero (a lost call result; tools/emit/nullderef.py)
   stale-rax   a callee's rax read as an address after the call while its summary returns none / a float: a lost pointer
@@ -240,12 +240,12 @@ def main():
         r = subprocess.run([sys.executable, os.path.join(here, "alignscan.py"), dll], capture_output=True, text=True)
         bad = sum(int(x) for x in re.findall(r"(\d+) MISALIGNED", r.stdout))
         results.append(("align-bin", bad, ""))
-        # every base-relocated pointer of the original's data still points at its symbol in the rebuild (tools/emit/
-        # relocverify.py): one emitted as raw bytes keeps the ORIGINAL address -- a vtable slot split by an inner label
+        # every base-relocated pointer of the original's data still points at its symbol in the rebuild (`reverseme
+        # relocverify`): one emitted as raw bytes keeps the ORIGINAL address -- a vtable slot split by an inner label
         # jumped to 0x18073A430 at the original base
         pe_path = json.load(open(os.path.join(d, "meta.json"))).get("pe", "")
         if pe_path and os.path.exists(pe_path) and os.path.exists(dll + ".map"):
-            r = subprocess.run([sys.executable, os.path.join(here, "relocverify.py"), pe_path, d, dll, dll + ".map"], capture_output=True, text=True)
+            r = subprocess.run([os.environ.get("RM") or os.path.join(here, "..", "..", "build", "reverseme"), "relocverify", pe_path, d, dll, dll + ".map"], capture_output=True, text=True)
             m = re.search(r"mismatch: (\d+)", r.stdout)
             ex = [l.strip() for l in r.stdout.splitlines() if "MISMATCH" in l][:2]
             results.append(("reloc", int(m.group(1)) if m else -1, " | ".join(ex)))

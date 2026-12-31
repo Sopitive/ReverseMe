@@ -320,4 +320,15 @@ RM_INL void *memchr(const void *s, int c, unsigned long long n) { const unsigned
 
 #include "prelude_sse.h"
 
+/* dc prints C++ try blocks; compiled as C (nothing throws there) the body simply runs */
+#ifndef __cplusplus
+#define try if (1)
+#define catch(...) else if (0)
+#define __rm_exception() 0
+#define __rm_exception_value() 0
+#else
+#define __rm_exception() ((__int64)&__rm_exc)   /* the object `catch (T &__rm_exc)` caught */
+#define __rm_exception_value() ((__int64)__rm_exc)   /* ... `catch (T *__rm_exc)`: a thrown pointer or number */
+#endif
+
 #endif /* RM_PRELUDE_H */

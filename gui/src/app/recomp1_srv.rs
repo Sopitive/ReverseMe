@@ -59,7 +59,7 @@ fn start(env: &Env, module: &str, ver: &str, cancel: &Cancel) -> Result<Server, 
     let t2 = tx.clone();
     std::thread::spawn(move || for l in BufReader::new(so).lines().map_while(Result::ok) { if tx.send(Line::Out(l)).is_err() { break; } });
     std::thread::spawn(move || for l in BufReader::new(se).lines().map_while(Result::ok) { if t2.send(Line::Err(l)).is_err() { break; } });
-    let mut s = Server { child, stdin, rx };
+    let s = Server { child, stdin, rx };
     let t0 = Instant::now();
     let mut err = Vec::new();
     loop {

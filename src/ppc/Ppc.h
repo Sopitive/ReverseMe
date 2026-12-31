@@ -90,7 +90,6 @@ bool IsCall(const Insn& i);        // lk set on a branch
 bool IsReturn(const Insn& i);      // blr (unconditional bclr, no lk)
 bool IsUncondBranch(const Insn& i);   // b / bctr / blr (BO = 20), any lk
 bool IsCondBranch(const Insn& i);
-bool IsIndirectBranch(const Insn& i); // bclr / bcctr
 int  BranchTarget(const Insn& i, uint32_t* out);   // 1 and *out when direct (b / bc)
 
 }  // namespace ppc

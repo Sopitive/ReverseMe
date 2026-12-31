@@ -57,15 +57,6 @@ std::string CleanStderr(const std::string& err, size_t cap) {
     return Utf8Clean(o);
 }
 
-const char* AccessName(Access a) {
-    switch (a) {
-        case Access::Read: return "read-only";
-        case Access::Write: return "writes-store";
-        case Access::Live: return "live";
-        default: return "blocked";
-    }
-}
-
 std::string CanonicalVerb(const std::string& spelling) {
     for (const auto& v : rmhelp::Verbs()) {
         if (spelling == v.name) return v.name;

@@ -115,7 +115,7 @@ fn tiles(ui: &mut Ui, l: &Loaded, acts: &mut Vec<Action>) {
     let w = ((ui.available_width() - gap * (n - 1.0)) / n).max(110.0);
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = gap;
-        let mut tile = |ui: &mut Ui, big: &str, small: &str, tip: &str, click: bool| -> bool {
+        let tile = |ui: &mut Ui, big: &str, small: &str, tip: &str, click: bool| -> bool {
             let r = super::widgets::card(&p).inner_margin(egui::Margin::symmetric(14, 12)).show(ui, |ui| {
                 ui.set_width(w - 30.0);
                 ui.vertical(|ui| {

@@ -64,9 +64,9 @@ bool parse(const uint8_t* data, size_t len, Elf& e) {
     const Buf& b = e.b;
     e.etype = b.u16(16); e.machine = b.u16(18);
     e.pie = (e.etype == 3);
-    uint64_t shoff, phoff; uint16_t shnum, shentsize, shstrndx, phnum, phentsize;
-    if (b.is64) { e.entry = b.u64(24); phoff = b.u64(32); shoff = b.u64(40); phentsize = b.u16(54); phnum = b.u16(56); shentsize = b.u16(58); shnum = b.u16(60); shstrndx = b.u16(62); }
-    else { e.entry = b.u32(24); phoff = b.u32(28); shoff = b.u32(32); phentsize = b.u16(42); phnum = b.u16(44); shentsize = b.u16(46); shnum = b.u16(48); shstrndx = b.u16(50); }
+    uint64_t shoff; uint16_t shnum, shentsize, shstrndx;
+    if (b.is64) { e.entry = b.u64(24); shoff = b.u64(40); shentsize = b.u16(58); shnum = b.u16(60); shstrndx = b.u16(62); }
+    else { e.entry = b.u32(24); shoff = b.u32(32); shentsize = b.u16(46); shnum = b.u16(48); shstrndx = b.u16(50); }
 
     if (shnum && (shentsize < (b.is64 ? 64 : 40) || shoff > len || shnum > (len-shoff)/shentsize)) return false;
     // section headers

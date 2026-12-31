@@ -1,0 +1,119 @@
+{
+ "name": "c-ares",
+ "title": "c-ares",
+ "profile": "curl",
+ "detect": "\\x00(1\\.[0-9]{1,2}\\.[0-9]{1,2})\\x00",
+ "needs": "Could not contact DNS servers",
+ "loose": true,
+ "try": [
+  "1.7.0",
+  "1.7.1",
+  "1.7.2",
+  "1.7.3",
+  "1.7.4",
+  "1.7.5",
+  "1.8.0",
+  "1.9.0",
+  "1.9.1",
+  "1.10.0",
+  "1.11.0",
+  "1.12.0",
+  "1.13.0",
+  "1.14.0",
+  "1.15.0",
+  "1.16.0",
+  "1.16.1",
+  "1.17.1",
+  "1.17.2",
+  "1.18.0",
+  "1.18.1",
+  "1.19.0",
+  "1.19.1",
+  "1.20.0",
+  "1.20.1",
+  "1.21.0",
+  "1.22.0",
+  "1.22.1",
+  "1.23.0",
+  "1.24.0",
+  "1.25.0",
+  "1.26.0",
+  "1.27.0",
+  "1.28.0",
+  "1.28.1",
+  "1.29.0",
+  "1.30.0",
+  "1.31.0",
+  "1.32.0",
+  "1.32.1",
+  "1.32.2",
+  "1.32.3",
+  "1.33.0",
+  "1.33.1",
+  "1.34.0",
+  "1.34.1",
+  "1.34.2",
+  "1.34.3",
+  "1.34.4",
+  "1.34.5",
+  "1.34.6",
+  "1.34.7",
+  "1.34.8",
+  "1.34.9"
+ ],
+ "url_template": [
+  "https://github.com/c-ares/c-ares/archive/refs/tags/cares-{version_}.tar.gz",
+  "https://github.com/c-ares/c-ares/archive/refs/tags/v{version}.tar.gz"
+ ],
+ "versions": {},
+ "prep": [
+  {
+   "op": "copy",
+   "from": "include/ares_build.h.dist",
+   "to": "include/ares_build.h",
+   "ignore_fail": true
+  },
+  {
+   "op": "copy",
+   "from": "ares_build.h.dist",
+   "to": "ares_build.h",
+   "ignore_fail": true
+  },
+  {
+   "op": "copy",
+   "from": "src/lib/config-win32.h",
+   "to": "src/lib/config-win32_.h",
+   "ignore_fail": true
+  }
+ ],
+ "sources": [
+  "*.c",
+  "src/lib/*.c",
+  "src/lib/*/*.c"
+ ],
+ "exclude": [
+  "adig.c",
+  "acountry.c",
+  "ahost.c"
+ ],
+ "includes": [
+  ".",
+  "include",
+  "src/lib",
+  "src/lib/include"
+ ],
+ "defines": [
+  "_CRT_SECURE_NO_WARNINGS",
+  "_CRT_NONSTDC_NO_WARNINGS",
+  "NDEBUG",
+  "CARES_STATICLIB",
+  "CARES_BUILDING_LIBRARY"
+ ],
+ "cflags": [
+  "/Gy"
+ ],
+ "link_libs": [
+  "libvcruntime.lib",
+  "kernel32.lib"
+ ]
+}

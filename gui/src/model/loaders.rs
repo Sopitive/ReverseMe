@@ -1,9 +1,7 @@
 //! Blocking loaders: each runs on a worker thread and returns plain data.
 use super::funcs::{Func, ModuleData};
-use super::tables::Table;
-use crate::rm::{backend::rows_of, Backend, Cancel, RmError};
+use crate::rm::{Backend, Cancel, RmError};
 use crate::util::{file_name, jnum};
-use serde_json::{json, Value};
 use std::collections::HashMap;
 
 /// Tell the project about a file: one `dll=` line in the profile (never `--dll`).

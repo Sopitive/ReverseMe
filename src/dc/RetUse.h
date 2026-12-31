@@ -25,6 +25,8 @@ struct RetUseInfo {
                                   // unlike intReallyRead, a result the function computes on purpose but nobody reads is not counted
     bool callersReadWide = true;  // ... and some such read takes all 64 bits
     bool directRead = false;      // a direct caller's own code reads rax after calling it (no unknown callers, no deliberate seeding)
+    bool onlyIntAtOnce = false;   // some direct caller reads rax in the straight code right after the call and none reads xmm0 there
+    bool fltAtOnce = false;       // some direct caller reads xmm0 in the straight code right after the call and none reads rax there
     bool loadInit = false;  // in a CRT _initterm init/term table (long indirect fn-ptr run): runs at load, keep the signature void
 };
 
@@ -49,6 +51,8 @@ int CallersArgWidth(const Image& im, uint32_t rva, int slot);
 // again before it: a value made only to be passed. The source passed that argument even where the callee ignores it (MSVC's
 // sized `operator delete(p, 8)` jumps to free and never reads rdx; printed `delete(p)` the caller lost its `mov edx, 8`).
 bool CallersSetArgFresh(const Image& im, uint32_t rva, int slot);
+// Some direct caller passes a sixth argument: it writes [rsp+20h] and [rsp+28h] in the straight-line run before the call.
+bool CallersPassSixArgs(const Image& im, uint32_t rva);
 // The original's callers treat rva as noreturn: MSVC ends a call to a __declspec(noreturn) function with `int3`. True when
 // most direct call sites (>= 75%, at least one) have 0xCC at the return address. (A function that merely never returns --
 // Lua's luaL_error longjmps -- is called normally where its source did not declare it.)

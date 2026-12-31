@@ -1,27 +1,12 @@
 // ============================================================================
-// ReAnalysisImpl.cpp — Linux reimplementation of the ReverseMe analysis engine.
+// ReAnalysisImpl.cpp — the analysis engine behind src/ReAnalysis.h (functions, xrefs,
+// vtables, hashes, PE editing, control-flow graphs), used by the older text engine and
+// the static verbs. PE parsing reuses the `decpp` helpers of DecompPostProcess.h.
 //
-// The original engine shipped only as a prebuilt Windows static library
-// (ReverseMe_Analysis.lib; PeEditor.obj / NativeAnalyze.obj / NativeCFG.obj /
-// NativeEnumDetector.obj). Its source was lost, and COFF objects cannot link
-// into an ELF binary, so the referenced surface is reimplemented here against
-// the authoritative declarations in src/ReAnalysis.h (+ the ported
-// NativeAnalyze.h / NativeCFG.h / NativeEnumDetector.h additions).
-//
-// PE parsing reuses the header-only `decpp` helpers (DecompPostProcess.h) that
-// already back the CLI's own analysis, so bounds/section math stays consistent
-// with the rest of the tool.
-//
-// Deliberate honest degradations (return "not recovered" rather than a guessed
-// answer — the project's rule is never to emit a confident wrong result):
+// Not recovered here, and said so instead of guessed:
 //   * NativeAnalyze::RecoverJumptable  -> false  (switch targets not injected)
 //   * NativeEnumDetector::Scan         -> empty  (no enum annotation overlay)
-//   * NativeCFG::BuildRegionTree       -> flat Sequence of blocks (unstructured
-//                                         but complete; the emitter's leftover
-//                                         sweep renders every block correctly)
-// Everything else (Analyze / FindContainingFunction / FindDirectCalleesOf /
-// FindXrefsTo / RecoverStructAt / FindVtables / HashAllFunctions / PeEditor /
-// NativeCFG::Build+Analyze) is a genuine implementation.
+//   * NativeCFG::BuildRegionTree       -> flat Sequence of blocks (unstructured but complete)
 // ============================================================================
 #include "platform_compat.h"
 #include "winnt_compat.h"
@@ -45,8 +30,6 @@
 #include "NativeAnalyze.h"        // + JumpTable / RecoverJumptable
 #include "NativeCFG.h"            // + RegionKind / Analyze
 #include "NativeEnumDetector.h"   // + LookupSlot / PickBest
-#include "NativeDecompile.h"      // ReverseMe::DecompileContext (PluginHost)
-#include "PluginHost.h"
 #include "NativeAnalyzeDiscover.h"  // function discovery beyond .pdata (R10)
 #include "StoreAnchor.h"            // cache directory
 #include <sys/stat.h>
@@ -251,15 +234,6 @@ unsigned short Pe::numDataDirs() const {
     if (!is64 && nt32) return (unsigned short)nt32->OptionalHeader.NumberOfRvaAndSizes;
     return 0;
 }
-unsigned int Pe::sizeOfImage() const {
-    if (is64 && nt64) return nt64->OptionalHeader.SizeOfImage;
-    if (!is64 && nt32) return nt32->OptionalHeader.SizeOfImage;
-    return 0;
-}
-void Pe::setSizeOfImage(unsigned int v) {
-    if (is64 && nt64) nt64->OptionalHeader.SizeOfImage = v;
-    else if (!is64 && nt32) nt32->OptionalHeader.SizeOfImage = v;
-}
 
 bool Load(const std::string& path, Pe& out, std::string& err) {
     std::ifstream f(path, std::ios::binary);
@@ -297,13 +271,6 @@ bool ReadAtRva(const Pe& pe, unsigned int rva, void* dst, uint64_t n) {
     if (off < 0) return false;
     if ((uint64_t)off + n > pe.bytes.size()) return false;
     std::memcpy(dst, &pe.bytes[(size_t)off], (size_t)n);
-    return true;
-}
-
-bool RvaToFileOffset(const Pe& pe, unsigned int rva, unsigned int& outOff) {
-    long long off = RvaToOff(pe, rva);
-    if (off < 0) return false;
-    outOff = (unsigned int)off;
     return true;
 }
 
@@ -1079,17 +1046,3 @@ const EnumTable* PickBest(const std::vector<EnumTable>& tables,
 
 } // namespace NativeEnumDetector
 
-// ============================================================================
-// PluginHost / bridge stubs (no plugins, no Ghidra bridge on Linux).
-// ============================================================================
-namespace PluginHost {
-std::string ApplyDecompileHooks(const ReverseMe::DecompileContext& /*ctx*/, std::string body) {
-    return body;   // no decompile plugins in this build
-}
-}
-
-// The Ghidra bridge is dropped on Linux (RM_NO_LIVE). NativeDecompile only calls
-// this when noBridge==false; the CLI always passes noBridge==true.
-bool BridgeQuery(const std::string& /*cmd*/, std::string& /*response*/) {
-    return false;
-}

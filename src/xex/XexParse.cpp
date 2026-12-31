@@ -7,7 +7,6 @@ const OptHeader* Xex::Find(uint32_t key) const {
   for (auto& o : opts) if (o.key == key) return &o;
   return nullptr;
 }
-uint32_t Xex::optFlag(uint32_t key) const { auto* o = Find(key); return o ? o->value : 0; }
 
 static std::string Name8(const uint8_t* p) {
   std::string s; for (int i = 0; i < 8 && p[i]; i++) s += (char)p[i]; return s;

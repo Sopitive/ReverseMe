@@ -46,8 +46,8 @@ int RunWinmd(int argc, char** argv) {
     std::vector<std::string> use; const bool literal = o.inputs.size() == 1 && files.size() == 1;                  // one named file is read whatever its extension
     for (auto& f : files) if (literal || IEnds(f, ".winmd") || IEnds(f, ".dll") || IEnds(f, ".exe")) use.push_back(f);
     if (use.empty()) { std::cerr << "[ERROR] winmd: no .winmd/.dll found for " << Join(o.inputs, " ") << "\n" << err; return 3; }
-    WinmdSet s; int bad = 0;
-    for (auto& f : use) { WmModule m; std::string e; if (LoadWinmd(f, m, e)) s.mods.push_back(std::move(m)); else { std::cerr << "[warn] winmd: " << e << "\n"; ++bad; } }
+    WinmdSet s;
+    for (auto& f : use) { WmModule m; std::string e; if (LoadWinmd(f, m, e)) s.mods.push_back(std::move(m)); else std::cerr << "[warn] winmd: " << e << "\n"; }
     if (s.mods.empty()) { std::cerr << "[ERROR] winmd: nothing could be read\n"; return 3; }
     s.metaDir = o.metaDir; if (s.metaDir.empty()) { size_t sl = use[0].find_last_of('/'); s.metaDir = sl == std::string::npos ? "." : use[0].substr(0, sl); }
     if (!o.win.empty()) { s.wr = FindWinRoot(o.win); if (!s.wr.ok()) { std::cerr << "[ERROR] winmd: not a Windows directory (no System32): " << o.win << "\n"; return 3; }

@@ -61,6 +61,7 @@ static bool ShortCircuit(Function& fn) {
             if (bk == (int)a || bk == other) continue;
             Block& B = fn.b[bk];
             if (B.dead || B.t.k != TK::Br || !B.st.empty() || B.pred.size() != 1 || B.succ.size() != 2) continue;
+            if (CatchBranch(A.t) || CatchBranch(B.t)) continue;   // an exception edge, no condition
             int T = B.succ[0], F = B.succ[1];
             if (T == bk || F == bk) continue;
             EP c1 = A.t.cond, c2 = B.t.cond, nc;

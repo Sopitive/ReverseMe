@@ -1,0 +1,56 @@
+{
+ "name": "bullet",
+ "title": "Bullet Physics",
+ "present": "btCollision(?:World|Shape|Object)|btRigidBody",
+ "try": [
+  "2.83",
+  "2.83.4",
+  "2.83.5",
+  "2.83.6",
+  "2.83.7",
+  "2.84",
+  "2.85",
+  "2.85.1",
+  "2.86",
+  "2.86.1",
+  "2.87",
+  "2.88",
+  "2.89",
+  "3.05",
+  "3.06",
+  "3.07",
+  "3.08",
+  "3.09",
+  "3.17",
+  "3.21",
+  "3.22",
+  "3.23",
+  "3.24",
+  "3.25"
+ ],
+ "url_template": "https://github.com/bulletphysics/bullet3/archive/refs/tags/{version}.tar.gz",
+ "versions": {},
+ "sources": [
+  "src/LinearMath/*.cpp",
+  "src/LinearMath/TaskScheduler/*.cpp",
+  "src/BulletCollision/*/*.cpp",
+  "src/BulletDynamics/*/*.cpp",
+  "src/BulletSoftBody/*.cpp"
+ ],
+ "includes": [
+  "src"
+ ],
+ "defines": [
+  "_CRT_SECURE_NO_WARNINGS",
+  "_CRT_NONSTDC_NO_WARNINGS",
+  "NDEBUG"
+ ],
+ "cflags": [
+  "/Gy",
+  "/EHsc"
+ ],
+ "link_libs": [
+  "libvcruntime.lib",
+  "kernel32.lib"
+ ]
+}

@@ -187,6 +187,17 @@ struct Out {
         for (size_t k = 0; k < inl->size(); ++k)
             if (!inlDone.count(k) && r >= (*inl)[k].start && r < (*inl)[k].end) { inlDone.insert(k); std::string pf; pf.swap(prefix); line(ind, inlText((*inl)[k])); prefix = pf; }
     }
+    bool inlMarks = false;   // DecompileOptions::inlineMarks
+    std::string markText(const InlineSite& s, bool loose) {
+        char b[80]; snprintf(b, sizeof b, " /*@inl %X %d %d %d %c*/", s.tmpl, s.conf(), s.matched, s.tmplLen, loose ? '?' : '.'); return b;
+    }
+    std::string inlineMark(const Stmt& s) {
+        std::string t;
+        if (!inl || !s.ip || s.ip < P.fn.base) return t;
+        const uint32_t r = (uint32_t)(s.ip - P.fn.base);
+        for (size_t k = 0; k < inl->size(); ++k) if (!inlDone.count(k) && r >= (*inl)[k].start && r < (*inl)[k].end) { inlDone.insert(k); t += markText((*inl)[k], false); }
+        return t;
+    }
     std::string inlineRest() {
         std::string t;
         if (inl) for (size_t k = 0; k < inl->size(); ++k) if (!inlDone.count(k)) t += "  " + inlText((*inl)[k]) + "\n";
@@ -377,6 +388,7 @@ struct Out {
                     if (v < 0) return;
                     auto w = P.web(v); if (!w || !w->used) return;
                     r += " " + w->name + " = " + (w->isFloat && w->width == 16 ? std::string(tn) + ".r[" + std::to_string(k) + "]"
+                         : w->isFloat && w->width == 8 ? "_mm_cvtsd_f64(_mm_castps_pd(" + std::string(tn) + ".r[" + std::to_string(k) + "]))"   // (its bits, not a conversion)
                                                                                : "_mm_cvtss_f32(" + std::string(tn) + ".r[" + std::to_string(k) + "])") + ";";
                 };
                 row(s.dst, 0);
@@ -552,7 +564,7 @@ struct Out {
                 if (t.empty() && DcVariant("memset")) t = zeroRun(n.block, si);
                 if (t.empty()) t = stmt(s);
                 if (t.empty()) { if (close) { --scopeInd; line(ind, "}"); } continue; }
-                inlineNote(s, ind);
+                if (inlMarks) t += inlineMark(s); else inlineNote(s, ind);
                 addSrc(s.ip, s.src); if (rec && !s.ip) pendSyn = true;
                 root(s.val); root(s.addr); if (rec) rootIp = s.ip;
                 if (siteMarks && s.ip) { char m[32]; snprintf(m, sizeof m, " /*@%llX*/", (unsigned long long)s.ip); t += m; }
@@ -579,6 +591,10 @@ struct Out {
             return;
         }
         case NK::Unreachable: return;
+        case NK::Try:
+            line(ind, "try"); line(ind, "{"); node(n.kids[0], ind + 1); line(ind, "}");
+            for (size_t k = 1; k < n.kids.size(); ++k) { line(ind, "catch (" + fn.tries[n.block].catches[k - 1].decl + ")"); line(ind, "{"); node(n.kids[k], ind + 1); line(ind, "}"); }
+            return;
         case NK::Break: addSrc(n.ip, Prov()); line(ind, "break;"); return;
         case NK::Continue: addSrc(n.ip, Prov()); line(ind, "continue;"); return;
         case NK::Goto: addSrc(n.ip, Prov()); line(ind, "goto " + label(n.block) + ";"); return;
@@ -853,7 +869,7 @@ std::string EmitC(Decompiler& d, Function& fn, const DecompileOptions& o) {
     pm("emit:refine");
     auto dumpAst = [&](const char* tag) {   // REVERSEME_DC_AST=1: the structured tree (node kinds, blocks) before / after refinement
         if (!getenv("REVERSEME_DC_AST")) return;
-        static const char* kn[] = { "Seq", "Block", "If", "While", "DoWhile", "For", "Switch", "Case", "Break", "Continue", "Goto", "Return", "Unreachable" };
+        static const char* kn[] = { "Seq", "Block", "If", "While", "DoWhile", "For", "Switch", "Case", "Break", "Continue", "Goto", "Try", "Return", "Unreachable" };
         std::function<void(const Node&, int)> go = [&](const Node& n, int d) {
             unsigned k = (unsigned)n.k;
             fprintf(stderr, "%*s%s b%d%s\n", d * 2, "", k < sizeof kn / sizeof *kn ? kn[k] : "?", n.block, n.block >= 0 && n.block < (int)fn.b.size() ? (" @" + std::to_string(fn.b[n.block].start)).c_str() : "");
@@ -881,6 +897,7 @@ std::string EmitC(Decompiler& d, Function& fn, const DecompileOptions& o) {
     dumpAst("structured");
     if (!getenv("REVERSEME_DC_NOREFINE")) RefineAst(fn, root, gotoT);
     dumpAst("refined");
+    if (!CheckTries(fn, root, fn.tryWhy)) return std::string();   // (Decompiler::decompileImpl: again without them)
     pm("emit:vars");
     CPrinter P(d, fn);
     SetEmitAddr32(d.image().ppc());   // PPC: addresses are 32-bit; let the field/array recognizers see through the masking
@@ -1000,6 +1017,8 @@ std::string EmitC(Decompiler& d, Function& fn, const DecompileOptions& o) {
     std::vector<InlineSite> shown;   // readable `func` output only; conf 2 (conf 1 stays in `inlines` / SQL: about half of those are twin functions)
     if (P.annotateRecords && !o.compilable && !o.ir)
         if (const std::vector<InlineSite>* v = d.inlineSites(fn.rva)) { for (auto& s : *v) if (s.conf() >= 2) shown.push_back(s); if (!shown.empty()) out.inl = &shown; }
+    if (o.inlineMarks)
+        if (const std::vector<InlineSite>* v = d.inlineSites(fn.rva)) { for (auto& s : *v) if (s.conf() >= 1 && s.kind != 'c') shown.push_back(s); out.inlMarks = true; if (!shown.empty()) out.inl = &shown; }
     // scoped C++ frame objects: their declaration, printed where their scope opens
     auto ehDeclText = [&](const Function::EhObj& eo) -> std::string {
         const StackVar* sv = nullptr; for (auto& x : P.stackVars) if (x.lo == eo.off && !x.isParam && !x.isVa) sv = &x;
@@ -1178,10 +1197,12 @@ std::string EmitC(Decompiler& d, Function& fn, const DecompileOptions& o) {
             }
             break;
         }
-        if (!handlers.empty()) {
+        if (!handlers.empty() && fn.tries.empty()) {
+            if (P.castArgs && fn.tryWhy.empty() && HasTries(im, fn.rva)) o2 << "  // it had a try/catch, but nothing in the try block can throw: the original never runs the catch block either\n";
+            if (!fn.tryWhy.empty()) o2 << "  // its try/catch is not in this C (" << fn.tryWhy << "): it behaves the same only while nothing throws\n";
             o2 << "  // C++ try/catch: " << handlers.size() << " catch handler(s) (out-of-line EH funclets reached via __CxxFrameHandler, not in this function's control flow):\n";
             for (auto& h : handlers) o2 << "  //   " << h << "\n";
-        } else if (!seh.empty()) {
+        } else if (handlers.empty() && !seh.empty()) {
             o2 << "  // SEH __try: " << seh.size() << " handler(s) (out-of-line funclets via __C_specific_handler, not in this function's control flow):\n";
             for (auto& h : seh) o2 << "  //   " << h << "\n";
         }
@@ -1318,7 +1339,7 @@ std::string EmitC(Decompiler& d, Function& fn, const DecompileOptions& o) {
     for (auto& dl : decls) o2 << "  " << dl.second << "\n";
     if (!decls.empty()) o2 << "\n";
     if (getenv("REVERSEME_DC_UNINIT_NOTES")) for (auto& w : fn.warnings) o2 << "  // [dc] warning: " << w << "\n";
-    o2 << vecParams << vaStart << out.inlineRest();
+    o2 << vecParams << vaStart << (out.inlMarks ? std::string() : out.inlineRest());
     std::string head = o2.str(), bodyText = out.body.str();
     for (auto& [nm, repl] : phased)   // every use of a phased array names it through its storage (no new lines: the line map holds)
         for (std::string* t : { &head, &bodyText })
@@ -1340,7 +1361,9 @@ std::string EmitC(Decompiler& d, Function& fn, const DecompileOptions& o) {
         for (auto& e : out.ents) lm.lines.push_back(e);
         lm.lines.push_back(LineMapLine());   // the closing brace
     }
-    return head + bodyText + "}\n";
+    std::string rest;
+    if (out.inlMarks && out.inl) for (size_t k = 0; k < out.inl->size(); ++k) if (!out.inlDone.count(k)) rest += out.markText((*out.inl)[k], true);
+    return head + bodyText + "}" + rest + "\n";
 }
 
 } // namespace dc

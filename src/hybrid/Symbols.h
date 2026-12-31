@@ -1,6 +1,6 @@
 #pragma once
 // hybrid/Symbols.h -- names -> original addresses: the module's function list, the emit tree's syms.tsv,
-// and the handful of compiler libcalls (memcpy/memset/__chkstk). Port of tools/hybrid/rmh/symbols.py.
+// and the handful of compiler libcalls (memcpy/memset/__chkstk).
 #include "Toolchain.h"   // ReadFileText
 #include <cstdint>
 #include <cstdlib>

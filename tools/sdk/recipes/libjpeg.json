@@ -1,6 +1,10 @@
 {
   "name": "libjpeg",
   "profile": "libjpeg",
+  "title": "libjpeg",
+  "detect": "\\x00([6-9][a-f]?)  [0-9]{1,2}-[A-Z][a-z]{2}-[0-9]{4}\\x00",
+  "absent": "libjpeg-turbo",
+  "url_template": "https://www.ijg.org/files/jpegsrc.v{version}.tar.gz",
   "doc": "IJG libjpeg. jconfig.h comes from jconfig.vc (the Visual C++ configuration the IJG ships).",
   "versions": {
     "7":  {"url": "https://www.ijg.org/files/jpegsrc.v7.tar.gz", "file": "jpegsrc.v7.tar.gz", "sha256": "50b7866206c5be044c4a2b0d7895898f5a58d31b50e16e79cf7dea3b90337ebf", "strip": 1},

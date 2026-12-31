@@ -1,6 +1,5 @@
 #pragma once
-// hybrid/Project.h -- persistent, multi-class takeover project. Port of tools/hybrid/rmh/project.py +
-// tools/hybrid/project_cli.py. Functions are grouped into user-named CLASSES, one shared src.c per class,
+// hybrid/Project.h -- persistent, multi-class takeover project. Functions are grouped into user-named CLASSES, one shared src.c per class,
 // accumulated across runs. JSON via rm_json; the module facts come from self-exec'ing the reverseme binary
 // (`funcs --all`, `decompile-all`, `emit` -- the binary, NOT python); the takeover reuses the native engine.
 #include "Build.h"
@@ -269,6 +268,9 @@ inline void ResolveAndClassify(const std::string& self, const std::string& modul
     }
 }
 
+} // namespace
+std::map<uint32_t, size_t> RmInlinedCopies(const std::string& path);   // function -> places its body was likely pasted in (Cli.cpp)
+namespace hybrid {
 inline int ProjectStatus(const std::string& projectDir, const std::string& self) {
     Project p(projectDir); rmjson::Value meta;
     try { meta = p.load(); } catch (const ProjectError& e) { fprintf(stderr, "status: %s\n", e.what()); return 2; }
@@ -284,16 +286,19 @@ inline int ProjectStatus(const std::string& projectDir, const std::string& self)
     std::map<std::string, std::vector<std::string>> byClass; std::vector<std::string> order;
     for (auto& [c, fn] : pairs) { if (!byClass.count(c)) order.push_back(c); byClass[c].push_back(fn); }
     std::sort(order.begin(), order.end());
+    const auto copies = RmInlinedCopies(meta["module_path"].s); size_t keep = 0;   // those keep the original code
     int okCount = 0;
     for (auto& cls : order) {
         printf("class %s  (%s)\n", cls.c_str(), p.getClass(cls).srcPath().c_str());
         for (auto& fn : byClass[cls]) {
             auto& r = results[fn];
             if (!r.reasons.empty()) { std::string rs; for (size_t i = 0; i < r.reasons.size(); ++i) { if (i) rs += "; "; rs += r.reasons[i].first + " (" + r.reasons[i].second + ")"; } printf("  %-28s refused: %s\n", fn.c_str(), rs.c_str()); }
-            else { printf("  %-28s ok  rva=0x%X  size=%d\n", fn.c_str(), r.rva, r.size); ++okCount; }
+            else { auto c = copies.find(r.rva); const size_t n = c == copies.end() ? 0 : c->second; keep += n > 0;
+                printf("  %-28s ok  rva=0x%X  size=%d%s\n", fn.c_str(), r.rva, r.size, n ? ("  (likely inlined in " + std::to_string(n) + " place(s))").c_str() : ""); ++okCount; }
         }
     }
     printf("%d of %d function(s) takeable; %zu class(es)\n", okCount, (int)pairs.size(), order.size());
+    if (keep) printf("note: code that has a body pasted in keeps the original; `callers %s <function>` lists the places\n", meta["module"].s.c_str());
     return 0;
 }
 

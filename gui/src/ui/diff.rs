@@ -466,6 +466,7 @@ fn call_list(ui: &mut Ui, title: &str, list: &[Related], marks: &[CallMark], b_s
                 acts.push(Action::Diff(DiffAct::OpenIn(b_side, r.rva)));
             }
             if r.kind == "indirect" { ui.label(RichText::new("indirect").small().color(p.muted)); }
+            if r.kind == "inlined" { ui.label(RichText::new("inlined").small().color(p.muted)).on_hover_text("No call here: the body was probably pasted in by the compiler or the linker"); }
         });
     }
 }

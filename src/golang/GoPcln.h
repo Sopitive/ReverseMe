@@ -13,6 +13,7 @@
 //   0xFFFFFFF0  Go 1.18 - 1.19 nfunc nfiles textStart funcnameOff ...; {entryoff u32, funcoff u32} from textStart
 //   0xFFFFFFF1  Go 1.20+       same as 1.18
 // A _func starts with its entry (uintptr before 1.18, u32 entryoff after) and an int32 name offset.
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <string>
@@ -23,7 +24,7 @@ namespace gopcln {
 
 struct Seg { uint64_t off = 0, va = 0, size = 0; };   // file offset -> virtual address, size in the file
 
-struct Func { uint64_t va = 0; std::string name; };
+struct Func { uint64_t va = 0; std::string name; uint64_t rec = 0; };   // rec: file offset of its _func record
 
 struct Info {
     bool found = false;
@@ -34,13 +35,13 @@ struct Info {
     std::vector<Func> funcs;
     std::string version, mainPath;       // from the build info, when present
     uint64_t imageBase = 0;              // PE ImageBase, or 0 for ELF
-    bool pe = false;
+    bool pe = false, macho = false;
 };
 
 namespace detail {
 inline uint64_t Rd(const uint8_t* p, int n) { uint64_t v = 0; memcpy(&v, p, n); return v; }
 
-// file layout: PE sections or ELF loadable program headers
+// file layout: PE sections, ELF loadable program headers or Mach-O segments
 inline bool Segments(const std::vector<uint8_t>& b, std::vector<Seg>& out, uint64_t& imageBase, bool& pe) {
     out.clear(); imageBase = 0; pe = false;
     if (b.size() > 0x40 && b[0] == 'M' && b[1] == 'Z') {
@@ -75,7 +76,34 @@ inline bool Segments(const std::vector<uint8_t>& b, std::vector<Seg>& out, uint6
         }
         return true;
     }
+    if (b.size() > 0x40 && (uint32_t)Rd(&b[0], 4) == 0xFEEDFACFu) {   // Mach-O, 64-bit
+        uint32_t n = (uint32_t)Rd(&b[0x10], 4); uint64_t c = 0x20;
+        for (uint32_t i = 0; i < n && c + 72 <= b.size(); ++i) {
+            uint32_t cmd = (uint32_t)Rd(&b[c], 4), len = (uint32_t)Rd(&b[c + 4], 4); if (len < 8) break;
+            if (cmd == 0x19) { Seg g; g.va = Rd(&b[c + 24], 8); g.off = Rd(&b[c + 40], 8); g.size = Rd(&b[c + 48], 8); if (g.off < b.size() && g.va) { g.size = std::min<uint64_t>(g.size, b.size() - g.off); if (g.size) out.push_back(g); } }
+            c += len;
+        }
+        return true;
+    }
     return false;
+}
+
+// ELF64 RELATIVE relocations: field va -> the address the loader puts there. A position-independent build stores 0 in the file.
+inline std::unordered_map<uint64_t, uint64_t> Relative(const std::vector<uint8_t>& b) {
+    std::unordered_map<uint64_t, uint64_t> rela;
+    if (b.size() > 0x40 && memcmp(b.data(), "\x7f" "ELF", 4) == 0 && b[4] == 2) {
+        uint64_t shoff = Rd(&b[0x28], 8); uint16_t shentsize = (uint16_t)Rd(&b[0x3A], 2), shnum = (uint16_t)Rd(&b[0x3C], 2);
+        for (uint16_t i = 0; i < shnum; ++i) {
+            uint64_t sh = shoff + (uint64_t)i * shentsize; if (sh + 64 > b.size()) break;
+            if (Rd(&b[sh + 4], 4) != 4) continue;
+            uint64_t off = Rd(&b[sh + 0x18], 8), size = Rd(&b[sh + 0x20], 8);
+            for (uint64_t r = off; r + 24 <= off + size && r + 24 <= b.size(); r += 24) {
+                uint32_t type = (uint32_t)Rd(&b[r + 8], 4);
+                if (type == 8 || type == 1027) rela[Rd(&b[r], 8)] = Rd(&b[r + 16], 8);
+            }
+        }
+    }
+    return rela;
 }
 
 // runtime.moduledata.text, the base the 1.18+ entry offsets are relative to. Recent linkers leave the
@@ -89,19 +117,7 @@ inline uint64_t ModuleText(const std::vector<uint8_t>& b, uint64_t tableOff, uin
     if (!Segments(b, segs, ib, pe)) return 0;
     auto vaOf = [&](uint64_t off) -> uint64_t { for (auto& g : segs) if (off >= g.off && off < g.off + g.size) return g.va + (off - g.off); return 0; };
     uint64_t pcVA = vaOf(tableOff); if (!pcVA) return 0;
-    std::unordered_map<uint64_t, uint64_t> rela;           // ELF64 RELA RELATIVE: field va -> addend
-    if (!pe && b.size() > 0x40 && b[4] == 2) {
-        uint64_t shoff = Rd(&b[0x28], 8); uint16_t shentsize = (uint16_t)Rd(&b[0x3A], 2), shnum = (uint16_t)Rd(&b[0x3C], 2);
-        for (uint16_t i = 0; i < shnum; ++i) {
-            uint64_t sh = shoff + (uint64_t)i * shentsize; if (sh + 64 > b.size()) break;
-            if (Rd(&b[sh + 4], 4) != 4) continue;
-            uint64_t off = Rd(&b[sh + 0x18], 8), size = Rd(&b[sh + 0x20], 8);
-            for (uint64_t r = off; r + 24 <= off + size && r + 24 <= b.size(); r += 24) {
-                uint32_t type = (uint32_t)Rd(&b[r + 8], 4);
-                if (type == 8 || type == 1027) rela[Rd(&b[r], 8)] = Rd(&b[r + 16], 8);
-            }
-        }
-    }
+    std::unordered_map<uint64_t, uint64_t> rela = Relative(b);
     auto ptr = [&](uint64_t off) -> uint64_t {
         if (off + 8 > b.size()) return 0;
         uint64_t v = Rd(&b[off], 8); if (v) return v;
@@ -174,7 +190,7 @@ inline bool TryTable(const std::vector<uint8_t>& b, uint64_t t, Info& in) {
             if ((uint32_t)Rd(&b[f], 4) != entry) return false;    // _func.entryoff repeats the table's
             int32_t no = (int32_t)Rd(&b[f + 4], 4); std::string nm;
             if (no < 0 || !CStr(b, names + (uint64_t)no, nm)) return false;
-            fs.push_back({ text + entry, nm });
+            fs.push_back({ text + entry, nm, f });
         }
         in.textStart = text; in.goRange = magic == 0xFFFFFFF1u ? "1.20+" : "1.18-1.19";
     } else if (magic == 0xFFFFFFFAu) {
@@ -188,7 +204,7 @@ inline bool TryTable(const std::vector<uint8_t>& b, uint64_t t, Info& in) {
             uint64_t f = ft + fo; if (f + ps + 4 > b.size() || W(f) != pc) return false;
             int32_t no = (int32_t)Rd(&b[f + ps], 4); std::string nm;
             if (no < 0 || !CStr(b, names + (uint64_t)no, nm)) return false;
-            fs.push_back({ pc, nm });
+            fs.push_back({ pc, nm, f });
         }
         in.goRange = "1.16-1.17";
     } else if (magic == 0xFFFFFFFBu) {
@@ -201,7 +217,7 @@ inline bool TryTable(const std::vector<uint8_t>& b, uint64_t t, Info& in) {
             uint64_t f = t + fo; if (f + ps + 4 > b.size() || W(f) != pc) return false;
             int32_t no = (int32_t)Rd(&b[f + ps], 4); std::string nm;
             if (no < 0 || !CStr(b, t + (uint64_t)no, nm)) return false;
-            fs.push_back({ pc, nm });
+            fs.push_back({ pc, nm, f });
         }
         in.goRange = "1.2-1.15";
     } else return false;
@@ -229,10 +245,11 @@ inline void BuildInfo(const std::vector<uint8_t>& b, Info& in) {
 }
 } // namespace detail
 
-// Read a Go binary (PE or ELF). found=false: no pclntab (not Go, or packed).
+// Read a Go binary (PE, ELF or Mach-O). found=false: no pclntab (not Go, or packed).
 inline Info Read(const std::vector<uint8_t>& b) {
     Info in; std::vector<Seg> segs;
     if (!detail::Segments(b, segs, in.imageBase, in.pe)) return in;
+    in.macho = b.size() > 4 && b[0] == 0xCF && b[1] == 0xFA;
     static const uint32_t magics[] = { 0xFFFFFFF1u, 0xFFFFFFF0u, 0xFFFFFFFAu, 0xFFFFFFFBu };
     for (uint64_t i = 0; i + 8 <= b.size() && !in.found; i += 4) {   // the table is pointer-aligned
         uint32_t m; memcpy(&m, &b[i], 4);

@@ -75,12 +75,6 @@ void Server::Log(const std::string& level, const std::string& text) {
     n(Value(o));
 }
 
-void Server::CancelAll() {
-    std::lock_guard<std::mutex> lk(mu_);
-    for (auto& kv : running_) kv.second.cancel->store(true);
-    cv_.notify_all();
-}
-
 void Server::WaitIdle() {
     std::unique_lock<std::mutex> lk(mu_);
     cv_.wait(lk, [&] { return inflight_ == 0; });

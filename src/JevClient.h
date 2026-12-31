@@ -183,12 +183,6 @@ inline std::string LoadApiKey(std::string& sourceOut) {
     return "";
 }
 
-// A key must never reach a log, a --json blob or an error message intact.
-inline std::string RedactKey(const std::string& k) {
-    if (k.size() <= 12) return "********";
-    return k.substr(0, 10) + "…" + k.substr(k.size() - 4);
-}
-
 // ---------------------------------------------------------------------------
 // transport
 // ---------------------------------------------------------------------------

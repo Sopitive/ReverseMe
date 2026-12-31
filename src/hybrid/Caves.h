@@ -1,6 +1,6 @@
 #pragma once
 // hybrid/Caves.h -- free executable byte ranges (int3/nop padding) a continuation or hook body may take.
-// Port of tools/hybrid/rmh/caves.py. Single-shot takeover uses IsPadding (via Image::extent); Pool /
+// Single-shot takeover uses IsPadding (via Image::extent); Pool /
 // GapCaves are here for completeness / the project path.
 #include "Pe.h"
 #include <algorithm>

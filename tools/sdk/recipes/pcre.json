@@ -1,0 +1,54 @@
+{
+ "name": "pcre",
+ "title": "PCRE",
+ "profile": "pcre-icu",
+ "detect": "\\x00([78]\\.[0-9]{2}) 20[0-9]{2}-[0-9]{2}-[0-9]{2}\\x00",
+ "url_template": "https://downloads.sourceforge.net/project/pcre/pcre/{version}/pcre-{version}.tar.gz",
+ "versions": {},
+ "prep": [
+  {
+   "op": "copy",
+   "from": "config.h.generic",
+   "to": "config.h",
+   "ignore_fail": true
+  },
+  {
+   "op": "copy",
+   "from": "pcre.h.generic",
+   "to": "pcre.h",
+   "ignore_fail": true
+  },
+  {
+   "op": "copy",
+   "from": "pcre_chartables.c.dist",
+   "to": "pcre_chartables.c",
+   "ignore_fail": true
+  }
+ ],
+ "sources": [
+  "pcre_*.c"
+ ],
+ "exclude": [
+  "pcre_printint.c"
+ ],
+ "includes": [
+  "."
+ ],
+ "defines": [
+  "_CRT_SECURE_NO_WARNINGS",
+  "_CRT_NONSTDC_NO_WARNINGS",
+  "NDEBUG",
+  "HAVE_CONFIG_H",
+  "PCRE_STATIC",
+  "SUPPORT_UTF",
+  "SUPPORT_UCP",
+  "SUPPORT_PCRE8"
+ ],
+ "cflags": [
+  "/Gy"
+ ],
+ "link_libs": [
+  "libvcruntime.lib",
+  "kernel32.lib"
+ ]
+}

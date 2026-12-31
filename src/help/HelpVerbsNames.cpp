@@ -646,14 +646,51 @@ void AddVerbsNames(std::vector<VerbDoc>& v) {
         "sigs builddiff xdiff names topic:naming",
         "all"});
 
+    v.push_back({"rust", "", "names",
+        "Rust binaries: compiler release, crates with versions, and the source file and line of every panic with its function -- even when stripped",
+        "reverseme rust <file|module> [--crates | --locations | --funcs] [--own] [--match TEXT] [--json]\n",
+        "<file|module> a Rust program or library: Windows PE, ELF or Mach-O\n",
+        "--crates      every dependency: name, version, source files seen, panic locations\n"
+        "--locations   every place that can panic: address of the record, file:line:column, the functions using it\n"
+        "--funcs       the same by function: its address and the source lines known for it\n"
+        "--own         (--locations, --funcs) only the program's own source, not the standard library or crates\n"
+        "--match TEXT  only files (or crates) containing TEXT, any case\n"
+        "--json        {file, format, rustc, commit, locations_total, locations_used, crates, own[, locations][, functions]}\n",
+        "A Rust program keeps the source position of every index, unwrap, division and panic! for its messages,\n"
+        "also when stripped. Those records (core::panic::Location) are found by their shape, and the function that\n"
+        "uses one by the instruction that loads its address (x64 only; function starts from .pdata or .eh_frame_hdr).\n"
+        "Code inlined from another function shows that function's lines too. The compiler release comes from the\n"
+        "commit in the standard library's paths, or an ELF .comment; dependencies from cargo's folder names. A build\n"
+        "with -Zlocation-detail=none or --remap-path-prefix has less or renamed paths.\n"
+        "Exit codes: 0 ok, 1 usage, 2 unreadable / no Rust traces.\n",
+        "Overview: compiler, crates, location counts, the program's own source files (most locations first).\n"
+        "--locations: `0xVA  file:line:col  in 0xFUNCTION, ...`. --funcs: `0xVA  file:line,line; file:line`.\n",
+        "reverseme rust tool.exe\n"
+        "    which compiler and crates it was built with\n"
+        "reverseme rust tool.exe --funcs --own\n"
+        "    the program's own functions, each with where it is in the source\n",
+        "go triage sdk",
+        "all"});
     v.push_back({"go", "", "names",
-        "Go binaries: version, main module and every function name from the runtime's own symbol table (pclntab), even when stripped",
-        "reverseme go <file|module> [--funcs [--match TEXT]] [--json]\n"
+        "Go binaries: version, every function name with source file and lines, types with fields and methods, interface tables -- even when stripped",
+        "reverseme go <file|module> [--funcs [--lines]] [--match TEXT] [--json]\n"
+        "reverseme go <file|module> --types [--c] [--match TEXT] [--json]\n"
+        "reverseme go <file|module> --itabs [--match TEXT] [--json]\n"
+        "reverseme go <file|module> --abi [--match TEXT] [--json]\n"
         "reverseme go <file|module> --apply [--dry-run]\n",
-        "<file|module> a Go program or library: Windows PE or ELF (Linux, Android), any Go since 1.2\n",
+        "<file|module> a Go program or library: Windows PE, ELF (Linux, Android) or Mach-O, any Go since 1.2\n",
         "--funcs       every function: address and Go name (pkg.Func, pkg.(*T).Method, closures .func1)\n"
-        "--match TEXT  (--funcs) only names containing TEXT (any case)\n"
-        "--json        {file, format, go, pclntab, main, functions, main_functions[, funcs:[{va, name}]]}\n"
+        "--lines       (implies --funcs) with each function's source file and first-last line (Go 1.16+)\n"
+        "--types       the named types as Go declarations: fields with offsets and tags, method signatures and\n"
+        "              addresses (Go 1.16+)\n"
+        "--c           (implies --types) the structs as a packed C header for `reverseme types <module> import`\n"
+        "--itabs       which type is used as which interface, and the function behind each method\n"
+        "--abi         (64-bit Windows, Go 1.17+) the registers each function takes and returns, with their sizes in\n"
+        "              bytes: what `func` prints as parameters and results. Worked out from the code\n"
+        "--match TEXT  only names containing TEXT (any case); with --types also the predeclared and unnamed ones\n"
+        "--json        {file, format, go, pclntab, main, functions, main_functions[, funcs:[{va, name[, file, first, last]}]]};\n"
+        "              --types: types:[{va, name, is, size, fields, methods}]; --itabs: itabs:[{va, interface, type, methods}];\n"
+        "              --abi: functions:[{va, name, args, results, noreturn, kind}]\n"
         "--apply       (PE) store the names (by=go:pclntab, confidence high) for func, callers, sql and the\n"
         "              rest. Replaces guesses, signature, pool and autotag names; keeps names you or an\n"
         "              import gave\n"
@@ -662,7 +699,8 @@ void AddVerbsNames(std::vector<VerbDoc>& v) {
         "it survives `-ldflags=-s -w`, which strips the ELF / PE symbol tables. It is found by its\n"
         "header (magic, instruction quantum, pointer size) and checked by walking the function table\n"
         "(sorted entries, each _func repeating its entry, readable names), so no section name is\n"
-        "needed. Layouts: Go 1.2-1.15, 1.16-1.17, 1.18-1.19 and 1.20+. The Go version and the main\n"
+        "needed. Layouts: Go 1.2-1.15, 1.16-1.17, 1.18-1.19 and 1.20+. Types and interface tables are what the\n"
+        "runtime keeps for reflection: read from its module record, through Go 1.27. The Go version and the main\n"
         "module come from the build info blob (Go 1.18+). A packed binary (UPX and the like) shows no\n"
         "table until unpacked. Exit codes: 0 ok, 1 usage, 2 unreadable / no Go symbol table.\n",
         "Overview: `// <file>`, `// Go go1.N (pclntab layout ...), PE|ELF, pointer size 8`, the main\n"

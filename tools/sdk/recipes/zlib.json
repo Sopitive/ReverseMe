@@ -1,6 +1,11 @@
 {
   "name": "zlib",
   "profile": "zlib",
+  "title": "zlib",
+  "present": "incorrect header check\\x00",
+  "try": ["1.1.3", "1.1.4", "1.2.1", "1.2.2", "1.2.3", "1.2.4", "1.2.5", "1.2.6", "1.2.7", "1.2.8", "1.2.9", "1.2.10", "1.2.11", "1.2.12", "1.2.13", "1.3", "1.3.1"],
+  "detect": "(?:deflate|inflate) (1\\.[0-9.]*[0-9]) Copyright",
+  "url_template": "https://github.com/madler/zlib/archive/refs/tags/v{version}.tar.gz",
   "doc": "zlib (madler). 1.2.x and 1.1.x share the file list; 1.1.x has no gz*.c (gzio.c) -- the sources list is globbed and filtered per version.",
   "versions": {
     "1.2.11": {"url": "https://github.com/madler/zlib/archive/refs/tags/v1.2.11.tar.gz", "file": "zlib-1.2.11.tar.gz", "sha256": "629380c90a77b964d896ed37163f5c3a34f6e6d897311f1df2a7016355c45eff", "strip": 1},

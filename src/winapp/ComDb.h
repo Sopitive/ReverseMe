@@ -33,7 +33,6 @@ public:
     std::vector<std::string> classesOfApp(const std::string& appId) const;
     std::vector<std::string> keyNames(const std::string& path) const;                       // subkey names below Classes\\<path>
     bool machineDefaults(std::vector<std::pair<std::string, SdInfo>>& out) const;          // Microsoft\Ole default permissions
-    size_t classCount() const, interfaceCount() const;
     WinRoot wr; std::string hivePath; bool dirty = false;
 private:
     Hive h_; ServiceSet svc_; bool haveSvc_ = false;

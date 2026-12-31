@@ -3,8 +3,6 @@
 #include <algorithm>
 namespace hbc {
 
-std::string ModuleHint(const Bundle& b, const Index& ix, int mi) { return mi < 0 ? "" : ix.mods[mi].hint; (void)b; }
-
 
 int CmdModules(Session& s) {
     const Bundle& b = s.b; const Index& ix = s.Ix(); std::regex re; std::string err, pat = s.a.Opt("--match");

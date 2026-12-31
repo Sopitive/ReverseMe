@@ -60,6 +60,34 @@ def ranges_of(b):
     return m
 
 
+def cross_module(pdb):
+    """A link-time (/LTCG) PDB names an inlinee of another object as 0x80000000 | import module << 20 | index: the module's import
+    list gives the other object and its local id, that object's export list the global id, the id stream the name.
+    -> resolve(module name, id) -> function name or None"""
+    def dump(what): return subprocess.run(["llvm-pdbutil", "dump", what, pdb], capture_output=True, text=True).stdout.splitlines()
+    mod_re = re.compile(r"\s*Mod \d+ \| `(.*)`")
+    exports, imports, names, cur = {}, {}, {}, None
+    for l in dump("--xme"):
+        if m := mod_re.match(l): cur = exports.setdefault(m.group(1).lower(), {})
+        elif (m := re.match(r"\s*(0x[0-9A-F]+) \| (0x[0-9A-F]+)", l)) and cur is not None: cur[int(m.group(1), 16)] = int(m.group(2), 16)
+    for l in dump("--xmi"):
+        if m := mod_re.match(l): cur = imports.setdefault(m.group(1).lower(), []); continue
+        if cur is None or "Type IDs" in l: continue
+        if "|" in l: head, l = l.split("|", 1); cur.append((head.strip().lstrip(".").lower(), []))
+        if cur: cur[-1][1].extend(int(x, 16) for x in re.findall(r"0x[0-9A-F]+", l))
+    for l in dump("--ids"):
+        if m := re.match(r"\s*(0x[0-9A-F]+) \| LF_M?FUNC_ID \[.*?\]", l): cur = int(m.group(1), 16)
+        elif (m := re.match(r"\s*name = (.*?), (?:type|class type) = ", l)) and cur: names[cur] = m.group(1); cur = None
+        elif " | LF_" in l: cur = None
+    def resolve(mod, i):
+        if not i & 0x80000000: return names.get(i)
+        lst = imports.get(mod.lower(), []); k = (i >> 20) & 0x7FF; n = i & 0xFFFFF
+        if k >= len(lst) or n >= len(lst[k][1]): return None
+        owner = [e for name, e in exports.items() if name.endswith(lst[k][0])]
+        return names.get(owner[0].get(lst[k][1][n])) if len(owner) == 1 else None
+    return resolve
+
+
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument("exe"); ap.add_argument("pdb")
     ap.add_argument("--out"); ap.add_argument("--stats", action="store_true"); a = ap.parse_args()
@@ -72,9 +100,11 @@ def main():
     def sec_rva(sec, off): return secs[sec - 1][0] + off
     funcs, sites = {}, []
     stack, cur = [], None  # open inline sites
+    mod, resolve, unnamed = "", cross_module(a.pdb), 0
     i = 0
     while i < len(txt):
         l = txt[i]
+        if m := re.match(r"\s*Mod \d+ \| `(.*)`", l): mod = m.group(1)
         m = re.match(r"\s*\d+ \| S_[LG]PROC32 \[.*`(.*)`", l)
         if m:
             n = re.search(r"addr = (\d+):(\d+), code size = (\d+)", txt[i + 1])
@@ -82,17 +112,20 @@ def main():
             funcs[cur["rva"]] = cur; stack = []
         m = re.match(r"\s*(\d+) \| S_INLINESITE(?:2)? \[", l)
         if m and cur:
-            n = re.search(r"inlinee = 0x[0-9A-F]+ \((.*)\), parent = (\d+), end = (\d+)", txt[i + 1])
+            n = re.search(r"inlinee = (0x[0-9A-F]+)(?: \((.*)\))?, parent = (\d+), end = (\d+)", txt[i + 1])
+            who = n.group(2) or resolve(mod, int(n.group(1), 16))
+            if who is None: who = "?"; unnamed += 1
             hexs = ""; j = i + 2
             while j < len(txt) and re.match(r"\s+[0-9A-F]+\s", txt[j] + " ") and not txt[j].lstrip().startswith("S_") and "|" not in txt[j][:12]:
                 hexs += txt[j].split()[0]; j += 1
             rs = ranges_of(bytes.fromhex(hexs)) if hexs else []
             stack.append(int(m.group(1)))
-            sites.append({"func": cur["name"], "func_rva": cur["rva"], "inlinee": n.group(1), "depth": 0,
-                          "ranges": [[cur["rva"] + a_, cur["rva"] + b_] for a_, b_ in rs], "_end": int(n.group(3))})
+            sites.append({"func": cur["name"], "func_rva": cur["rva"], "inlinee": who, "depth": 0,
+                          "ranges": [[cur["rva"] + a_, cur["rva"] + b_] for a_, b_ in rs], "_end": int(n.group(4))})
         if re.match(r"\s*\d+ \| S_INLINESITE_END", l) and stack:
             stack.pop()
         i += 1
+    if unnamed: print(f"gt.py: {unnamed} of {len(sites)} inline sites name no function", file=sys.stderr)
     names = {f["name"] for f in funcs.values()}
     # depth: nesting by range containment inside the same function
     for s in sites:

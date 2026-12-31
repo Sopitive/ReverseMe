@@ -173,8 +173,15 @@ network drive. See `docs/POOL.md`.
 ### Go programs
 
 `go <file>` reads the Go runtime's own symbol table, which survives stripping: Go version, main module and
-every function name. `go <file> --apply` stores the names of a Windows build for every other verb. See
+every function name; `--lines` adds source file and lines, `--types` the structs with their fields and methods, `--itabs`
+what each interface call can reach. In a Windows build of Go 1.17 or later the decompiler follows Go's own calling
+convention (`--abi` lists it). `go <file> --apply` stores the names of a Windows build for every other verb. See
 `docs/GO.md`.
+
+`rust <file>` tells the compiler release, the crates with their versions, and the source file and line of every panic with
+the function it is in (`--funcs --own` for the program's own code), also in a stripped program. See `docs/RUST.md`.
+
+`lua <file>` lists compiled Lua 5.1 to 5.5 and LuaJIT bytecode. See `docs/LUA.md`.
 
 ### Running one function
 

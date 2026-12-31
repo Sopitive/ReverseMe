@@ -1,6 +1,6 @@
 #pragma once
 // hybrid/Chunker.h -- cut a function's block list into chunks that fit the available spans, then verify by
-// assembling. Port of tools/hybrid/rmh/chunker.py.
+// assembling.
 #include "AsmParse.h"
 #include "Coff.h"
 #include "EmitAsm.h"

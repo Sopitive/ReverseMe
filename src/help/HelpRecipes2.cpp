@@ -66,15 +66,18 @@ R"RM(Goal: a function's body repeats the same dozen lines (a bitstream write, a 
 bounds check): that is a small function the compiler pasted in. Find which function, and every
 other place it was pasted.
 
-1. The inlined bodies of one function (by RVA):
+1. The inlined bodies inside one function:
      reverseme inlines mylib.dll 0x75508
    Rows: `<fn> +0x<start>..0x<end>  inlines <template> (M of L insns, S skipped; rcx<-rsi | rax->eax)`.
    <template> is a function of the module whose instructions the region repeats; the bindings show
    which of the caller's registers it reads and where its result went.
 2. Who else inlines that helper (the callers it no longer has):
+     reverseme callers mylib.dll 0x16EF8          (real callers first, then "likely inlined")
      reverseme inlines mylib.dll --of 0x16EF8
 3. `func` marks the conf 2 regions in its output as `// inlined: sub_X (...)` above the first
    statement they produced; REVERSEME_DC_NO_INLINES=1 hides them.
+   In a source tree (`emit`) the same blocks carry `/* RM:inlined sub_X ... */`, and copies that are plainly the
+   helper's own statements are calls of one `sub_X__inl` (help emit, "Inlined helpers").
 4. A body every caller inlined has no function to name; look for regions repeated across the module:
      reverseme inlines mylib.dll --clones
    Rows `repeats the region at <fn>+0x<rva>` name the first copy. Treat these as leads (about 45%
@@ -82,8 +85,8 @@ other place it was pasted.
 5. In SQL (every site, joinable with functions and xrefs):
      reverseme db mylib.dll --inlines
      reverseme sql mylib.dll "SELECT template_name, count(*) FROM inline_sites WHERE conf >= 1 GROUP BY template ORDER BY 2 DESC LIMIT 20"
-Confidence: conf 2 was right about 80% of the time against the PDB's own inline records, conf 1 about
-74%. The scan misses regions the optimiser rewrote beyond recognition (about 70% of the real sites in
+Confidence: conf 2 was right 80-95% of the time against the PDB's own inline records, conf 1 65-90%
+(best on link-time, LTCG, code). The scan misses regions the optimiser rewrote beyond recognition (about 70% of the real sites in
 the test corpus; the larger and call-heavy the helper, the more likely it is found).
 
 See also: help inlines, help func, help sql, howto find-by-constant

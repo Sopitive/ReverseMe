@@ -1,13 +1,13 @@
 //! Recompile > Library source: the libraries found in the module and where the source of each comes from.
 use crate::app::action::Action;
 use crate::app::core::Core;
-use crate::app::libsrc::{named, set_source, source_of};
+use crate::app::libsrc::{named, origin_text, set_source, source_of, Fetched};
 use crate::app::recomp::RecompAct;
 use crate::settings::LibSource;
 use egui::{Context, RichText, TextEdit};
 use std::collections::BTreeMap;
 
-struct Line { lib: String, functions: u64, version: String, published: bool, exact: usize }
+struct Line { lib: String, functions: u64, version: String, fetched: Option<Fetched>, exact: usize }
 
 pub fn show(ctx: &Context, core: &mut Core, acts: &mut Vec<Action>) {
     let Some(mut win) = core.dialogs.library_sources.clone() else { return };
@@ -23,11 +23,22 @@ pub fn show(ctx: &Context, core: &mut Core, acts: &mut Vec<Action>) {
     let given = |lib: &str| exact.iter().filter(|(k, _)| k.as_str() == lib || k.strip_prefix(lib).is_some_and(|r| r.starts_with(' '))).map(|(_, n)| n).sum::<usize>();
     let mut lines: Vec<Line> = l.extra.sdk.runs.ready().map(|v| v.as_slice()).unwrap_or_default().iter().filter(|r| r.kind == "sdk" || r.kind == "crt" || r.kind == "stl").map(|r| Line {
         lib: r.sdk.clone(), functions: r.members, version: r.version.split(' ').next().filter(|v| *v != "unknown").unwrap_or("").into(),
-        published: win.published.iter().any(|(n, v)| *n == r.sdk && r.version.starts_with(v.as_str())), exact: given(&r.sdk.to_lowercase()),
+        fetched: win.fetched.iter().flatten().find(|f| f.lib == r.sdk).cloned(), exact: 0,
     }).collect();
     lines.sort_by_key(|x| std::cmp::Reverse(x.functions));
+    // libraries inside other ones (FLAC in FMOD), which detection counts as part of those
+    if !loading {
+        for f in win.fetched.iter().flatten() {
+            if !lines.iter().any(|x| x.lib == f.lib) { lines.push(Line { lib: f.lib.clone(), functions: 0, version: f.version.clone(), fetched: Some(f.clone()), exact: 0 }); }
+        }
+    }
+    for x in &mut lines {
+        let (lib, title) = (x.lib.to_lowercase(), x.fetched.as_ref().map(|f| f.title.to_lowercase()).unwrap_or_default());
+        x.exact = given(&lib) + if title.is_empty() || title == lib { 0 } else { given(&title) };
+        if let Some(f) = x.fetched.as_ref().filter(|f| !f.version.is_empty()) { x.version = f.version.clone(); }
+    }
     for n in named(&core.settings.library_sources, &module) {
-        if !lines.iter().any(|x| x.lib == n) { lines.push(Line { exact: given(&n.to_lowercase()), lib: n, functions: 0, version: String::new(), published: false }); }
+        if !lines.iter().any(|x| x.lib == n) { lines.push(Line { exact: given(&n.to_lowercase()), lib: n, functions: 0, version: String::new(), fetched: None }); }
     }
     let (mut open, mut start, mut set) = (true, false, vec![]);
     egui::Window::new("Library source").open(&mut open).default_width(820.0).default_pos([120.0, 90.0]).show(ctx, |ui| {
@@ -35,7 +46,7 @@ pub fn show(ctx: &Context, core: &mut Core, acts: &mut Vec<Action>) {
         ui.label(RichText::new("A library built into a program can be matched against its real source: compiled with the program's own compiler, its functions come out byte for byte the same.").color(p.muted));
         ui.label(RichText::new("If a library's source is not public, or you have the exact version, give your own copy: a folder with its source or .lib files, or one .lib. It is only read, and nothing is sent anywhere.").color(p.muted));
         ui.add_space(6.0);
-        if loading { ui.horizontal(|ui| { ui.spinner(); ui.label("Looking for libraries\u{2026}"); }); }
+        if loading || win.fetched.is_none() { ui.horizontal(|ui| { ui.spinner(); ui.label("Looking for libraries\u{2026}"); }); }
         egui::ScrollArea::vertical().max_height((ctx.screen_rect().height() - 330.0).max(160.0)).auto_shrink([false, true]).show(ui, |ui| {
             for x in &lines {
                 let was = source_of(&core.settings.library_sources, &module, &x.lib);
@@ -54,7 +65,12 @@ pub fn show(ctx: &Context, core: &mut Core, acts: &mut Vec<Action>) {
                         });
                     });
                     if s.path.is_empty() {
-                        ui.label(RichText::new(if x.published { "Published source: downloaded from the project's own site" } else { "No published source known: give your own copy to match it" }).color(if x.published { p.text } else { p.muted }));
+                        let o = win.origins.get(&x.lib);
+                        let (text, ready) = if win.fetched.is_none() { ("Looking for its source\u{2026}".into(), false) } else { origin_text(x.fetched.as_ref(), o, x.functions) };
+                        ui.label(RichText::new(text).color(if ready { p.text } else { p.muted }));
+                        if let Some(o) = o.filter(|o| !ready && x.functions > 0 && win.fetched.is_some() && !o.url.is_empty()) {
+                            ui.horizontal_wrapped(|ui| for u in std::iter::once(&o.url).chain(&o.also) { ui.hyperlink_to(u.trim_start_matches("https://"), u); });
+                        }
                     } else {
                         let there = std::path::Path::new(&s.path).exists();
                         ui.label(RichText::new(if there { format!("Your copy: {}", s.path) } else { format!("Not there any more: {}", s.path) }).color(if there { p.text } else { p.bad }));
@@ -70,7 +86,7 @@ pub fn show(ctx: &Context, core: &mut Core, acts: &mut Vec<Action>) {
                 ui.add_space(4.0);
             }
         });
-        if lines.is_empty() && !loading { ui.label("No known library was found in this module."); }
+        if lines.is_empty() && !loading && win.fetched.is_some() { ui.label("No known library was found in this module."); }
         ui.horizontal(|ui| {
             ui.label("Another library:");
             ui.add(TextEdit::singleline(&mut win.add).desired_width(170.0).hint_text("its name"));
@@ -81,7 +97,7 @@ pub fn show(ctx: &Context, core: &mut Core, acts: &mut Vec<Action>) {
             }
         });
         ui.separator();
-        let ready = lines.iter().any(|x| { let s = source_of(&core.settings.library_sources, &module, &x.lib); !s.off && (x.published || !s.path.is_empty()) });
+        let ready = lines.iter().any(|x| { let s = source_of(&core.settings.library_sources, &module, &x.lib); !s.off && (x.fetched.is_some() || !s.path.is_empty()) });
         if ui.add_enabled(ready && !busy, super::widgets::primary(ui.ctx(), "Match")).on_disabled_hover_text(if busy { "A search is running" } else { "No library here has source yet" }).clicked() { start = true; }
     });
     if start {   // what is on screen is what runs, copies remembered from another module included

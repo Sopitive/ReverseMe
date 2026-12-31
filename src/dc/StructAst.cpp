@@ -10,6 +10,8 @@
 #include "dc/Struct.h"
 #include "dc/Passes.h"
 #include <algorithm>
+#include <array>
+#include <map>
 #include <functional>
 
 namespace dc {
@@ -257,6 +259,57 @@ public:
         return false;
     }
 
+    // where control goes after try block t (entered at the exception edge b): what follows its body and its catch blocks
+    bool loudE(const EP& e) const { if (!e) return false; if (e->op == Op::Call && !fn.quiet.count(e->ip)) return true; for (auto& a : e->a) if (loudE(a)) return true; return false; }
+    bool loud(int x) const {   // a call that can throw
+        for (auto& s : fn.b[x].st) if ((s.k == SK::Call && !fn.quiet.count(s.ip)) || loudE(s.val) || loudE(s.addr)) return true;
+        return loudE(fn.b[x].t.cond) || loudE(fn.b[x].t.retVal);
+    }
+    std::vector<int> inTry;   // the try blocks whose bodies are being built
+    std::map<int, std::vector<char>> outer;   // try block -> what is not in it and must stay outside: calls that can throw, and what the code after them runs into
+    bool leavesTry(int b) {
+        for (int t : inTry) {
+            if (fn.b[b].tryMask >> t & 1) continue;
+            std::vector<char>& o = outer[t];
+            if (o.empty()) {
+                o.assign(N, 0); std::vector<int> st;
+                for (int x = 0; x < N; ++x) if (!fn.b[x].dead && !(fn.b[x].tryMask >> t & 1) && loud(x)) { o[x] = 1; st.push_back(x); }
+                while (!st.empty()) { int x = st.back(); st.pop_back(); for (int y : fn.b[x].succ) if (!o[y] && !fn.b[y].dead && !(fn.b[y].tryMask >> t & 1) && !smallExit(y)) { o[y] = 1; st.push_back(y); } }
+            }
+            if (o[b]) return true;
+        }
+        return false;
+    }
+    int tryJoin(int b, int t) const {
+        auto calls = [&](int x) { for (auto& s : fn.b[x].st) if (s.k == SK::Call || (s.val && HasSideEffects(s.val))) return true; return false; };
+        std::vector<char> in(N, 0);
+        for (int x = 0; x < N; ++x) if (!fn.b[x].dead && (fn.b[x].tryMask >> t & 1)) in[x] = 1;
+        for (int x = b, t2 = t; CatchBranch(fn.b[x].t, &t2) && t2 == t; x = fn.b[x].succ[1]) {
+            in[x] = 1;
+            const int h = fn.b[x].succ[0]; bool empty = false;
+            for (int q : fn.b[h].pred) if (!fn.b[q].dead && (fn.b[q].tryMask >> t & 1) && !CatchBranch(fn.b[q].t)) empty = true;   // `catch (...) { }`: straight on to where the try block goes too
+            if (!empty) for (int y = 0; y < N; ++y) if (!fn.b[y].dead && dom.dominates(h, y)) in[y] = 1;
+        }
+        std::map<int, int> outs;
+        for (int x = 0; x < N; ++x) if (in[x]) for (int s : fn.b[x].succ) {
+            for (int hop = 0; hop < 4 && s >= 0 && !in[s] && fn.b[s].t.k == TK::Jmp && fn.b[s].pred.size() == 1 && !calls(s); ++hop) s = fn.b[s].succ[0];   // copies on the edge
+            if (!in[s]) ++outs[s];
+        }
+        if (outs.empty()) return -1;
+        if (outs.size() == 1) return outs.begin()->first;
+        // a way out that runs through a call which can throw is no part of the body
+        auto loudTo = [&](int o, int s) { for (int x = 0; x < N; ++x) if (!in[x] && !fn.b[x].dead && x != s && (x == o || reaches(o, x, s)) && loud(x)) return true; return false; };
+        // several ways out: the one the most of the others run into (then: not a copied return, then the most used)
+        int best = -1; std::array<int, 5> top{};
+        for (auto& [s, n] : outs) {
+            int into = 0, from = 0, bad = 0;
+            for (auto& [o, m] : outs) if (o != s) { bad += loudTo(o, s); into += reaches(o, s, -1); from += reaches(s, o, -1); }
+            std::array<int, 5> q{ -bad, into, -from, !smallExit(s), n };
+            if (best < 0 || q > top) { best = s; top = q; }
+        }
+        return best;
+    }
+
     int joinOf(int b, const Ctx& c) {
         int j = ipdom[b];
         if (j < 0 || j >= N) return -1;
@@ -279,6 +332,12 @@ public:
             auto tag = [&] { if (!out.kids.empty() && (out.kids.back().k == NK::Break || out.kids.back().k == NK::Continue || out.kids.back().k == NK::Goto)) out.kids.back().ip = mySrc; };
             if (!(first && atHeader) && exitEdge(b, c, out)) { tag(); return out; }
             first = false;
+            // (a few statements the body and the catch blocks all end with, `v = 0;` on the way to what follows: a copy in each -- laid out
+            //  once it would be in the first catch block, where nothing else can jump)
+            if (!inTry.empty() && !emitted[b] && !gotoT[b] && dupBudget > 0 && smallJmp(b) && !loud(b) && isStop(stops, fn.b[b].succ[0]) && leavesTry(b)) {
+                --dupBudget; out.kids.push_back(leaf(NK::Block, b)); b = fn.b[b].succ[0]; continue;
+            }
+            if (!inTry.empty() && leavesTry(b)) { gotoT[b] = 1; out.kids.push_back(leaf(NK::Goto, b)); tag(); return out; }   // not a part of the try block, nor a copy in it
             if (emitted[b]) {
                 if (smallJmp(b) && dupBudget > 0 && !gotoT[b]) { --dupBudget; out.kids.push_back(leaf(NK::Block, b)); b = fn.b[b].succ[0]; continue; }
                 out.kids.push_back(gotoOrCopy(b, c)); tag(); return out;
@@ -303,6 +362,30 @@ public:
             case TK::Jmp: srcIp = B.t.ip; b = B.succ[0]; continue;
             case TK::Ret: out.kids.push_back(leaf(NK::Return, b)); return out;
             case TK::Br: {
+                if (int t = -1; CatchBranch(B.t, &t)) {
+                    Node n; n.k = NK::Try; n.block = t; n.kids.emplace_back();
+                    int j = tryJoin(b, t), x = b;
+                    std::vector<int> as = j >= 0 ? std::vector<int>{ j } : stops, handlers;
+                    for (int t2 = -1;;) {
+                        handlers.push_back(fn.b[x].succ[0]); x = fn.b[x].succ[1];
+                        if (!CatchBranch(fn.b[x].t, &t2) || t2 != t || emitted[x]) break;
+                        emitted[x] = 1; out.kids.push_back(leaf(NK::Block, x));   // (the next catch block's edge: a block without statements)
+                    }
+                    inTry.push_back(t); n.kids[0] = seqS(x, as, c);
+                    for (bool more = j >= 0; more;) {   // its blocks only a goto leads to stay in it
+                        more = false;
+                        for (int q = 0; q < N && !more; ++q) {
+                            if (!gotoT[q] || emitted[q] || fn.b[q].dead || !(fn.b[q].tryMask >> t & 1)) continue;
+                            gotoT[j] = 1; n.kids[0].kids.push_back(leaf(NK::Goto, j));
+                            n.kids[0].kids.push_back(seqS(q, as, c)); more = true;
+                        }
+                    }
+                    inTry.pop_back();
+                    for (int h : handlers) n.kids.push_back(seqS(h, as, c));
+                    out.kids.push_back(std::move(n));
+                    if (j < 0) return out;
+                    b = j; continue;
+                }
                 int j = joinOf(b, c);
                 if (j < 0) j = regionJoin(b, c, { B.succ[0], B.succ[1] });
                 else if (smallExit(j)) {

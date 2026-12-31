@@ -18,6 +18,5 @@ void ResolveMessages(Provider& p, const MessageMap& m);
 std::string FieldFlagsText(const Template& t, const Field& f);
 
 // A readable one-line summary of an event: "id 3 v0 level Informational keyword 0x8000... task X opcode Y".
-std::string EventSummary(const Provider& p, const Event& e);
 
 } // namespace etw

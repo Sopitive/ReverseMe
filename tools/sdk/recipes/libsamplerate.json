@@ -1,0 +1,40 @@
+{
+ "name": "libsamplerate",
+ "title": "libsamplerate",
+ "detect": "libsamplerate-(0\\.[12]\\.[0-9])",
+ "url_template": "https://github.com/libsndfile/libsamplerate/archive/refs/tags/{version}.tar.gz",
+ "versions": {},
+ "prep": [
+  {
+   "op": "write",
+   "path": "src/config.h",
+   "content": "#define CPU_CLIPS_NEGATIVE 0\n#define CPU_CLIPS_POSITIVE 0\n#define HAVE_LRINT 1\n#define HAVE_LRINTF 1\n#define HAVE_STDINT_H 1\n#define HAVE_STDBOOL_H 1\n#define SIZEOF_INT 4\n#define SIZEOF_LONG 4\n#define SIZEOF_FLOAT 4\n#define SIZEOF_DOUBLE 8\n"
+  }
+ ],
+ "sources": [
+  "src/*.c"
+ ],
+ "includes": [
+  "include",
+  "src",
+  "Win32"
+ ],
+ "defines": [
+  "_CRT_SECURE_NO_WARNINGS",
+  "_CRT_NONSTDC_NO_WARNINGS",
+  "NDEBUG",
+  "HAVE_CONFIG_H",
+  "PACKAGE=\"libsamplerate\"",
+  "VERSION=\"{version}\"",
+  "ENABLE_SINC_FAST_CONVERTER",
+  "ENABLE_SINC_MEDIUM_CONVERTER",
+  "ENABLE_SINC_BEST_CONVERTER"
+ ],
+ "cflags": [
+  "/Gy"
+ ],
+ "link_libs": [
+  "libvcruntime.lib",
+  "kernel32.lib"
+ ]
+}

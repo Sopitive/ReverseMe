@@ -49,7 +49,9 @@ pub struct AutoRun {
     /// The function it targets (None = a whole-module batch).
     pub rva: Option<u64>,
     pub quick: bool,
-    /// Matching library source (tools/libmatch), not a search.
+    /// Only the review queue.
+    pub review: bool,
+    /// Matching library source (`sdk match`), not a search.
     pub library: bool,
 }
 
@@ -83,6 +85,8 @@ pub enum RecompAct {
     AutoFix(u64),
     /// Run autovar over every not-yet-matching function in the module (uses the byte-comparison rows.json).
     AutoFixAll { quick: bool },
+    /// The same for the review queue only: each function until one version of it behaves like the original.
+    AutoFixReview,
     /// Fetch and compile the published source of the libraries inside the module, and find their functions in it.
     MatchLibraries,
     /// Open the window that says where each library's source comes from.
@@ -144,7 +148,7 @@ impl RecompState {
         if fresh.is_empty() { return; }
         if let Slot::Ready(d) = &mut self.data {
             for row in d.rows.iter_mut() {
-                let Some(r) = fresh.get(&row.rva).filter(|r| r.applied && r.safe_to_apply()) else { continue };   // (an older result still in place says nothing new)
+                let Some(r) = fresh.get(&row.rva).filter(|r| r.already_right() || (r.applied && r.safe_to_apply())) else { continue };   // (an older result still in place says nothing new)
                 (row.auto, row.why) = r.as_recheck().auto();
                 row.sim = if r.matched() { Some(1.0) } else { r.score.or(row.sim) };
                 self.dirty = true;
@@ -218,7 +222,7 @@ impl Core {
             }
             RecompAct::ChooseRows => {
                 let Some(mut src) = self.recomp_src(&module) else { return };
-                if let Some(p) = rfd::FileDialog::new().set_title("Choose the byte comparison (tools/emit/bytecmp.py rows.json)").add_filter("rows.json", &["json"]).pick_file() {
+                if let Some(p) = rfd::FileDialog::new().set_title("Choose the byte comparison (rows.json of `reverseme bytecmp`)").add_filter("rows.json", &["json"]).pick_file() {
                     src.rows = p.to_string_lossy().into_owned();
                     self.set_recomp_src(src);
                     self.load_recomp();
@@ -242,8 +246,9 @@ impl Core {
             RecompAct::DismissRun => {
                 if let Some(l) = self.loaded() { if l.extra.recomp.run.as_ref().is_some_and(|(p, _)| p.lock().map(|g| g.finished.is_some()).unwrap_or(true)) { l.extra.recomp.run = None; } }
             }
-            RecompAct::AutoFix(rva) => self.start_autovar(Some(rva), false),
-            RecompAct::AutoFixAll { quick } => self.start_autovar(None, quick),
+            RecompAct::AutoFix(rva) => self.start_autovar(Some(rva), false, false),
+            RecompAct::AutoFixAll { quick } => self.start_autovar(None, quick, false),
+            RecompAct::AutoFixReview => self.start_autovar(None, true, true),
             RecompAct::MatchLibraries => self.start_libmatch(),
             RecompAct::LibrarySource => self.open_library_sources(),
             RecompAct::ChooseLibSource(lib, file) => self.choose_library_source(&module, lib, file),
@@ -379,7 +384,7 @@ impl Core {
         }
     }
 
-    /// Find the functions of public libraries by compiling those libraries' own source (tools/libmatch), then reload.
+    /// Find the functions of public libraries by compiling those libraries' own source (`sdk match`), then reload.
     pub fn start_libmatch(&mut self) {
         let Some(l) = self.loaded() else { return };
         if l.extra.recomp.auto.as_ref().is_some_and(|a| a.shared.lock().map(|g| g.finished.is_none()).unwrap_or(false)) { return; }
@@ -387,17 +392,12 @@ impl Core {
         let Some(tree) = l.extra.recomp.data.ready().map(|d| d.dir.clone()) else { return };
         let before = l.extra.recomp.data.ready().map(|d| recomp::stats(&d.rows).exact).unwrap_or(0);
         let jobs = self.settings.recompile_build.jobs.clamp(1, 16);
-        let found = self.jobs.be.as_ref().and_then(|b| super::recomp_run::find_tools(&b.env.exe)).and_then(|t| super::autovar::python(&t).map(|p| (p, t.join("libmatch").join("libmatch.py")))).filter(|(_, s)| s.is_file());
-        let Some((python, script)) = found else {
-            self.fail(RmError::new("library source", "this needs Python and the shipped tools/libmatch folder next to the reverseme executable"));
-            return;
-        };
         let args = super::libsrc::match_args(&self.settings.library_sources, &module);
         let shared: super::autovar::Shared = Default::default();
         let (s2, m2) = (shared.clone(), module.clone());
         let cancel = self.jobs.spawn(format!("Library source for {module}"), move |be, c| {
-            let mut cmd = std::process::Command::new(&python);
-            cmd.arg(&script).arg("--module").arg(&image).arg("--tree").arg(&tree).arg("-j").arg(jobs.to_string()).args(&args);
+            let mut cmd = std::process::Command::new(&be.env.exe);
+            cmd.args(["sdk", "match"]).arg(&image).arg("--tree").arg(&tree).arg("-j").arg(jobs.to_string()).args(&args);
             super::autovar::stream(&be.env, cmd, &s2, c).map_err(|e| RmError::new("library source", e))
         }, move |core, r| {
             if let Some(l) = core.module(&m2) {
@@ -409,12 +409,13 @@ impl Core {
                 Err(e) => core.fail(e),
             }
         });
-        if let Some(l) = self.loaded() { l.extra.recomp.auto = Some(AutoRun { shared, cancel, rva: None, quick: false, library: true }); }
+        if let Some(l) = self.loaded() { l.extra.recomp.auto = Some(AutoRun { shared, cancel, rva: None, quick: false, review: false, library: true }); }
     }
 
     /// Run autovar's variant search: on one function (`Some(rva)`) or every not-yet-matching function (`None`, batch).
     /// Writes candidate C into `<folder>/autovar/`; the results are read back and shown per function.
-    pub fn start_autovar(&mut self, rva: Option<u64>, quick: bool) {
+    /// `review`: only the functions in the review queue.
+    pub fn start_autovar(&mut self, rva: Option<u64>, quick: bool, review: bool) {
         let Some(l) = self.loaded() else { return };
         if l.extra.recomp.auto.as_ref().is_some_and(|a| a.shared.lock().map(|g| g.finished.is_none()).unwrap_or(false)) { return; }
         let module = l.md.name.clone();
@@ -425,6 +426,11 @@ impl Core {
         };
         let tree = d.dir.clone();
         let rows = d.rows_path.clone();
+        let queue = review.then(|| d.rows.iter().filter(|r| r.verdict() == crate::model::recomp::Verdict::Review && r.auto.has_c()).map(|r| r.rva).collect::<Vec<_>>());
+        if queue.as_ref().is_some_and(|q| q.is_empty()) {
+            self.toast("The review queue has no function auto-fix could change");
+            return;
+        }
         if rva.is_none() && rows.is_none() {
             self.fail(RmError::new("auto-fix", "a whole-module auto-fix needs the byte comparison (rows.json). Use \"Byte comparison\u{2026}\" first, or auto-fix one function at a time."));
             return;
@@ -450,10 +456,11 @@ impl Core {
             record: rows.clone(),
             rows: rva.is_none().then_some(rows).flatten(),
             msvc_ver: super::recomp_run::built_toolset(&tree, &self.settings.recompile_build),
-            budget_s: if rva.is_some() { 180 } else { 600 },
+            budget_s: if review { 120 } else if rva.is_some() { 180 } else { 600 },
             // (each worker is one cl at a time: as many as the build itself uses)
             jobs: if rva.is_some() { 1 } else { self.settings.recompile_build.jobs.clamp(1, 16) as u32 },
             quick,
+            review: queue,
         };
         let shared: super::autovar::Shared = std::sync::Arc::new(std::sync::Mutex::new(super::autovar::Progress::default()));
         let s2 = shared.clone();
@@ -492,7 +499,7 @@ impl Core {
             }
         });
         if let Some(l) = self.loaded() {
-            l.extra.recomp.auto = Some(AutoRun { shared, cancel, rva, quick, library: false });
+            l.extra.recomp.auto = Some(AutoRun { shared, cancel, rva, quick, review, library: false });
         }
     }
 

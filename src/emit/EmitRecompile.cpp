@@ -2,10 +2,10 @@
 //   msvcbuild  compile an `emit --target msvc` tree with MSVC (cl.exe, or a wine wrapper such as cl.sh), dropping each function
 //              MSVC rejects (`#if 0` around it, its VA in <work>/excluded.txt) and compiling the failed files again, up to 12
 //              rounds; <work>/obj holds one .obj per source file, <work>/errors.jsonl the dropped functions with their error.
-//              (the native port of tools/msvc/build.py's compile loop; linking stays with build.py --link)
+//              (--link runs the linker)
 //   bytecmp    compare every compiled function with the original: byte-identical, identical outside relocation fields,
 //              the same instructions with only the registers chosen differently (regs_only), mnemonic similarity; writes
-//              rows.json next to the object folder (the native port of tools/emit/bytecmp.py, capstone built in).
+//              rows.json next to the object folder (capstone built in).
 // Both print `[build] ...` / `[bytecmp] ...` progress lines on stderr for front ends (the GUI's Recompile > Run check).
 #include <regex>
 #include "EmitLayout.h"
@@ -205,7 +205,7 @@ static bool RunStep(const std::vector<std::string>& cmd, const fs::path& cwd, co
     return false;
 }
 
-// link.exe over the objects msvcbuild built (the native port of tools/msvc/build.py --link): the tree's link.rsp (it lists
+// link.exe over the objects msvcbuild built: the tree's link.rsp (it lists
 // obj/src/<group>.obj and obj/...; the objects are flat in <work>/obj here), exports.def, imports/*.def through lib.exe,
 // globals.S / rm_support.S / bytes.S assembled by clang (RM_CLANG), rm_support.c by cl. Writes <work>/rebuilt/<module>.
 int MsvcLink(const BuildOpts& o, const fs::path& tree, const fs::path& obj) {

@@ -30,10 +30,6 @@ struct Names {
     }
 };
 
-bool Parse(const Value& structs, const Value& typedefs, types::UserTypes& u, std::vector<std::string>& diags, std::string& err) {
-    Object root; root["format"] = "reverseme-usertypes-1"; root["structs"] = structs; root["typedefs"] = typedefs;
-    return types::ParseUserTypesJson(rmjson::Dump(Value(root)), u, diags, err);
-}
 }  // namespace
 
 bool BuildUserTypes(const Doc& d, types::UserStore& store, bool force, bool dry, TypeReport& rep, Mapper& mp, std::string& err) {

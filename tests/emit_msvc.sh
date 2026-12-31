@@ -109,7 +109,7 @@ check 0x180EF8 callee_regs '[]'
 check 0x67A30 tail '"indirect"'
 check 0x1000 tail '"direct"'
 check 0x1000 tail_to '"0x180003370"'
-check 0x5A44A0 emitted false
+check 0x5A44A0 emitted true
 check 0x4F4E88 emitted true
 # /EHa, /GS, thread-local, per-region language (docs/EMIT.md), checked against the disassembly 2026-10-12:
 #   0x1802D49B4 `sub rsp, 38h; mov qword ptr [rsp+20h], -2; mov ecx, 130h; call ...` (the /EHa unwind-state slot)
@@ -142,7 +142,7 @@ fi
 { fntext "$D" 0x180076A80 | grep -q 'rm_tls_C17B18_10 + 0x50' && ! fntext "$D" 0x180076A80 | grep -q 'readgsqword'; } && ok "src: 0x76A80 reads the thread-local as a variable" || fail "tls text"
 grep -q '^/\* /GS: stack cookie 0x180AFA010 checked by 0x180787E00 (manifest "gs"); the C has a buffer local' "$D"/src/*.c && ok "src: /GS comment (buffer local)" || fail "gs comment"
 grep -q '^/\* /EHa: opens with' "$D"/src/*.c && ok "src: /EHa comment" || fail "eha comment"
-grep -q '^obj/src/[a-z0-9_]*.obj: FILE_FLAGS = .*/EHa' "$D/Makefile" && ok "Makefile: /EHa for files with such functions" || fail "Makefile /EHa"
+grep -q '^obj/src/[a-z0-9_]*.obj: FILE_FLAGS = .*/EHs' "$D/Makefile" && ok "Makefile: /EHs (what the EH tables say) for files with such functions" || fail "Makefile /EHs"
 grep -q '^obj/src/a_bitstr.obj: FILE_LANG = \$(MSVC_LANG_C)$' "$D/Makefile" && grep -q '^obj/src/a_bitstr.obj: FILE_TAG = openssl-1.1.1c$' "$D/Makefile" && ok "Makefile: c region (FILE_LANG, FILE_TAG)" || fail "Makefile lang/tag"
 grep -q '"callee_sites":\[\["0x18011F250","0x180473DC0","r11"\]' "$M" && ok "0x11F240 call site 0x18011F250 keeps r11" || fail "0x11F240 call site"
 grep -q 'stack probe: `mov eax, 0x30; call __chkstk; sub rsp, rax`' "$D"/src/*.c && ok "probe comment in the source" || fail "probe comment"
@@ -210,6 +210,18 @@ if [ -n "${RM_TEST_TYPES:-}" ] && { [ -x "$CL" ] || command -v "$CL" > /dev/null
 else
     echo "SKIP  typed TLS block (RM_TEST_TYPES=1 to run: extracts the type facts)"
 fi
+
+# 5. a user's names for the compiler's own helpers do not make them original machine code (--bytes none keeps none)
+W5="$W/named_root"; mkdir -p "$W5/.reverseme/annotations"; cp "$W/.reverseme/dllpaths.txt" "$W5/.reverseme/"
+printf '0x787E00\n0x787F54\n0x788210\n0x788EA4\n0x788EAC\n' > "$W5/fns.txt"
+( export REVERSEME_ROOT="$W5"
+  "$B" label haloreach.dll 0x787E00 __security_check_cookie; "$B" label haloreach.dll 0x788EAC __scrt_fastfail
+  "$B" label haloreach.dll 0x788210 __scrt_initialize_thread_safe_statics; "$B" label haloreach.dll 0x787F54 __scrt_dllmain_uninitialize_c
+  "$B" decompile-all haloreach.dll --out "$W5/tree" --list "$W5/fns.txt" --jobs 4
+  "$B" emit haloreach.dll --out "$W5/tree" --target msvc --bytes none ) > "$W5/log.txt" 2>&1
+[ "$(grep -hc '__s' "$W5"/.reverseme/annotations/*.jsonl)" = 4 ] && ok "names: four helpers named" || fail "names: not stored: $(head -c 300 "$W5/log.txt")"
+python3 -I -c 'import json,sys; b=json.load(open(sys.argv[1]))["blobs"]; b=[x for x in b if any(w.startswith("primitive:") for w in x["why"])]; print(*[(x["va"],x["why"]) for x in b]); sys.exit(bool(b))' "$W5/tree/bytes.json" > "$W5/kept.txt" \
+    && ok "names: none of them is original machine code" || fail "names: kept as machine code: $(head -c 300 "$W5/kept.txt")"
 
 echo "emit_msvc: $FAIL failure(s)  (work dir $W)"
 [ "$FAIL" -eq 0 ]

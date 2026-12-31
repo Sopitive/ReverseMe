@@ -7,14 +7,13 @@
 // <cstring>, <cerrno>, unistd.h / sys/wait.h on POSIX). This is a thin front end: module
 // resolution, a couple of hard safety refusals, then the real work (classify/plan/build,
 // docs/HYBRID.md) runs NATIVELY in src/hybrid/ (hybrid::Takeover / hybrid::Project*) -- no python.
-// The `funcs`/`decompile-all`/`emit` steps self-exec THIS binary. The tools/hybrid/*.py are kept only
-// as the test oracle (tests/hybrid.sh / hybrid_project.sh cross-check the native output against them).
+// The `funcs`/`decompile-all`/`emit` steps self-exec THIS binary.
 // ---------------------------------------------------------------------------
 #ifdef _WIN32
 #include "compat/win/rm_win_extra.h"
 #endif
-#include "hybrid/Hybrid.h"    // native single-shot takeover engine (replaces tools/hybrid/takeover.py)
-#include "hybrid/Project.h"   // native project engine (replaces tools/hybrid/project_cli.py + rmh/project.py)
+#include "hybrid/Hybrid.h"    // native single-shot takeover engine
+#include "hybrid/Project.h"   // native project engine
 #include <algorithm>
 
 namespace hybridverb {
@@ -37,26 +36,6 @@ inline void PrintTakeoverJson(const hybrid::TakeoverReport& rep, bool built) {
     }
     o += "]}";
     printf("%s\n", o.c_str());
-}
-
-// Like namesverb::RunProc, but the child's stdout stays OUR stdout: takeover.py's report (or its --json)
-// IS this verb's output, not progress noise to push aside.
-inline int RunPassthrough(const std::vector<std::string>& args) {
-#ifdef _WIN32
-    return rmwin::RunWait(args, {}, /*stdoutToStderr*/false);
-#else
-    fflush(stdout); fflush(stderr);
-    pid_t pid = fork();
-    if (pid < 0) return -1;
-    if (pid == 0) {
-        std::vector<char*> av; for (auto& a : args) av.push_back(const_cast<char*>(a.c_str())); av.push_back(nullptr);
-        execvp(av[0], av.data());
-        fprintf(stderr, "[ERROR] cannot run %s: %s\n", av[0], strerror(errno));
-        _exit(127);
-    }
-    int st = 0; if (waitpid(pid, &st, 0) < 0) return -1;
-    return WIFEXITED(st) ? WEXITSTATUS(st) : 128;
-#endif
 }
 
 // Captures `args`' stdout into the file at `outPath` (its stderr is left alone -- this run's own progress,
@@ -153,7 +132,7 @@ inline int RunProject(int argc, char** argv) {
     std::string self = SelfExePath();
     if (self.empty()) { std::cerr << "[ERROR] hybrid project: couldn't find my own executable path\n"; return 2; }
 
-    // Native project engine (src/hybrid/Project.h, port of tools/hybrid/project_cli.py + rmh/project.py).
+    // Native project engine (src/hybrid/Project.h).
     // The `funcs`/`decompile-all`/`emit` steps self-exec THIS binary (`self`), not python.
     try {
         if (sub == "init") {
@@ -242,7 +221,7 @@ inline int Run(int argc, char** argv) {
         for (size_t j = 0; j <= a.size(); ++j) { if (j == a.size() || a[j] == ',') { if (!tok.empty()) functions.push_back(tok); tok.clear(); } else tok += a[j]; }
     }
 
-    // Native takeover engine (src/hybrid/, port of tools/hybrid/takeover.py + rmh/): no python.
+    // Native takeover engine (src/hybrid/): no python.
     hybrid::TakeoverReport rep; std::string herr;
     bool wrote = false;
     try { wrote = hybrid::Takeover(path, funcsTxt, src, out, functions, syms, map, rep, herr); }

@@ -127,7 +127,7 @@ inline void PropagateRef(const Ctx& C, const XSide& A, const RefSide& R, RefRun&
 // the tiers in order; `forced` pairs (pins, anchors) are bound first without a similarity test
 inline RefRun MatchToRef(const Ctx& C, const XSide& A, const std::vector<uint64_t>& a0, const std::vector<uint64_t>& a1, const RefSide& R,
                          const std::vector<std::pair<size_t, size_t>>& forced, const RefOpts& O, const std::vector<uint8_t>* hideA = nullptr) {
-    const std::vector<uint8_t>& ma = C.isMem; const XSide& B = R.S; const sdk::Input& IA = C.L.in; const sdk::Input& IB = R.C.L.in;
+    const std::vector<uint8_t>& ma = C.isMem; const XSide& B = R.S;
     RefRun Z; Z.a2b.assign(A.fx.size(), -1); std::vector<long> b2a(B.fx.size(), -1);
     std::vector<uint8_t> usedA(A.fx.size(), 0), usedB(B.fx.size(), 0);
     auto bind = [&](size_t a, size_t b, char t, double s, int d, const std::string& how) { if (Z.a2b[a] >= 0 || b2a[b] >= 0 || !ma[a] || !R.want[b]) return false;

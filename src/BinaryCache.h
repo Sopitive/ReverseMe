@@ -2,42 +2,18 @@
 #include "platform_compat.h"
 // ---------------------------------------------------------------------------
 // BinaryCache.h  --  the persistent analysis index  (.reverseme/cache/<sha16>.idx)
-//                    plan item C.1
 //
 // WHY THIS EXISTS
-//   `digest --where` re-disassembles ~7.5 MB of code on EVERY invocation. Sharing
-//   the parsed PE across a `script` batch saves ~0.3 s; the scan itself is ~1.5 s
-//   and was paid again for every one of the 40-150 commands an investigation
-//   issues. Three whole-image scans cost 25.9 s standalone and 26.0 s batched --
-//   i.e. batching bought nothing, because there was no index.
+//   `digest --where` would disassemble the whole image on every call. Instead the
+//   structural traits are extracted once into a file that is memory-mapped after that:
+//   a query costs a binary search per function.
 //
-//   So: extract the structural traits ONCE, write them to a file, and memory-map
-//   that file thereafter. A trait query then costs a binary search per function
-//   instead of a disassembly.
-//
-// THE CORRECTNESS RULE (non-negotiable, see docs/TOOLING_PLAN_PHASE2.md)
-//   A cache that serves subtly stale data is worse than no cache: every
-//   downstream conclusion inherits the error with no visible symptom. Therefore:
-//
-//     * The index is keyed by the SHA256 of the binary AND validated against it
-//       on every open. A different build gets a different file; a rewritten
-//       binary with the same name invalidates the index instead of answering
-//       from it.
-//     * The header stamps BOTH a hand-maintained extraction-format version
-//       (kExtractVersion, bump it when the trait extractor changes) AND the
-//       TimeDateStamp/SizeOfImage of the ReverseMe.exe that wrote it. The second
-//       one is the belt to the first one's braces: if the tool binary changed at
-//       all, the index is treated as stale, because a change to the extractor
-//       that someone forgot to version would otherwise serve facts the current
-//       tool would not produce. Over-invalidating costs one rebuild; under-
-//       invalidating costs a wrong answer nobody can see.
-//     * The body carries a hash, checked on open. A truncated or torn file is
-//       rejected, not partially believed.
-//     * The `complete` flag is written LAST. An index that does not claim to be
-//       complete is never used as if it were.
-//     * Every rejection path is soft: the caller falls back to the live scan and
-//       SAYS the cache was bypassed. There is no "fail closed" here, and no
-//       partial index is ever served as a whole one.
+// NEVER SERVE STALE DATA
+//     * The index is keyed by the SHA256 of the binary and checked against it on open.
+//     * The header stamps kExtractVersion (bump it when the extractor changes) and the
+//       tool's own build, so a change nobody versioned still invalidates it.
+//     * A body hash rejects a truncated file; the `complete` flag is written last.
+//     * Every rejection falls back to the live scan and says the cache was bypassed.
 //
 // ON-DISK LAYOUT  (little-endian, single file, designed for mmap + zero copy)
 //
@@ -80,13 +56,9 @@
 //   `const FnEntry*` / `const int64_t*` without copying.
 //
 // WHAT IS *NOT* IN HERE, AND WHY
-//   Per-SITE information (which instruction produced a trait) is deliberately
-//   absent. `digest --where` matches at FUNCTION granularity, so a set per
-//   function is exactly what it needs. Verbs that answer at instruction
-//   granularity (fieldio/fieldwrite) additionally recover hits from raw bytes
-//   past a decoder desync, i.e. from code no function-scoped decode ever sees;
-//   a function-level prefilter would drop those functions entirely and turn a
-//   real hit into a silent miss. They are therefore NOT served from this index.
+//   Which instruction produced a trait. fieldio/fieldwrite answer at that granularity and
+//   also find hits outside any known function, so a function-level prefilter would lose
+//   real hits: they are not served from this index.
 //
 // The Windows-dependent reader/writer is behind REVERSEME_BINCACHE_IMPL so that
 // NativeDecompile.cpp (which includes this header first, before <windows.h> and

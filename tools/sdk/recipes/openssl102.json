@@ -1,11 +1,11 @@
 {
   "name": "openssl102",
   "profile": "openssl",
-  "covers": "1.0.2",
+  "covers": "1.0.1 and 1.0.2",
   "title": "OpenSSL",
   "doc": "OpenSSL 1.0.2 (libcrypto + libssl, C only: no-asm). Configure and mkfiles.pl run under Linux perl; the source list comes from MINFO.",
-  "detect": "part of OpenSSL (1\\.0\\.2[a-z]?) ",
-  "url_template": "https://www.openssl.org/source/old/1.0.2/openssl-{version}.tar.gz",
+  "detect": "part of OpenSSL (1\\.0\\.[12][a-z]?) ",
+  "url_template": "https://www.openssl.org/source/old/{branch}/openssl-{version}.tar.gz",
   "versions": {
     "1.0.2j": {"url": "https://www.openssl.org/source/old/1.0.2/openssl-1.0.2j.tar.gz", "file": "openssl-1.0.2j.tar.gz", "sha256": "e7aff292be21c259c6af26469c7a9b3ba26e9abaaffd325e3dccc9785256c431", "strip": 1}
   },

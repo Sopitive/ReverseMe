@@ -1,6 +1,6 @@
 #pragma once
 // hybrid/Unwind.h -- build UNWIND_INFO bytes from clang's .seh_* directives (the prologue the compiler
-// really wrote). Port of tools/hybrid/rmh/unwind.py. Throws UnwindError on an un-encodable directive
+// really wrote). Throws UnwindError on an un-encodable directive
 // (Build turns that into a unit failure, as the python's ValueError does).
 #include "Pdata.h"
 #include <cstdint>

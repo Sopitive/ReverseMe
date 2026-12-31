@@ -194,10 +194,13 @@ std::string Model::msvcMakefile() {
                 tags.insert(t);
             }
         }
-        if (eha) fl += fl.empty() ? "/EHa" : " /EHa";   // /EHa only adds unwind state where a function has something to unwind
+        int sync = 0;   // the EH tables say which model it was: /EHs (only calls throw) or /EHa
+        if (im) for (uint32_t r : rs) sync += dc::SyncEh(*im, r);
+        const std::string eh = sync ? "/EHs" : "/EHa";
+        if (eha || sync) fl += (fl.empty() ? "" : " ") + eh;   // (only adds unwind state where a function has something to unwind)
         if (!fl.empty()) per += "obj/src/" + gname + ".obj: FILE_FLAGS = " + fl + "\n";
         if (eha && eha < (int)rs.size())
-            notes += "# src/" + gname + ".c: " + std::to_string(eha) + " of " + std::to_string(rs.size()) + " functions open with the /EHa unwind-state store (manifest \"eha\"); the file gets /EHa\n";
+            notes += "# src/" + gname + ".c: " + std::to_string(eha) + " of " + std::to_string(rs.size()) + " functions open with the unwind-state store (manifest \"eha\"); the file gets " + eh + "\n";
         if (byFlags.size() > 1) {
             notes += "# src/" + gname + ".c mixes regions:";
             for (auto& [f, n] : byFlags) notes += " " + std::to_string(n) + " x " + (f.empty() ? "(none)" : f) + ";";
@@ -237,7 +240,7 @@ std::string Model::msvcMakefile() {
            + tagList +
            "SRCS = $(wildcard src/*.c) globals.c\nOBJS = $(patsubst %.c,obj/%.obj,$(SRCS))\n\n"
            "all: $(OBJS)\n\n"
-           "# per-file flags: the --flags-map region (manifest.jsonl \"opt\"), /Gs0 for stack probes (\"probe\") and /EHa (\"eha\")\n" + per + notes +
+           "# per-file flags: the --flags-map region (manifest.jsonl \"opt\"), /Gs0 for stack probes (\"probe\") and /EHs or /EHa (what the EH tables say)\n" + per + notes +
            "\nobj/%.obj: %.c externs.h prelude.h\n\t@mkdir -p $(dir $@)\n"
            "\t$(or $(MSVC_CL_$(FILE_TAG)),$(MSVC_CL)) /nologo /c $(or $(FILE_LANG),$(MSVC_LANG)) /W0 $(CFLAGS) $(TLS_FLAGS) $(FILE_FLAGS) /Fo$@ $<\n\n.PHONY: all\n" + dllMakeRules();
 }
@@ -300,6 +303,7 @@ static std::string DefinitionOf(const std::string& block) {
             def = true;
         }
         if (l == "RM_GS_STRICT_OFF") break;
+        if (IsInlineNote(l)) continue;
         out += l + "\n";
     }
     while (out.size() >= 2 && out.compare(out.size() - 2, 2, "\n\n") == 0) out.pop_back();
@@ -330,14 +334,14 @@ size_t CaptureHandEdits(const std::string& d, uint64_t base) {
 }
 
 // ---- carrying an edit over to changed output: base (what emit wrote when the edit began) -> edit and base -> new, merged by line
-static std::vector<std::string> LinesOf(const std::string& t) {
+std::vector<std::string> LinesOf(const std::string& t) {
     std::vector<std::string> v; size_t p = 0;
     while (p < t.size()) { size_t e = t.find('\n', p); if (e == std::string::npos) e = t.size(); v.push_back(t.substr(p, e - p)); p = e + 1; }
     while (!v.empty() && v.back().empty()) v.pop_back();
     return v;
 }
 // a[i] stays b[m[i]] (-1: changed), by the longest common subsequence
-static std::vector<int> KeptLines(const std::vector<std::string>& a, const std::vector<std::string>& b) {
+std::vector<int> KeptLines(const std::vector<std::string>& a, const std::vector<std::string>& b) {
     std::vector<int> m(a.size(), -1);
     size_t lo = 0, ea = a.size(), eb = b.size();
     while (lo < ea && lo < eb && a[lo] == b[lo]) { m[lo] = (int)lo; ++lo; }
@@ -513,11 +517,25 @@ void Model::write(const Options& o) {
     if (!msvc) ex += "/* types.h from the types DB (src/types, `types` verb) plugs in here once it exists */\n"
                      "#if __has_include(\"types.h\")\n#include \"types.h\"\n#endif\n";
     else if (std::ifstream(d + "/types.h").good()) ex += "#include \"types.h\"\n";   // no __has_include in MSVC 19.16 C
+    if (msvc) {   // the classes the catch blocks name: the runtime matches them by name, so an empty one of that name is enough
+        std::set<std::pair<std::string, std::string>> types;
+        static const std::regex ct("\\n *catch \\((?:const )?(class|struct) ([A-Za-z_0-9:]+)");
+        for (auto& [r, f] : fns)
+            for (std::sregex_iterator it(f.raw.begin(), f.raw.end(), ct), end; it != end; ++it) types.insert({ (*it)[2].str(), (*it)[1].str() });
+        if (!types.empty()) ex += "\n/* ---- exception classes caught by name */\n#ifdef __cplusplus\n";
+        for (auto& [q, tag] : types) {
+            std::string n = q, open, close;
+            for (size_t k; (k = n.find("::")) != std::string::npos; n = n.substr(k + 2)) { open += "namespace " + n.substr(0, k) + " { "; close += " }"; }
+            ex += open + tag + " " + n + " { char unused; };" + close + "\n";
+        }
+        if (!types.empty()) ex += "#endif\n";
+    }
     // MSVC: an unprototyped declaration is `T f(__RM_ANY)` (`()` in C, `(...)` in C++), and one whose
     // name MSVC already declares with a real prototype is renamed (EmitMsvc.cpp, MsvcCrtName)
     const char* kr = msvc ? "(__RM_ANY);\n" : "();\n";
     std::set<std::string> crt;
     std::map<std::string, std::string> importRet;   // msvc: the return type each import / undeclared helper is declared with
+    std::map<std::string, std::string> importProto;   // msvc: the whole declaration of an import taking a float
     std::string imp = "\n/* ---- imports */\n";
     std::unordered_set<std::string> pre = PreludeNamesForEmit();
     if (msvc) for (auto& n : PreludeNamesOf(PreludeTextMsvc())) pre.insert(n);
@@ -536,8 +554,10 @@ void Model::write(const Options& o) {
         if (rt.empty() && IsPtrRetCrt(cn)) rt = msvc ? "_UNKNOWN *" : "void *";   // msvc: a byte pointer, like dc's arithmetic on it (`strrchr(..) + 1`; void * is C2036)   // pointer-returning CRT: not __int64 (dc uses the result as a pointer)
         // msvc: an import the original only reaches through a thunk was declared WITHOUT dllimport there (Model::thunkOnlyImports)
         const bool viaThunk = msvc && thunkOnlyImports.count(nm);
-        imp += (viaThunk ? std::string() : std::string("__declspec(dllimport) ")) + (rt.empty() ? std::string("__int64") : rt) + " " + cn + kr;
+        const std::string fp = msvc ? dcbridge::ImportFloatParams(nm) : std::string();
+        imp += (viaThunk ? std::string() : std::string("__declspec(dllimport) ")) + (rt.empty() ? std::string("__int64") : rt) + " " + cn + (fp.empty() ? std::string(kr) : fp + ";\n");
         importRet[cn] = rt.empty() ? std::string("__int64") : rt;
+        if (!fp.empty()) importProto[cn] = importRet[cn] + " " + cn + fp + ";";
         if (msvc && MsvcCrtName(cn)) crt.insert(cn);
     }
     // identifiers dc prints in call position that nothing defines (printer helpers / unknown):
@@ -548,6 +568,7 @@ void Model::write(const Options& o) {
             if (pre.count(w) || importName.count(w) || (reserved.count(w) && !(msvc && MsvcCrtName(w)))) continue;
             if (w == "RM_TLS") continue;   // types.h (user TLS block, `types <m> set-tls-block`)
             if (w.rfind("_mm", 0) == 0 || w.rfind("_MM_", 0) == 0) continue;   // <immintrin.h> / prelude shims; an unknown one shows as a compile error
+            if (msvc && (w.rfind("_fxsave", 0) == 0 || w.rfind("_fxrstor", 0) == 0)) continue;   // <immintrin.h> too: instructions, in no library
             if (msvc && w.rfind("__rm_", 0) == 0) continue;   // the MSVC prelude's pseudo-op forms (__rm_shufps3 ...)
             if (w.size() > 1 && (w[0] == 'v' || w[0] == 'a') && std::all_of(w.begin() + 1, w.end(), ::isdigit)) continue;   // locals / params
             und.insert(w);
@@ -753,7 +774,7 @@ void Model::write(const Options& o) {
         "# Generated by `reverseme emit`: every src/*.c and globals.c into obj/ with clang (`make -j`).\n"
         "# TARGET_FLAGS are required: the tree uses SSE4.1/4.2 and popcnt intrinsics (_mm_blend_ps, _mm_dp_ps,\n"
         "# _mm_mullo_epi32, __popcnt ...). MSVC (cl /TC /std:c11 /Zc:preprocessor, x64) needs no /arch flag for\n"
-        "# them; tools/msvc/build.py builds this tree with MSVC (it swaps in prelude_msvc.h).\n"
+        "# them; for MSVC emit the tree with --target msvc and build it with `reverseme msvcbuild`.\n"
         "ifeq ($(origin CC),default)\nCC = clang\nendif\nTARGET_FLAGS = ") + kTargetFlags + "\nLANG_FLAGS = " + kLangFlags + "\n"
         "CFLAGS ?= -O2\nSRCS = $(wildcard src/*.c) globals.c\nOBJS = $(patsubst %.c,obj/%.o,$(SRCS))\n\n"
         "all: $(OBJS)\n\nobj/%.o: %.c externs.h prelude.h\n\t@mkdir -p $(dir $@)\n"
@@ -865,8 +886,12 @@ void Model::write(const Options& o) {
             { "strcat", { "char *", { "char *", "const char *" }, false } } };
         for (auto& [n, pr] : kReal) if (importRet.count(n)) protos[n] = pr;
     }
+    for (auto& [n, d] : importProto) { std::string nm; MsvcProto p; if (!protos.count(n) && ParseMsvcProto(d, nm, p)) protos[n] = p; }
     if (msvc) for (auto& [n, rt] : importRet) if (!protos.count(n)) protos[n] = MsvcProto{ rt, {}, true };
     MkdirP(d + "/src");
+    std::unordered_set<std::string> fnIds; for (auto& [r, n] : fnName) fnIds.insert(n);
+    std::map<uint32_t, std::set<uint32_t>> pastedInto;   // helper -> the functions holding a copy of its body
+    for (auto& [r, v] : inlined) if (fns.count(r)) for (auto& m : v) pastedInto[m.helper].insert(r);
     std::map<std::string, std::vector<uint32_t>> files;
     for (auto& [r, f] : fns) files[group[r]].push_back(r);
     handEdits = CaptureHandEdits(d, base);   // before anything in src/ is rewritten or removed
@@ -879,6 +904,34 @@ void Model::write(const Options& o) {
                 std::filesystem::remove(e.path(), ec);
         }
     }
+    // `<helper>__inl` in externs.h, from the helper's own text (its edit, if it has one), called where a copy stood
+    std::map<uint32_t, SharedHelper> helpers; std::map<uint32_t, std::string> helperDef;
+    auto helperOf = [&](uint32_t h) -> const SharedHelper& {
+        auto it = helpers.find(h); if (it != helpers.end()) return it->second;
+        SharedHelper& s = helpers[h];
+        if (!fns.count(h) || leftOut.count(h) || staticFns.count(h) || byteFns.count(h)) return s;
+        const std::string text = msvc ? MsvcText(msvcSrc.count(h) ? msvcSrc[h] : fns[h].text, owNames, protos, false) : fns[h].text;
+        s = ParseHelper(text);
+        for (auto& c : s.calls) if (fnIds.count(c) && ex.find(" " + c + "(") == std::string::npos) s.ok = false;   // known to its own file only
+        if (!s.ok) return s;
+        helperDef[h] = s.def;
+        char hx[16]; snprintf(hx, sizeof hx, "%08X", h);
+        std::string e; if (!ReadFile(d + "/edits/" + hx + ".c", e) || e.find_first_not_of(" \t\r\n") == std::string::npos) return s;
+        e = WithoutInlineNotes(e); const size_t b = e.find("\n{\n");
+        if (HeadOf(e) != HeadOf(text) || b == std::string::npos) s.ok = false;   // another signature: its copies stay as they are
+        else helperDef[h] = s.def.substr(0, s.def.find('\n')) + e.substr(b) + (e.back() == '\n' ? "" : "\n");
+        return s;
+    };
+    std::set<uint32_t> helpersUsed;
+    auto share = [&](uint32_t r, std::string& gen) {
+        auto it = inlined.find(r); if (!o.shareInlined || it == inlined.end()) return;
+        std::string t = gen; int n = 0; std::set<uint32_t> tried, used;
+        for (auto& m : it->second) if (m.helper != r && tried.insert(m.helper).second) { const SharedHelper& h = helperOf(m.helper); if (h.ok) if (int k = ShareHelper(t, h)) { n += k; used.insert(m.helper); } }
+        if (!n) return;
+        char hx[16]; snprintf(hx, sizeof hx, "%08X", r); std::string bs;
+        if (ReadFile(d + "/edits/" + hx + ".base.c", bs) && WithoutInlineNotes(bs) != t) return;   // an edit begun on the text without calls
+        gen = t; sharedCopies += n; ++sharedFns; helpersUsed.insert(used.begin(), used.end());
+    };
     for (auto& [gname, rs] : files) {
         std::string s = "/* " + gname + ".c — " + std::to_string(rs.size()) + " function(s), recovered by `reverseme emit` */\n#include \"../externs.h\"\n";
         {   // this file's static helpers (staticFns): declared here, in C linkage so the symbol keeps its name
@@ -894,12 +947,15 @@ void Model::write(const Options& o) {
         std::string homeDeclarations;
         // edits/<RVA>.c: the user's version of a function (the GUI writes it, with edits/<RVA>.base.c = what emit wrote when
         // the edit began). It replaces the generated text; a base that no longer matches means dc's output changed since.
+        auto notes = [&](uint32_t r, const std::string& t) { auto it = inlined.find(r); return it == inlined.end() ? t : WithInlineNotes(fns[r].raw, t, it->second, fnName, base); };
         auto userEdit = [&](uint32_t r, const std::string& gen, std::string& out) {
             char hx[16]; snprintf(hx, sizeof hx, "%08X", r);
             std::string ed;
             if (!ReadFile(d + "/edits/" + hx + ".c", ed) || ed.find_first_not_of(" \t\r\n") == std::string::npos) return false;
+            ed = WithoutInlineNotes(ed);
             std::string bs;
-            bool stale = ReadFile(d + "/edits/" + hx + ".base.c", bs) && bs != gen;
+            const bool haveBase = ReadFile(d + "/edits/" + hx + ".base.c", bs); bs = WithoutInlineNotes(bs);
+            bool stale = haveBase && bs != gen;
             if (stale && !(exactNow.count(r) && HeadOf(bs) == HeadOf(gen) && SameCallees(ed, gen))) {
                 // dc prints something else now (a decompiler fix, a callee's new prototype): the edit moves onto it
                 std::string merged;
@@ -917,13 +973,18 @@ void Model::write(const Options& o) {
             } else stale = false;
             ++editsUsed;
             out += std::string("/* RM:edited edits/") + hx + ".c" + (stale ? " -- STALE: dc's output changed since the edit began (edits/" + std::string(hx) + ".base.c is what it was)" : "") + " */\n";
-            out += ed;
+            out += notes(r, ed);
             if (ed.back() != '\n') out += '\n';
             return true;
         };
         for (uint32_t r : rs) {
             s += "\n/* " + VA(base + r) + "  [" + groupHow[r] + "] */\n";
-            if (!msvc) { if (!userEdit(r, fns[r].text, s)) s += fns[r].text; continue; }
+            if (auto it = pastedInto.find(r); it != pastedInto.end()) {
+                s += "/* RM:pasted-into " + std::to_string(it->second.size()) + " function(s): ";
+                size_t k = 0; for (uint32_t c : it->second) { if (k++ == 6) { s += ", ..."; break; } s += (k > 1 ? ", " : "") + fnName[c]; }
+                s += " (a copy that is a call of <name>__inl follows a change made here when emit runs again, one labelled RM:inlined does not) */\n";
+            }
+            if (!msvc) { std::string gen = fns[r].text; share(r, gen); if (!userEdit(r, gen, s)) s += notes(r, gen); continue; }
             if (leftOut.count(r)) { s += std::string("/* not emitted") + (msvc ? " (MSVC)" : "") + ": " + leftOut[r] + " */\n"; continue; }
             const FnFacts& ff = facts[r];
             s += "/* RM:fn " + VA(base + r) + " */\n";   // the function's region starts here (tools/emit/bestof.py swaps regions between variant trees)
@@ -935,7 +996,7 @@ void Model::write(const Options& o) {
                 s += "/* stack probe: `mov eax, " + VA(ff.probe) + "; call __chkstk; sub rsp, rax`" +
                      (ff.probe < 4096 ? " (a frame under 4 KB: only /Gs0 emits it)" : "") + " */\n";
             if (ff.eha)
-                s += "/* /EHa: opens with `mov qword ptr [rsp|rbp + X], -2`, the unwind-state slot of a /EHa build (manifest \"eha\") */\n";
+                s += "/* /EHa: opens with `mov qword ptr [rsp|rbp + X], -2`, the unwind-state slot of a function with C++ cleanup or try blocks (manifest \"eha\") */\n";
             bool gsBuf = MsvcGsBuffer(fns[r].text);
             // no cookie in the original: safebuffers for ANY aggregate local, not only what MsvcGsBuffer predicts /GS protects
             // (an aligned `_QWORD v[4]` whose address is taken got a cookie: 707 such functions in the play build) -- where
@@ -985,8 +1046,9 @@ void Model::write(const Options& o) {
                 for (std::sregex_iterator it(gen.begin(), gen.end(), usedCrt), end; it != end; ++it)
                     plainCrt.insert((*it)[1].str());
                 for (const auto& name : plainCrt) s += "#pragma function(" + name + ")\n";
+                share(r, gen);
                 gen = CaptureIncomingHome(gen, r, homeDeclarations);
-                if (!userEdit(r, gen, s)) s += gen;
+                if (!userEdit(r, gen, s)) s += notes(r, gen);
                 for (const auto& name : plainCrt) s += "#pragma intrinsic(" + name + ")\n";
             }
             if (strictGs) s += "RM_GS_STRICT_OFF\n";
@@ -995,6 +1057,13 @@ void Model::write(const Options& o) {
         s.insert(declarationEnd, homeDeclarations);
         WriteFile(d + "/src/" + gname + ".c", s);
         WriteFile(d + "/.rm/generated/" + gname + ".c", s);   // what emit wrote: the next emit finds hand edits against it
+    }
+    if (!helpersUsed.empty()) {
+        std::string t = "\n/* helpers the original's compiler or linker pasted into their callers: one definition for the copies. Made from the function of\n"
+                        " * the same name in src/ each time emit runs: change it there, not here. */\n";
+        for (uint32_t h : helpersUsed) t += helperDef[h] + "\n";
+        ex.insert(ex.rfind("#endif"), t); sharedHelpers = helpersUsed.size();
+        WriteFile(d + "/externs.h", ex);
     }
     // ---- groups.json
     std::map<std::string, std::map<std::string, int>> how;
@@ -1071,7 +1140,7 @@ int Emit(const Ctx& c, int argc, char** argv) {
     if (!ParseOptions(argc, argv, o, false)) return 1;
     auto t0 = std::chrono::steady_clock::now();
     auto secs = [&] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(); };
-    if (o.msvc && o.compile) { fprintf(stderr, "[ERROR] --compile/--fix check the clang tree; build an MSVC tree with its Makefile (or tools/msvc/build.py)\n"); return 1; }
+    if (o.msvc && o.compile) { fprintf(stderr, "[ERROR] --compile/--fix check the clang tree; build an MSVC tree with its Makefile (or `reverseme msvcbuild`)\n"); return 1; }
     Model m;
     m.msvc = o.msvc;
     m.module = c.module;
@@ -1148,6 +1217,7 @@ int Emit(const Ctx& c, int argc, char** argv) {
         if (m.msvc) printf("  target msvc: build with toolset %s, %s (%s)\n", m.msvcVer.empty() ? "(unknown: the wrapper default)" : m.msvcVer.c_str(), m.msvcOpt.c_str(), m.msvcGuess.empty() ? "no Rich header / unwind data" : m.msvcGuess.c_str());
     }
     if (m.handEdits) printf("  edits: %zu function(s) changed by hand in src/ since the last emit, kept in edits/<RVA>.c\n", m.handEdits);
+    if (m.sharedCopies) printf("  shared: %zu pasted-in copies in %zu functions call one of %zu helpers (externs.h, <helper>__inl)\n", m.sharedCopies, m.sharedFns, m.sharedHelpers);
     if (m.editsUsed) {
         printf("  edits: %zu functions use your version (edits/<RVA>.c)", m.editsUsed);
         if (m.editsMerged) printf(", %zu merged with changed output", m.editsMerged);

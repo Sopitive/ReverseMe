@@ -28,7 +28,7 @@ void PassMethods(Ctx& c) {
                 const std::string* base = nullptr; bool chain = true;
                 for (auto& a : byC) for (auto& b : byC) if (&a != &b && !Related(c, a.first, b.first)) chain = false;
                 if (!chain) continue;
-                for (auto& a : byC) { bool isBase = true; for (auto& b : byC) if (&a != &b && !Related(c, a.first, b.first)) isBase = false;
+                for (auto& a : byC) {
                     if (!base || c.cls[a.first].bases.size() < c.cls[*base].bases.size()) base = &a.first; }
                 best = base; if (!best) continue;
             }

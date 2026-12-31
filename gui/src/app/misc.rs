@@ -1,7 +1,6 @@
 //! Table tabs, SQL console, hex reader, call graph, SDK map and help topics.
 use super::core::*;
 use super::extra::{CgNode, FnSlot, SdkRun};
-use super::slot::Slot;
 use super::{sources, tabs::TableId};
 use crate::util::{hex, jnum};
 

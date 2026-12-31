@@ -1,0 +1,52 @@
+{
+ "name": "miniupnpc",
+ "title": "MiniUPnPc",
+ "profile": "curl",
+ "detect": "MiniUPnPc/([12]\\.[0-9](?:\\.[0-9]+)?)[^0-9.]",
+ "url_template": "https://github.com/miniupnp/miniupnp/archive/refs/tags/miniupnpc_{version_}.tar.gz",
+ "versions": {},
+ "prep": [
+  {
+   "op": "write",
+   "path": "miniupnpc/miniupnpcstrings.h",
+   "content": "#ifndef MINIUPNPCSTRINGS_H_INCLUDED\n#define MINIUPNPCSTRINGS_H_INCLUDED\n#define OS_STRING \"MSWindows/10.0\"\n#define MINIUPNPC_VERSION_STRING \"{version}\"\n#define UPNP_VERSION_STRING \"UPnP/1.1\"\n#endif\n"
+  }
+ ],
+ "sources": [
+  "miniupnpc/*.c",
+  "miniupnpc/src/*.c"
+ ],
+ "exclude": [
+  "*testigddescparse.c",
+  "*testminiwget.c",
+  "*testminixml.c",
+  "*testportlistingparse.c",
+  "*testupnpreplyparse.c",
+  "*test*.c",
+  "*upnpc.c",
+  "*listdevices.c",
+  "*wingenminiupnpcstrings.c",
+  "*minihttptestserver.c",
+  "*miniupnpcmodule.c"
+ ],
+ "includes": [
+  "miniupnpc",
+  "miniupnpc/include",
+  "miniupnpc/src"
+ ],
+ "defines": [
+  "_CRT_SECURE_NO_WARNINGS",
+  "_CRT_NONSTDC_NO_WARNINGS",
+  "NDEBUG",
+  "MINIUPNP_STATICLIB",
+  "_WINSOCK_DEPRECATED_NO_WARNINGS",
+  "WIN32"
+ ],
+ "cflags": [
+  "/Gy"
+ ],
+ "link_libs": [
+  "libvcruntime.lib",
+  "kernel32.lib"
+ ]
+}

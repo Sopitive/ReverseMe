@@ -60,10 +60,6 @@ public:
     // `call [rip+X]` actually reads; an exact-match map silently matched
     // nothing and every OS/CRT call came out "unresolved".
     std::map<uint32_t, std::string> imports;
-    std::string ImportAt(uint32_t r) const {
-        auto it = imports.find(r);
-        return it == imports.end() ? std::string() : it->second;
-    }
     std::function<std::string(uint32_t)> nameFn;
 
     const SecT* SecOf(uint32_t r) const {

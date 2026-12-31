@@ -113,6 +113,8 @@ const Summary* ImportSummary(const std::string& n) {
 
 namespace {
 struct DefSite { int b = -1, i = -1; };
+// (ValueSize through phis, below)
+uint8_t PhiValueSize(const Function& fn, const std::vector<DefSite>& defs, const EP& e, std::vector<char>& seen);
 std::vector<DefSite> DefSites(const Function& fn) {
     std::vector<DefSite> w(fn.vars.size());
     for (int b = 0; b < (int)fn.b.size(); ++b) {
@@ -131,7 +133,7 @@ static bool IsCalleeSavedSpill(const Function& fn, const Stmt& s) {
     if (v->op != Op::Var || fn.vars[(int)v->k].version != 0) return false;
     const Loc& l = fn.locs[fn.vars[(int)v->k].loc];
     return (l.kind == LocKind::Reg && (l.idx == RBX || l.idx == RBP || l.idx == RSI || l.idx == RDI || l.idx >= R12)) ||
-           (l.kind == LocKind::Xmm && l.idx >= 6);
+           (l.kind == LocKind::Xmm && l.idx >= 6 && l.idx < 16);
 }
 
 // A store at (db, di) reaches the call in block b with no call in between: b's single-predecessor chain leads up to db,
@@ -392,6 +394,47 @@ void ResolveCalls(Function& fn, const SummaryFn& sum) {
     std::vector<char> ownUse;   // vars this function reads itself (not as a call candidate), computed on demand
     std::vector<char> resUse;   // like ownUse, but the return registers at `ret` are no read (an unknown callee's result flows there whatever it is)
     std::vector<int> useCnt;    // reads of each var (call targets counted, call candidates not), computed on demand
+    auto countUses = [&] {
+        if (!useCnt.empty()) return;
+        useCnt.assign(fn.vars.size(), 0);
+        for (auto& B2 : fn.b) {
+            if (B2.dead) continue;
+            for (auto& s2 : B2.st) {
+                if (s2.k == SK::Phi) { for (int a : s2.phi) if (a >= 0) ++useCnt[a]; continue; }
+                if (s2.call) { if (s2.call->target) ForEachVar(s2.call->target, [&](int v) { ++useCnt[v]; }); continue; }
+                ForEachExpr(s2, [&](EP& e) { ForEachVar(e, [&](int v) { ++useCnt[v]; }); });
+            }
+            ForEachExpr(B2.t, [&](EP& e) { ForEachVar(e, [&](int v) { ++useCnt[v]; }); });
+        }
+    };
+    // is there a call on some path from the definition d to statement `at` of block b?
+    auto callSince = [&](const DefSite& d, int b, int at) {
+        std::vector<char> seen(fn.b.size(), 0);
+        std::vector<std::pair<int, int>> work{ { b, at } };
+        while (!work.empty()) {
+            auto [q, i] = work.back(); work.pop_back();
+            bool found = false;
+            for (--i; i >= 0 && !found; --i) {
+                if (q == d.b && i == d.i) { found = true; break; }
+                const Stmt& t = fn.b[q].st[i];
+                if (t.k == SK::Call || (t.val && t.val->op == Op::Call)) return true;
+            }
+            if (found) continue;
+            for (int pr : fn.b[q].pred) if (!fn.b[pr].dead && !seen[pr]) { seen[pr] = 1; work.push_back({ pr, (int)fn.b[pr].st.size() }); }
+        }
+        return false;
+    };
+    // the variables an expression reads -- not the register whose low bytes `mov al, dil` replaces (Lift.cpp: `(rax & ~0xFF) | zext(dil)`):
+    // it says nothing about a result left there (sub_180476580: `call [rax+168h]; movaps xmm2, xmm0; ..; mov al, dil; ret`)
+    std::function<void(const EP&, const std::function<void(int)>&)> readVars = [&](const EP& e, const std::function<void(int)>& f) {
+        if (!e) return;
+        if (e->op == Op::Var) { f((int)e->k); return; }
+        for (auto& k : e->a) {
+            uint64_t m;
+            if (e->op == Op::Or && k->op == Op::And && k->a.size() == 2 && k->a[0]->op == Op::Var && IsConst(k->a[1], &m) && (m == ~0xFFull || m == ~0xFFFFull || m == ~0xFF00ull)) continue;
+            readVars(k, f);
+        }
+    };
     auto computeOwnUse = [&](std::vector<char>& ownUse, bool ret) {
         ownUse.assign(fn.vars.size(), 0);
         std::vector<const Stmt*> copies;   // phis and synthetic save/restore copies count only when read
@@ -420,7 +463,7 @@ void ResolveCalls(Function& fn, const SummaryFn& sum) {
                     }
                     continue;
                 }
-                ForEachExpr(s2, [&](EP& e) { ForEachVar(e, [&](int v) { ownUse[v] = 1; }); });
+                ForEachExpr(s2, [&](EP& e) { if (ret) ForEachVar(e, [&](int v) { ownUse[v] = 1; }); else readVars(e, [&](int v) { ownUse[v] = 1; }); });
             }
             if (ret) ForEachExpr(B2.t, [&](EP& e) { ForEachVar(e, [&](int v) { ownUse[v] = 1; }); });
             else {
@@ -446,6 +489,13 @@ void ResolveCalls(Function& fn, const SummaryFn& sum) {
         if (d.b < 0) return e->size;
         const Stmt& s = fn.b[d.b].st[d.i];
         return (s.dst == (int)e->k && s.val) ? s.val->size : e->size;
+    };
+    // the width of a float argument: 4 for a scalar float (a movss load, a mulss result, a merge of them), else 8. Taken as 8, a
+    // float went through a `double` parameter, which C converts instead of passing its bits (sub_180622450 sent 1.0 as 0)
+    auto floatSize = [&](const EP& e) -> uint8_t {
+        const EP* x = &e; if ((*x)->op == Op::Low) x = &(*x)->a[0];
+        std::vector<char> seen(fn.vars.size(), 0);
+        return PhiValueSize(fn, defs, *x, seen) == 4 ? 4 : std::min<uint8_t>(8, defSize(e));
     };
     for (auto& B : fn.b) {
         if (B.dead) continue;
@@ -491,7 +541,7 @@ void ResolveCalls(Function& fn, const SummaryFn& sum) {
                 if (S == &tblSum)
                     for (int i = n; i < 4 && (fresh(i) == 2 || fresh(4 + i) == 2); ++i) {
                         bool f = fresh(4 + i) == 2 && fresh(i) != 2;
-                        isF.push_back(f); sz.push_back(f ? std::min<uint8_t>(8, defSize(ci->candArgs[4 + i])) : 8); n = i + 1;
+                        isF.push_back(f); sz.push_back(f ? floatSize(ci->candArgs[4 + i]) : 8); n = i + 1;
                     }
             } else {
                 int ia = ci->importName.empty() ? -1 : ImportArity(ci->importName);
@@ -503,18 +553,7 @@ void ResolveCalls(Function& fn, const SummaryFn& sum) {
                 bool fltRival = false;
                 for (int q = 1; q < 4; ++q) if (fresh(4 + q) == 2 && fresh(q) == 2) fltRival = true;
                 if (!ci->targetRva && ci->importName.empty() && ci->target && (!VoidUnreadReturns() || fltRival)) {
-                    if (useCnt.empty()) {
-                        useCnt.assign(fn.vars.size(), 0);
-                        for (auto& B2 : fn.b) {
-                            if (B2.dead) continue;
-                            for (auto& s2 : B2.st) {
-                                if (s2.k == SK::Phi) { for (int a : s2.phi) if (a >= 0) ++useCnt[a]; continue; }
-                                if (s2.call) { if (s2.call->target) ForEachVar(s2.call->target, [&](int v) { ++useCnt[v]; }); continue; }
-                                ForEachExpr(s2, [&](EP& e) { ForEachVar(e, [&](int v) { ++useCnt[v]; }); });
-                            }
-                            ForEachExpr(B2.t, [&](EP& e) { ForEachVar(e, [&](int v) { ++useCnt[v]; }); });
-                        }
-                    }
+                    countUses();
                     int inTgt[4] = {};
                     ForEachVar(ci->target, [&](int v) {
                         const Loc& l = fn.locs[fn.vars[v].loc];
@@ -531,7 +570,7 @@ void ResolveCalls(Function& fn, const SummaryFn& sum) {
                 for (int i = 0; i < 4; ++i) if (fresh(i) == 2 || fresh(4 + i) == 2) n = i + 1;
                 // stack arguments are contiguous: a guessed callee (no summary) never skips one, so a later
                 // fresh slot past a gap is a local in the outgoing area (`mov byte [rsp+20h], 0` as a flag)
-                for (int j = 0; j < 12 && fresh(8 + j) == 2; ++j) n = std::max(n, 5 + j);
+                for (int j = 0; fresh(8 + j) == 2; ++j) n = std::max(n, 5 + j);
                 if (!ci->targetRva && ci->importName.empty() && ia < 0) {
                     // a virtual call through the object in rcx (`mov rax, [rcx]; call [rax+78h]`) passes that
                     // object even when rcx is our own incoming value
@@ -571,8 +610,11 @@ void ResolveCalls(Function& fn, const SummaryFn& sum) {
                 // without touching rdx/r8. Its callers are unknown (it is a vtable slot), so CallerSetsArg cannot see them; counted
                 // 1-ary, the rebuilt call left junk in rdx and the callee (sub_1803865BC) faulted reading it (the Forge-menu crash).
                 // Compilable output only: an argument the callee ignores costs nothing on x64, a missing one is a crash.
-                if (!ci->tail && !ci->targetRva && ci->importName.empty() && ia < 0 && VoidUnreadReturns()) {
+                // (as well for one of ours taken as `(a, b, c, ...)`: a fourth parameter only read through its home slot looks the same)
+                const bool maybeFour = S && S->variadic && ci->targetRva && S->params.size() == 3;
+                if (!ci->tail && ((!ci->targetRva && ci->importName.empty() && ia < 0) || maybeFour) && VoidUnreadReturns()) {
                     if (ownUse.empty()) computeOwnUse(ownUse, true);
+                    if (maybeFour) n = std::max(n, 3);
                     for (int i = n; i < 4 && fresh(i) == 1 && fresh(4 + i) != 2 && ci->candArgs[i]->op == Op::Var && ownUse[(int)ci->candArgs[i]->k]; ++i)
                         n = i + 1;
                 }
@@ -586,6 +628,27 @@ void ResolveCalls(Function& fn, const SummaryFn& sum) {
                         sz.push_back(S->params[i].cw());
                         continue;
                     }
+                    // Set since the previous call and read by nothing else: the compiler keeps no dead load, so it is this call's argument.
+                    // A merge of two paths counts when one of them set it so (FMOD's setters clamp their time in xmm2 on one path and
+                    // pass the incoming one on the other).
+                    std::function<bool(int, int, int, int)> onlySet = [&](int v, int b, int at, int depth) {   // (read at statement `at` of block b)
+                        const DefSite d = defs[v];
+                        if (d.b < 0 || depth > 6 || callSince(d, b, at)) return false;
+                        countUses();
+                        if (useCnt[v] != (depth ? 1 : 0)) return false;
+                        const Stmt& ds = fn.b[d.b].st[d.i];
+                        if (ds.k == SK::Phi) {
+                            const auto& pr = fn.b[d.b].pred;
+                            for (size_t k = 0; k < ds.phi.size() && k < pr.size(); ++k)
+                                if (ds.phi[k] >= 0 && ds.phi[k] != v && onlySet(ds.phi[k], pr[k], (int)fn.b[pr[k]].st.size(), depth + 1)) return true;
+                            return false;
+                        }
+                        return ds.k == SK::Assign && ds.val && ds.val->op != Op::Undef && ds.val->op != Op::Call;
+                    };
+                    auto onlyForCall = [&](const EP& e) {
+                        const EP* x = &e; if ((*x)->op == Op::Low) x = &(*x)->a[0];
+                        return (*x)->op == Op::Var && onlySet((int)(*x)->k, (int)(&B - &fn.b[0]), (int)(&s - &B.st[0]), 0);
+                    };
                     // a known integer import (no float summary): never guess an xmm argument
                     // ...never the float a staging load left in xmm0 (sub_1808B2150 `movaps xmm0, xmm1; ...; mov rax, [rcx];
                     // jmp [rax+20h]` forwards its own this: passed xmm0 instead, the setter it reached wrote through 0x7F800000)
@@ -609,7 +672,7 @@ void ResolveCalls(Function& fn, const SummaryFn& sum) {
                                 }
                             }
                         }
-                        if (!staged) f = false;
+                        if (!staged && !onlyForCall(ci->candArgs[4 + i])) f = false;
                     }
                     // (slots 1-3 only: slot 0 of an indirect call is the object, never a leftover xmm0)
                     // both the GPR and the xmm register of the slot set in this function: the one written in the call's own
@@ -644,7 +707,10 @@ void ResolveCalls(Function& fn, const SummaryFn& sum) {
                             // and staged for the call; loads into xmm stayed ambiguous and taking them hung the game at match end)
                             return (*v)->op == Op::Var && fn.locs[fn.vars[(int)(*v)->k].loc].kind == LocKind::Xmm;
                         };
-                        if (setHere(ci->candArgs[4 + i]) && !setHere(ci->candArgs[i]) && staged(ci->candArgs[4 + i])) {
+                        // (a load is no longer ambiguous when nothing else reads it: hkpBvTreeAgent's `movss xmm2, [input+0Ch]` before
+                        // getAabb, with r8 left over from the call before, grew every box by junk and hung the respawn search)
+                        if ((setHere(ci->candArgs[4 + i]) && !setHere(ci->candArgs[i]) && staged(ci->candArgs[4 + i])) ||
+                            (onlyForCall(ci->candArgs[4 + i]) && !onlyForCall(ci->candArgs[i]))) {
                             f = true;
                             static const char* tl = getenv("REVERSEME_DC_TIE_LOG");
                             if (tl) if (FILE* lf = fopen(tl, "a")) {
@@ -655,7 +721,7 @@ void ResolveCalls(Function& fn, const SummaryFn& sum) {
                         }
                     }
                     isF.push_back(f);
-                    sz.push_back(f ? std::min<uint8_t>(8, defSize(ci->candArgs[4 + i])) : 8);
+                    sz.push_back(f ? floatSize(ci->candArgs[4 + i]) : 8);
                 }
             }
             if (!ci->targetRva && ci->importName.empty() && !ci->tail) {   // REVERSEME_DC_ARITY_LOG=<file>: an indirect call passing fewer
@@ -777,6 +843,9 @@ void ResolveCalls(Function& fn, const SummaryFn& sum) {
                     rf = true; rsz = w ? w : 8;
                 }
             }
+            if (getenv("REVERSEME_DC_TRACE") && !ci->targetRva)
+                fprintf(stderr, "[dc] indirect 0x%llX summary %d table %d ret %d flt %d raxDef %d read %d xmmDef %d read %d\n", (unsigned long long)s.ip, S != nullptr, S == &tblSum, rsz, rf, raxDef,
+                        raxDef >= 0 && !resUse.empty() ? resUse[raxDef] : -1, xmmDef, xmmDef >= 0 && !resUse.empty() ? resUse[xmmDef] : -1);
             int dst = -1;
             // a call through a pointer in data whose known functions return nothing, and this code reads the result: the pointer's type
             // returns it (OpenSSL's `malloc_ex_func`: its default was printed void -- nothing calls it directly -- and the realloc
@@ -813,6 +882,11 @@ namespace dc {
 
 namespace {
 // Does `v` carry a value produced in this function (not live-in, not a call clobber)?
+// v is one of the further rows of a matrix a call returns (xmm1.. of a __vectorcall HVA result): a value, not a register it clobbers
+static bool IsResultRow(const Stmt& s, int v) {
+    for (int k = 1; k < s.hvaRows && k <= 3; ++k) if (s.rowDst[k - 1] == v) return true;
+    return false;
+}
 bool Meaningful(const Function& fn, const std::vector<DefSite>& defs, int v, std::vector<char>& seen) {
     if (v < 0 || seen[v]) return false;
     seen[v] = 1;
@@ -825,6 +899,7 @@ bool Meaningful(const Function& fn, const std::vector<DefSite>& defs, int v, std
     if (d.b < 0) return false;
     const Stmt& s = fn.b[d.b].st[d.i];
     if (s.k == SK::Phi) { for (int a : s.phi) if (Meaningful(fn, defs, a, seen)) return true; return false; }
+    if (IsResultRow(s, v)) return true;
     if (s.dst != v) return false;   // clobber
     if (s.val && s.val->op == Op::Undef) return false;   // e.g. the /GS cookie left in rax
     if (s.val && s.val->op == Op::Var) return Meaningful(fn, defs, (int)s.val->k, seen);
@@ -841,11 +916,46 @@ static bool ReachesUndef(const Function& fn, const std::vector<DefSite>& defs, i
     if (s.k == SK::Phi) { for (int a : s.phi) if (ReachesUndef(fn, defs, a, seen)) return true; return false; }
     // rax clobbered by a call that returns nothing in it (a void callee): as undefined -- `return f();` of a void f is no C,
     // the caller returned nothing on that path either (sub_1401C8290 tail-jumps the void netdebug_upload_file)
+    if (IsResultRow(s, v)) return false;
     if (s.dst != v) return s.k == SK::Assign && s.val && s.val->op == Op::Call;
     if (!s.val) return false;
     if (s.val->op == Op::Undef) return true;
     if (s.val->op == Op::Var) return ReachesUndef(fn, defs, (int)s.val->k, seen);
     return false;
+}
+// A path returns xmm0 as it came in, and nothing else reads that incoming xmm0: the function neither takes a float there nor
+// returns one on that path. (sub_1803AFE48(void) calls a helper only when a session exists; typed by the helper's leftover
+// xmm0 it became `double f(float a1) { if (..) return helper(..); return a1; }`.)
+static bool ReturnsUntouchedXmm0(const Function& fn, const std::vector<DefSite>& defs) {
+    std::set<int> web;   // the returned values, back through phis and copies
+    std::vector<int> st;
+    // (a plain register only: `return sqrt(xmm0)` computes with it)
+    for (auto& B : fn.b) if (!B.dead && B.t.k == TK::Ret && B.t.retXmm && B.t.retXmm->op == Op::Var) st.push_back((int)B.t.retXmm->k);
+    int entry = -1;
+    while (!st.empty()) {
+        int v = st.back(); st.pop_back();
+        if (v < 0 || !web.insert(v).second) continue;
+        const VarInfo& vi = fn.vars[v];
+        if (vi.version == 0 && vi.loc >= 0 && fn.locs[vi.loc].kind == LocKind::Xmm && fn.locs[vi.loc].idx == 0) { entry = v; continue; }
+        DefSite d = defs[v];
+        if (d.b < 0) continue;
+        const Stmt& s = fn.b[d.b].st[d.i];
+        if (s.k == SK::Phi && s.dst == v) for (int a : s.phi) st.push_back(a);
+        else if (s.k == SK::Assign && s.dst == v && s.val && s.val->op == Op::Var) st.push_back((int)s.val->k);
+    }
+    if (entry < 0) return false;
+    bool read = false;
+    auto use = [&](const EP& e) { if (e) ForEachVar(e, [&](int v) { if (v == entry) read = true; }); };
+    for (auto& B : fn.b) {
+        if (B.dead) continue;
+        for (auto& s : B.st) {
+            if (s.k == SK::Phi || (s.k == SK::Assign && web.count(s.dst) && s.val && s.val->op == Op::Var)) continue;
+            ForEachExpr(const_cast<Stmt&>(s), [&](EP& e) { use(e); });
+        }
+        if (B.t.k != TK::Ret) { Term t = B.t; ForEachExpr(t, [&](EP& e) { use(e); }); }
+        else if (B.t.retXmm && B.t.retXmm->op != Op::Var) use(B.t.retXmm);
+    }
+    return !read;
 }
 // Every value reaching v (through phis) carries something of ours: no path leaves it undefined or clobbered.
 bool AllMeaningful(const Function& fn, const std::vector<DefSite>& defs, int v, std::vector<char>& seen) {
@@ -856,6 +966,7 @@ bool AllMeaningful(const Function& fn, const std::vector<DefSite>& defs, int v, 
     if (fn.vars[v].version == 0 || d.b < 0) { std::vector<char> s2(fn.vars.size(), 0); return Meaningful(fn, defs, v, s2); }
     const Stmt& s = fn.b[d.b].st[d.i];
     if (s.k == SK::Phi) { for (int a : s.phi) if (!AllMeaningful(fn, defs, a, seen)) return false; return true; }
+    if (IsResultRow(s, v)) return true;
     if (s.dst != v) return false;
     if (s.val && s.val->op == Op::Undef) return false;
     if (s.val && s.val->op == Op::Var) return AllMeaningful(fn, defs, (int)s.val->k, seen);
@@ -897,6 +1008,7 @@ uint8_t PhiValueSize(const Function& fn, const std::vector<DefSite>& defs, const
                 for (int a : s.phi) { uint8_t z = PhiValueSize(fn, defs, VarE(a, fn.vars[a].size), seen); if (z <= 8) m = std::max(m, z); }   // (a 16-byte incoming register says nothing)
                 return m;
             }
+            if (s.k == SK::Assign && s.dst == v && s.val && s.val->op == Op::Var) return PhiValueSize(fn, defs, s.val, seen);
         }
     }
     return ValueSize(fn, defs, e);
@@ -1156,6 +1268,7 @@ static bool LaneBuiltReturn(const Function& fn, const std::vector<DefSite>& defs
     // __sse2_sinf4 (0x917F50) fills four lanes in a stack array and returns `movaps xmm0, [rsp+0x100]`; typed float,
     // __libm_sse2_sincosf_'s large-angle tail lost cos (lane 1) -- every rebuilt sincosf(|x| >= 2^-13) gave cos = 0.
     if (e->op == Op::Load && e->size == 16) return true;
+    if (e->op == Op::Call && e->size == 16 && e->ty == Ty::Float) return true;   // a vector function's result handed on
     if (e->op != Op::Intrin || e->size != 16) return false;
     const std::string& n = e->name;
     // a logical op is a scalar negate / abs on its own (xorps with a sign mask), but over a vector it is one:
@@ -1182,6 +1295,56 @@ static bool LaneBuiltReturn(const Function& fn, const std::vector<DefSite>& defs
     if (n.size() > 4 && n.compare(0, 4, "_mm_") == 0)
         for (const char* k : kPacked) if (n.compare(4, std::string::npos, k) == 0) return true;
     return false;
+}
+
+// Is an incoming xmm register, its copies or the values it merges with, ever used as a double: arithmetic, a comparison or a
+// conversion on 8 bytes, a `movsd` load or store, an argument a resolved callee takes as a double?
+static bool DoubleEvidence(const Function& fn, const std::vector<DefSite>& defs, int param) {
+    std::set<int> web{ param };
+    for (bool grew = true; grew;) {
+        grew = false;
+        for (auto& B : fn.b) {
+            if (B.dead) continue;
+            for (auto& st : B.st) {
+                if (st.dst < 0 || web.count(st.dst)) continue;
+                bool in = false;
+                if (st.k == SK::Phi) { for (int a : st.phi) if (web.count(a)) in = true; }
+                else if (st.k == SK::Assign && st.val) { const Expr* x = st.val.get(); while ((x->op == Op::Low || x->op == Op::ZExt) && !x->a.empty()) x = x->a[0].get(); in = x->op == Op::Var && web.count((int)x->k); }
+                if (in) { web.insert(st.dst); grew = true; }
+            }
+        }
+    }
+    auto member = [&](const EP& e) { const Expr* x = e.get(); while (x && x->op == Op::Low && !x->a.empty()) x = x->a[0].get(); return x && x->op == Op::Var && web.count((int)x->k) != 0; };
+    bool dbl = false;
+    std::function<void(const EP&)> go = [&](const EP& e) {
+        if (!e || dbl) return;
+        const bool cmp = e->op >= Op::FEq && e->op <= Op::FOrd, conv = e->op == Op::FConv || e->op == Op::FToI || e->op == Op::FToIRound;
+        if (IsFloatOp(e->op) || cmp || conv || (e->op == Op::Flags && (FK)e->k == FK::FCmp))
+            for (auto& k : e->a) if (k && k->size == 8 && member(k)) dbl = true;
+        if (e->op == Op::Intrin && (e->name.find("sd") != std::string::npos || e->name.find("pd") != std::string::npos))
+            for (auto& k : e->a) if (k && member(k)) dbl = true;
+        if (e->op == Op::Call && !e->guessed)   // (its arguments have the widths of the callee's parameters)
+            for (size_t k = 1; k < e->a.size(); ++k) if (e->a[k] && e->a[k]->size == 8 && member(e->a[k])) dbl = true;
+        for (auto& k : e->a) go(k);
+    };
+    for (auto& B : fn.b) {
+        if (B.dead) continue;
+        for (auto& st : B.st) {
+            if (st.k == SK::Store && st.val && st.val->size == 8 && member(st.val)) return true;
+            ForEachExpr(const_cast<Stmt&>(st), [&](EP& e) { go(e); });
+            if (st.k == SK::Phi && st.dst >= 0 && web.count(st.dst))   // what it merges with
+                for (int a : st.phi) {
+                    if (a < 0 || web.count(a) || defs[a].b < 0) continue;
+                    const Stmt& d = fn.b[defs[a].b].st[defs[a].i];
+                    const Expr* x = d.dst == a ? d.val.get() : nullptr;
+                    while (x && x->op == Op::ZExt && !x->a.empty()) x = x->a[0].get();
+                    if (x && x->size == 8 && (x->op == Op::Load || x->op == Op::FConst || x->op == Op::FConv || x->op == Op::IToF || x->op == Op::UToF || IsFloatOp(x->op))) return true;
+                }
+            if (dbl) return true;
+        }
+        ForEachExpr(const_cast<Block&>(B).t, [&](EP& e) { go(e); });
+    }
+    return dbl;
 }
 
 Summary InferSignature(Function& fn) {
@@ -1367,6 +1530,9 @@ Summary InferSignature(Function& fn) {
                     }
                 }
         }
+        // (not when a caller takes xmm0 right after the call: sub_180546138 returns its first parameter's home slot, which its entry
+        //  had stored the parameter into; the four-lane pow sub_180917F40 stores the vector it returns)
+        if (fn.retFltAtOnce) xmmCopyTemp = false;
         if (xmmCopyTemp) mf = false;   // (never a float result, whatever rax holds: then rax or void decides)
         // `mov rax, r8` (an incoming argument register copied into rax, nothing else done with it) is the return-the-pointer
         // idiom (`return out;` / `return this;`): MSVC has no other reason to copy a parameter into rax. It beats a float
@@ -1512,8 +1678,9 @@ Summary InferSignature(Function& fn) {
                     EP e = ds.val;
                     while ((e->op == Op::ZExt || e->op == Op::SExt || e->op == Op::Low) && e->a.size() == 1) e = e->a[0];
                     if (e->op == Op::Var) { st.push_back((int)e->k); continue; }
-                    // a computation of ours: not a call's result (a passed-on value), a constant or an undefined register
-                    if (e->op != Op::Call && e->op != Op::Const && e->op != Op::Undef && e->op != Op::Load) computedRet = true;
+                    // a computation of ours: not a call's result (a passed-on value), a constant, an undefined register or the frame's
+                    // address (`mov rax, rsp` of the prologue, still there on the short path)
+                    if (e->op != Op::StackAddr && e->op != Op::Call && e->op != Op::Const && e->op != Op::Undef && e->op != Op::Load) computedRet = true;
                 }
             }
             if (computedRet) break;
@@ -1525,7 +1692,12 @@ Summary InferSignature(Function& fn) {
     // no caller reads rax: the int candidate is out BEFORE the vote, or a float the callers do read lost to it and then the int
     // went too -- void (the CRT's _atof_l: xmm0 set on both paths, rax a call's leftover; every caller stored 0.0)
     if (fn.retIntUnread && fltRet && !fn.retFltUnread && !computedRet) intRet = false;
+    if (fn.retFltAtOnce && fltRet && fn.retIntUnread) intRet = false;
     const bool fltCand = fltRet;   // (before the vote: a float the int out-voted)
+    // direct callers read rax right after the call and none xmm0: rax is the result, whatever scratch the body left in xmm0. (Havok's
+    // closest-point helper sub_180903270 returns its clamp flags in eax; typed float, all three callers tested 0 instead and the
+    // distance search never ended)
+    if (intRet && fn.retIntByCallers) fltVotes = -1;
     if (fltVotes > intVotes) intRet = false; else if (intRet) fltRet = false;
     if (fn.retIntUnread && !computedRet) intRet = false;   // no caller reads rax (RetUse.h): void -- unless computed only to be returned
     // a path returns the undefined rax: the source returned nothing on it, so nothing anywhere -- unless a float was a candidate
@@ -1560,6 +1732,7 @@ Summary InferSignature(Function& fn) {
         if (any && allFrame) intRet = false;
     }
     if (fn.retFltUnread) fltRet = false;
+    if (fltRet && !intRet && fn.retIntUnread && !fn.retFltAtOnce && VoidUnreadReturns() && ReturnsUntouchedXmm0(fn, defs)) fltRet = false;
     S.noReturn = !anyRet;
     if (intRet) { S.retSize = isz ? std::min<uint8_t>(isz, 8) : 8; if (mergedWidth) S.retSize = std::min(S.retSize, mergedWidth); }
     // no caller reads more than eax: an int result. Only for a computed value: a returned pointer, load or call result
@@ -1668,7 +1841,12 @@ Summary InferSignature(Function& fn) {
             // callee is unknown and the callers set only what this function itself reads -- sub_1801921E0 tests r9b and passes
             // r9 on to a vtable+0x128 call; that forward made the `char` flag `__int64 a4`
             if (e->op == Op::Call && e->guessed) {
-                for (size_t k = 0; k < e->a.size(); ++k) if (k == 0 || e->a[k]->op != Op::Var) go(e->a[k]);
+                for (size_t k = 0; k < e->a.size(); ++k) {
+                    const EP& x = e->a[k];
+                    // (but a float loaded from our own stack parameter has the load's width: as the default 8 it was declared double,
+                    //  and passing it on converted the bits the caller had stored -- sub_1808C4A90's a5)
+                    if (k == 0 || x->op != Op::Var || (x->size == 4 && fn.floatHints.count((int)x->k) && fn.locs[fn.vars[(int)x->k].loc].kind == LocKind::Stack)) go(x);
+                }
                 return;
             }
             if (e->op == Op::Low && e->a[0]->op == Op::Var) { int v = (int)e->a[0]->k; width[v] = std::max(width[v], e->size); return; }
@@ -1820,7 +1998,7 @@ Summary InferSignature(Function& fn) {
                 if (vi.version == 0 && U.uses[v] && l.kind == LocKind::Xmm && l.idx == (uint32_t)i) xv = (int)v;
             }
             // (candidate positions: rcx rdx r8 r9 = 0..3, xmm0..3 = 4..7)
-            if (xv >= 0 && strength(slotVar[i], i) == 1 && strength(xv, 4 + i) == 2) { slotVar[i] = xv; slotF[i] = 1; }
+            if (xv >= 0 && strength(slotVar[i], i) < 2 && strength(xv, 4 + i) == 2) { slotVar[i] = xv; slotF[i] = 1; }
         }
     }
     // a __vectorcall HVA parameter (XMMatrixMultiply(FXMMATRIX M1, CXMMATRIX M2): M1 in xmm0-xmm3, &M2 in rdx): a run of live-in
@@ -1896,14 +2074,32 @@ Summary InferSignature(Function& fn) {
         // ... and its variadic register arguments only through the spills (`cmp [g], rdx` reads a parameter)
         // (one still in its register at a call, listed as that call's argument in the same position, is not read here: pn_data_scan's
         //  r9 at its `call pn_data_vscan(data, fmt, ap)` -- as four fixed parameters, every caller lost its fifth argument and up)
+        // (after another call it is there only because the function put it back: sub_180269570, a sort's partition step, hands its
+        //  predicate to four calls in a row -- as `...`, each of them got a variable nothing sets)
+        std::vector<char> called(fn.b.size(), 0);   // a call may have run before the block starts
+        auto isCall = [](const Stmt& s) { return s.call || (s.val && s.val->op == Op::Call); };
+        for (bool ch = true; ch;) {
+            ch = false;
+            for (size_t b = 0; b < fn.b.size(); ++b) {
+                if (fn.b[b].dead) continue;
+                if (!called[b] && std::none_of(fn.b[b].st.begin(), fn.b[b].st.end(), isCall)) continue;
+                for (int t : fn.b[b].succ) if (t >= 0 && !called[t]) { called[t] = 1; ch = true; }
+            }
+        }
         auto leftover = [&](int v, int i) {
-            int n = 0;
+            int n = 0; bool after = false;
             std::function<void(const EP&)> go = [&](const EP& e) {
                 if (!e) return;
-                if (e->op == Op::Call && (int)e->a.size() > i + 1) { EP x = e->a[i + 1]; while (x->op == Op::Low) x = x->a[0]; if (x->op == Op::Var && (int)x->k == v) ++n; }
+                if (e->op == Op::Call && (int)e->a.size() > i + 1 && !after) { EP x = e->a[i + 1]; while (x->op == Op::Low) x = x->a[0]; if (x->op == Op::Var && (int)x->k == v) ++n; }
                 for (auto& k : e->a) go(k);
             };
-            for (auto& B : fn.b) { if (B.dead) continue; for (auto& s : B.st) { go(s.val); go(s.addr); } go(B.t.cond); go(B.t.retVal); go(B.t.retXmm); go(B.t.idx); }
+            for (size_t b = 0; b < fn.b.size(); ++b) {
+                auto& B = fn.b[b];
+                if (B.dead) continue;
+                after = called[b] != 0;
+                for (auto& s : B.st) { go(s.val); go(s.addr); if (isCall(s)) after = true; }
+                go(B.t.cond); go(B.t.retVal); go(B.t.retXmm); go(B.t.idx);
+            }
             return n;
         };
         for (int i = (int)(off - 8) / 8; i < 4 && spilled; ++i) if (slotVar[i] >= 0 && (int)U.uses[slotVar[i]] - leftover(slotVar[i], i) > 1) spilled = false;
@@ -1919,6 +2115,12 @@ Summary InferSignature(Function& fn) {
                 }
         }
         break;
+    }
+    // ... with four named parameters it is the first stack argument whose address is taken and which nothing reads itself:
+    // taken for a fifth parameter, every caller lost its sixth argument and up (pn_post_frame, sub_180102920). Only where a
+    // caller passes a sixth: an ordinary parameter passed on by address looks the same.
+    if (!S.variadic && n == 5 && slotVar[4] < 0 && SimplifyImage() && !fn.importSig && fn.escapedSlots.count(0x28) && CallersPassSixArgs(*SimplifyImage(), fn.rva)) {
+        S.variadic = true; n = 4; fn.vaHome = 0x28;
     }
     for (int i = 0; i < n; ++i) {
         ParamInfo p; p.slot = i; p.var = slotVar[i]; p.isFloat = slotF[i];
@@ -2003,6 +2205,11 @@ Summary InferSignature(Function& fn) {
             for (auto& B : fn.b) { if (B.dead) continue; for (auto& st : B.st) ForEachExpr(st, [&](EP& e) { go(e); }); ForEachExpr(B.t, [&](EP& e) { go(e); }); }
             if (!dbl) p.size = 4;
         }
+        // ... and with no word from the callers either (they pass a call's result on: `movaps xmm2, xmm0`) it is a double only where
+        // something says so. Declared double by default, C converted every float handed to it or merged into it: vehicle physics'
+        // sub_1802329C0 got its stop fraction as a double's low half
+        if (p.isFloat && p.size == 8 && i < 4 && p.var >= 0 && !DoubleEvidence(fn, defs, p.var) &&
+            !(SimplifyImage() && CallerXmmArgWidth(*SimplifyImage(), fn.rva, i) == 8)) p.size = 4;
         // an import thunk takes its import's declared parameters (cos(double)): a caller's `movss xmm0` must not make it `cos(float)`
         if (fn.importSig && (size_t)i < fn.importSig->params.size()) { p.isFloat = fn.importSig->params[i].isFloat; p.size = fn.importSig->params[i].size; }
         if (!p.isFloat && (p.size == 1 || p.size == 2) && i < 16 && SimplifyImage() && CallersSetArgNarrow(*SimplifyImage(), fn.rva, i, p.size)) p.cNarrow = true;   // (i >= 4: stack arguments, by the callers' stores)

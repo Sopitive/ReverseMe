@@ -206,14 +206,6 @@ struct Classification {
 };
 
 // --- request ---------------------------------------------------------------
-inline std::string BuildRequest(const rmjson::Value& state, const rmjson::Value& questions,
-                                const std::string& model) {
-    rmjson::Object req;
-    req["model"]     = rmjson::Value(model);
-    req["state"]     = state;
-    req["questions"] = questions;
-    return rmjson::Dump(rmjson::Value(req));
-}
 
 // --- response --------------------------------------------------------------
 // Parses the documented answer shapes and NOTHING else. An answer whose `type`
