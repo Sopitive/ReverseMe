@@ -7,6 +7,7 @@ set -u
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 B="${1:-$ROOT/build/reverseme}"
 FAIL=0
+cd "$ROOT"   # `docs` reads the guides next to the program or here
 text="$("$B" help --markdown 2>/dev/null; "$B" docs 2>/dev/null; for d in $("$B" docs 2>/dev/null | awk 'NR>1 && $1 ~ /^[a-z_]+$/ {print $1}'); do "$B" docs "$d" 2>/dev/null; done)"
 shipped_docs="$( { ls "$ROOT"/docs/release/*.md; echo "$ROOT/docs/MCP.md"; echo "$ROOT/docs/INSTRUMENT.md"; echo "$ROOT/docs/COMMANDS.md"; } | xargs -n1 basename )"
 refs="$(printf '%s\n' "$text" | grep -oP '(?<![~/\w.-])(docs|tools)/[A-Za-z0-9_./<>-]*[A-Za-z0-9_]\.(md|py|sh|csv|txt|json|h)' | sort -u)"

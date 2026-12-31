@@ -31,6 +31,36 @@ struct EhState { int toState = -1; uint32_t action = 0; int64_t objX = 0; bool s
 
 } // namespace
 
+// The runtime looks a call up by its return address. cl, and clang from 2025 on, start a state at an instruction and put a `nop`
+// where a call would otherwise return into the next state. Older clang has no such `nop` and writes every address but a
+// function's or funclet's first one byte further on, inside the instruction: taken back here, so a call's own address will do.
+std::vector<std::pair<uint32_t, int>> ReadIpStates(const Image& im, uint32_t ipMap, uint32_t nIp) {
+    std::vector<std::pair<uint32_t, int>> ips;
+    for (uint32_t k = 0; k < nIp; ++k) ips.push_back({ im.u32(ipMap + 8 * k), (int)im.u32(ipMap + 8 * k + 4) });
+    std::stable_sort(ips.begin(), ips.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    std::vector<size_t> back; bool inside = false;   // entries one byte behind the start of an instruction; one of them in the middle of it
+    csh cs = 0;
+    if (ips.empty() || cs_open(CS_ARCH_X86, CS_MODE_64, &cs) != CS_ERR_OK) return ips;
+    cs_insn* in = cs_malloc(cs);
+    for (size_t k = 0; k < ips.size();) {
+        const RuntimeFn* rf = im.pdataAt(ips[k].first);
+        if (!rf || rf->end <= rf->begin || !im.valid(rf->begin, rf->end - rf->begin)) { ++k; continue; }
+        const uint8_t* p = im.ptr(rf->begin); size_t left = rf->end - rf->begin; uint64_t at = rf->begin;
+        while (k < ips.size() && ips[k].first < rf->end) {
+            const uint32_t want = ips[k].first;
+            if (want == rf->begin) { ++k; continue; }
+            bool ok = true;
+            while (at < want && (ok = cs_disasm_iter(cs, &p, &left, &at, in))) {}
+            if (!ok) { while (k < ips.size() && ips[k].first < rf->end) ++k; break; }   // not code from here on
+            if (at >= want && in->size && in->address + 1 == want) { back.push_back(k); inside |= in->size > 1; }
+            ++k;
+        }
+    }
+    cs_free(in, 1); cs_close(&cs);
+    if (inside) for (size_t k : back) --ips[k].first;
+    return ips;
+}
+
 // The FuncInfo of a function's own (primary) unwind info, and the rsp the prologue sets up relative to the entry rsp.
 bool ReadFuncInfo(const Image& im, uint32_t rva, uint32_t& fi, int64_t& alloc, bool frameReg) {
     const RuntimeFn* rf = im.pdataAt(rva);
@@ -207,8 +237,7 @@ void MarkEhObjects(Function& fn, Decompiler& d) {
     fn.ehUnwindHelp = (int64_t)(int32_t)im.u32(fi + 28) - alloc;
     uint32_t unw = im.u32(fi + 8), nTry = im.u32(fi + 12), nIp = im.u32(fi + 20), ipMap = im.u32(fi + 24);
     if (nTry != 0 || maxState <= 0 || maxState > 64 || !im.valid(unw, 8 * maxState) || !im.valid(ipMap, 8 * nIp)) return;   // try/catch: not handled
-    std::vector<std::pair<uint32_t, int>> ips;
-    for (uint32_t k = 0; k < nIp; ++k) ips.push_back({ im.u32(ipMap + 8 * k), (int)im.u32(ipMap + 8 * k + 4) });
+    const std::vector<std::pair<uint32_t, int>> ips = ReadIpStates(im, ipMap, nIp);
     DomInfo D = ComputeDom(fn);
     struct Try { int64_t off; uint32_t dtor; EP pat; std::string body; };
     std::vector<Try> scopedTry;   // objects whose life is not the function's: candidates for a braced scope (below)
@@ -415,8 +444,7 @@ bool EhFrameReads(const Image& im, uint32_t rva, EhFrame& out) {
         out.chain.resize(maxState);
         for (int s = 0; s < maxState; ++s)   // the funclets an exception in state s runs: s, to[s], to[to[s]], ...
             for (int k = s, hop = 0; k >= 0 && k < maxState && hop <= maxState; k = to[k], ++hop) out.chain[s].insert(out.chain[s].end(), own[k].begin(), own[k].end());
-        for (uint32_t k = 0; k < nIp; ++k) out.ips.push_back({ im.u32(ipMap + 8 * k), (int)im.u32(ipMap + 8 * k + 4) });
-        std::sort(out.ips.begin(), out.ips.end());
+        out.ips = ReadIpStates(im, ipMap, nIp);
         out.base = im.base;
         return true;
     }

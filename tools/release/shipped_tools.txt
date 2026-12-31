@@ -2,6 +2,7 @@ tools/msvc/regions.example.csv
 tools/msvc/cl_wine.sh
 tools/msvc/get_toolset.sh
 tools/msvc/get_vs2015.sh
+tools/msvc/get_exact_cl.sh
 tools/emit/loadhost.c
 tools/emit/equiv.py
 tools/emit/machfacts.py

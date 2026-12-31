@@ -85,9 +85,7 @@ bool ReadTries(const Image& im, uint32_t rva, std::vector<TryRegion>& out, int64
     uint32_t nTry = im.u32(fi + 12), tm = im.u32(fi + 16), nIp = im.u32(fi + 20), ipMap = im.u32(fi + 24);
     if (!nTry) return true;
     if (nTry > 64 || !im.valid(tm, 20 * nTry) || nIp > 65536 || !im.valid(ipMap, 8 * nIp)) { why = "unreadable tables"; return false; }
-    std::vector<std::pair<uint32_t, int>> ips;
-    for (uint32_t k = 0; k < nIp; ++k) ips.push_back({ im.u32(ipMap + 8 * k), (int)im.u32(ipMap + 8 * k + 4) });
-    std::stable_sort(ips.begin(), ips.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    const std::vector<std::pair<uint32_t, int>> ips = ReadIpStates(im, ipMap, nIp);
     for (uint32_t t = 0; t < nTry; ++t) {
         uint32_t e = tm + 20 * t;
         TryRegion T; T.lo = (int)im.u32(e); T.hi = (int)im.u32(e + 4);

@@ -42,13 +42,24 @@ for a, b in ((r'\tmovl\t\$0, (-?\d+)\(%rbp\).*\n', ''), (r'\tmovl\t%eax, -?\d+\(
     if not n: raise SystemExit('try_catch.sh: clang lays `shared` out differently now: ' + a)
 open('t.s', 'w').write(s[:i] + f + s[j:])
 PY
-"${cc[@]}" -c t.s -o t.obj
-lld-link /nologo /dll /noentry /nodefaultlib /force:unresolved /out:t.dll t.obj rt.obj 2>/dev/null
-mkdir -p .reverseme; printf 't.dll\t%s\n' "$work/t.dll" > .reverseme/dllpaths.txt
-export REVERSEME_ROOT="$work" REVERSEME_ANNOT_DIR="$work/annot" REVERSEME_CACHE_DIR="$work/cache" REVERSEME_QUIET_NAMES=1
+# the same program with the tables of clang before 2025: no `nop` behind a call at the end of a state, and one added to the addresses
+mkdir -p old; python3 - <<'PY'
+import re
+s = open('t.s').read()
+s = re.sub(r'(\tcallq\t.*\n)\tnop\n', r'\1', s)
+s = re.sub(r'(\.Ltmp\d+@IMGREL)(\s+# IP\n)', r'\1+1\2', s)
+if '@IMGREL+1' not in s: raise SystemExit('try_catch.sh: clang writes its IP-to-state map differently now')
+open('old/t.s', 'w').write(s)
+PY
 bad=0
-ok() { echo "PASS  $1"; }
-no() { echo "FAIL  $1"; bad=1; }
+for layout in . old; do
+pushd $layout > /dev/null; [ $layout = . ] && tag= || tag="older clang: "; ln -sf "$work/rt.obj" rt_.obj
+"${cc[@]}" -c t.s -o t.obj
+lld-link /nologo /dll /noentry /nodefaultlib /force:unresolved /out:t.dll t.obj rt_.obj 2>/dev/null
+mkdir -p .reverseme; printf 't.dll\t%s\n' "$PWD/t.dll" > .reverseme/dllpaths.txt
+export REVERSEME_ROOT="$PWD" REVERSEME_ANNOT_DIR="$PWD/annot" REVERSEME_CACHE_DIR="$PWD/cache" REVERSEME_QUIET_NAMES=1
+ok() { echo "PASS  $tag$1"; }
+no() { echo "FAIL  $tag$1"; bad=1; }
 base=$(python3 - <<'PY'
 import struct
 d = open('t.dll', 'rb').read(); pe = struct.unpack_from('<I', d, 60)[0]; o = pe + 24
@@ -75,6 +86,8 @@ one again 'try \{.*\} catch \(\.\.\.\) \{.*(_CxxThrowException|sub_[0-9A-F]+)\((
 one shared 'try \{.*(risky|sub_[0-9A-F]+)\(a1\).*\} catch \([^)]*failed &\) \{.*\} catch \(\.\.\.\) \{' "the tail its body and its catch blocks share is in each of them"
 none plain 'try \{|catch' "no try block where there is none"
 for n in all typed object after again shared plain; do none $n 'try/catch is not in this C|decompiler bug' "nothing left out"; done
+popd > /dev/null; done
+export REVERSEME_ROOT="$work" REVERSEME_ANNOT_DIR="$work/annot" REVERSEME_CACHE_DIR="$work/cache"; tag=
 # cl's own layouts, in a program that has them (REVERSEME_HALOREACH=/path/to/haloreach.dll): a tail the try block and both catch
 # blocks share, and a guarded static's initialisation moved behind the function's `ret`
 if [ -n "${REVERSEME_HALOREACH:-}" ]; then

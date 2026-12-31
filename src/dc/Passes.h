@@ -67,6 +67,8 @@ class Decompiler;
 void MarkEhObjects(Function& fn, Decompiler& d);
 // EhObjects.cpp: the FuncInfo of a function's own unwind info, and the bytes between the entry rsp and its frame.
 bool ReadFuncInfo(const Image& im, uint32_t rva, uint32_t& fi, int64_t& alloc, bool frameReg = false);
+// ... its IP-to-state map in address order, each entry at the instruction the state starts with.
+std::vector<std::pair<uint32_t, int>> ReadIpStates(const Image& im, uint32_t ipMap, uint32_t nIp);
 // TryCatch.cpp. est = the frame the EH runtime hands to a catch block, relative to the entry rsp.
 bool ReadTries(const Image& im, uint32_t rva, std::vector<TryRegion>& out, int64_t& est, std::string& why);
 bool HasTries(const Image& im, uint32_t rva);   // a C++ FuncInfo with try blocks (whatever its frame)
