@@ -26,7 +26,7 @@
   "lz-codecs": {"kind": "open", "url": "https://github.com/lz4/lz4", "also": ["https://github.com/facebook/zstd", "https://github.com/google/snappy", "https://github.com/richgel999/miniz", "https://www.7-zip.org/sdk.html"]},
   "expat-xml": {"kind": "open", "url": "https://github.com/libexpat/libexpat", "also": ["https://github.com/leethomason/tinyxml2", "https://github.com/zeux/pugixml"]},
   "protobuf": {"kind": "open", "url": "https://github.com/protocolbuffers/protobuf"},
-  "boost": {"kind": "open", "url": "https://www.boost.org/users/download/"},
+  "boost": {"kind": "open", "url": "https://github.com/boostorg/boost"},
   "tbb": {"kind": "open", "url": "https://github.com/uxlfoundation/oneTBB"},
   "brotli-bzip2": {"kind": "open", "url": "https://github.com/google/brotli", "also": ["https://sourceware.org/bzip2/", "https://github.com/richgel999/lzham_codec"]},
   "cryptopp": {"kind": "open", "url": "https://github.com/weidai11/cryptopp"},
