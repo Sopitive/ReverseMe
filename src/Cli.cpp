@@ -1,13 +1,7 @@
-// Cli.cpp (FULL FILE)
-// ReverseMe.exe CLI
-//
-// Ghidra query flow:
-//   1. Try persistent bridge at 127.0.0.1:18932 (fast)
-//   2. If bridge unreachable, fall back to one-shot analyzeHeadless bat (slow)
-//   3. If bridge is up but one-shot runs anyway and hits a lock error, print a clear message
+// Cli.cpp — the command line: argument parsing and the verbs.
 
-#include "platform_compat.h"   // F1: Windows->Linux type/API shim (include FIRST)
-#include "rm_config.h"          // F4: RM_NO_LIVE / RM_NO_MINIDUMP / RM_NO_UNREAL feature flags
+#include "platform_compat.h"   // Windows->Linux type/API shim (include first)
+#include "rm_config.h"          // RM_LIVE / RM_NO_UNREAL feature flags
 #if RM_LIVE
 #include "LiveLinux.h"          // live:: API — Linux ptrace (LiveLinux.cpp) or Windows DLL (win/LiveWin.cpp)
 #include "live/WhoWrites.h"     // whowrites: HW write watch
@@ -25,20 +19,6 @@
 #include <unistd.h>
 #endif
 
-#if !RM_NO_LIVE
-// Live / Ghidra-bridge features are dropped on Linux (RM_NO_LIVE). These headers
-// (winsock, the injector, the session pidfile, the named-pipe client) only exist
-// for the live path, so they are compiled in only when that path is enabled.
-#define WIN32_LEAN_AND_MEAN
-#define _WINSOCKAPI_
-#include <winsock2.h>
-#include <ws2tcpip.h>
-#include <windows.h>
-#pragma comment(lib, "Ws2_32.lib")
-#include "Injector.h"
-#include "Session.h"
-#include "PipeClient.h"
-#endif
 
 #include "Cli.h"
 #include "help/Help.h"   // help / howto / apropos / docs, usage errors (src/help)
@@ -65,27 +45,6 @@
 
 // The verb reference lives in src/help/ (`reverseme help`, `help <verb>`, docs/COMMANDS.md).
 
-#if !RM_NO_LIVE
-static int SendCmdExpectReply(const std::string& pipe, const std::string& cmdLine) {
-    std::string resp;
-    if (!PipeClient::Send(pipe, cmdLine, resp)) {
-        std::cerr << "Pipe error (could not connect/send).\n";
-        return 1;
-    }
-    std::cout << resp;
-    return 0;
-}
-
-static bool RequireAttached(DWORD& pid, std::string& pipe) {
-    if (!Session::ReadPid(pid)) {
-        std::cerr << "Not attached (missing/invalid session file: "
-            << Session::SessionFilePath() << ")\n";
-        return false;
-    }
-    pipe = Session::PipeName(pid);
-    return true;
-}
-#endif // !RM_NO_LIVE
 
 // ============================================================
 // PE image base reader
@@ -143,20 +102,6 @@ static std::string NormaliseHex(const std::string& s) {
     std::string t = TrimCopy(s);
     if (t.size() >= 2 && (t.substr(0, 2) == "0x" || t.substr(0, 2) == "0X")) return t;
     return "0x" + t;
-}
-
-// Address-slot grammar. `func` accepts `module.dll+0xRVA`, and the help text teaches
-// that form, but the verbs that take a SEPARATE address argument (ripxref, ...) fed
-// the whole token to ParseHex64 and rejected it. Every pivot between verbs then
-// needed a hand rewrite of the address, which is exactly where transcription
-// mistakes get made. Accept the documented form everywhere: strip a leading
-// `<module>+` and keep the offset. Bare `0xVA` / `0xRVA` pass through untouched.
-static std::string StripModulePrefix(const std::string& s) {
-    std::string t = TrimCopy(s);
-    size_t plus = t.rfind('+');
-    if (plus == std::string::npos) return t;
-    std::string right = TrimCopy(t.substr(plus + 1));
-    return right.empty() ? t : right;
 }
 
 static std::string ResolveModuleName(const std::string& raw) {
@@ -232,519 +177,6 @@ static uint32_t ResolveModuleRva(uint64_t tv, uint64_t base, bool& rebased) {
     return (uint32_t)rva;
 }
 
-#if !RM_NO_LIVE
-// ============================================================
-// Ghidra socket-bridge + one-shot analyzeHeadless spawn + live session helpers.
-// The ENTIRE cluster below (module-on-disk Steam-root resolution, the TCP bridge
-// client, the CreateProcessW headless spawn, the wide-char OS path helpers, the
-// project-label mirror, and getlogs/watch) is the LIVE/bridge fallback path. The
-// native func/decompile/xref/reach path does NOT use any of it, so it is compiled
-// out under RM_NO_LIVE (winsock/CreateProcessW/named pipes have no Linux target).
-// ============================================================
-static std::string ResolveGhidraVA(const std::string& moduleName, const std::string& offsetHex) {
-    uint64_t offset = 0;
-    if (!ParseHex64(offsetHex, offset)) return NormaliseHex(offsetHex);
-
-    static const wchar_t* kSearchRoots[] = {
-        L"C:\\Program Files (x86)\\Steam\\steamapps\\common",
-        L"C:\\Program Files\\Steam\\steamapps\\common",
-        L"D:\\SteamLibrary\\steamapps\\common",
-        L"E:\\SteamLibrary\\steamapps\\common",
-        nullptr
-    };
-
-    std::wstring wModule = WidenUtf8(moduleName);
-
-    // Check %LOCALAPPDATA%\Microsoft\WindowsApps (MCC store version)
-    wchar_t localAppData[MAX_PATH]{};
-    if (GetEnvironmentVariableW(L"LOCALAPPDATA", localAppData, MAX_PATH)) {
-        std::wstring p = std::wstring(localAppData) + L"\\Microsoft\\WindowsApps\\" + wModule;
-        uint64_t base = 0;
-        if (ReadPeImageBase(p, base)) {
-            uint64_t va = base + offset;
-            char buf[32]; snprintf(buf, sizeof(buf), "0x%llX", (unsigned long long)va);
-            std::cerr << "[INFO] " << moduleName << ": base=0x" << std::hex << base
-                << " + offset=0x" << offset << " => VA=0x" << va << std::dec << "\n";
-            return buf;
-        }
-    }
-
-    for (int i = 0; kSearchRoots[i]; i++) {
-        // Direct: root\module
-        std::wstring direct = std::wstring(kSearchRoots[i]) + L"\\" + wModule;
-        uint64_t base = 0;
-        if (ReadPeImageBase(direct, base)) {
-            uint64_t va = base + offset;
-            char buf[32]; snprintf(buf, sizeof(buf), "0x%llX", (unsigned long long)va);
-            std::cerr << "[INFO] " << moduleName << ": base=0x" << std::hex << base
-                << " + offset=0x" << offset << " => VA=0x" << va << std::dec << "\n";
-            return buf;
-        }
-        // One subdir deep: root\*\module
-        WIN32_FIND_DATAW fd{};
-        std::wstring pat = std::wstring(kSearchRoots[i]) + L"\\*";
-        HANDLE hFind = FindFirstFileW(pat.c_str(), &fd);
-        if (hFind == INVALID_HANDLE_VALUE) continue;
-        do {
-            if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) continue;
-            if (wcscmp(fd.cFileName, L".") == 0 || wcscmp(fd.cFileName, L"..") == 0) continue;
-            std::wstring candidate = std::wstring(kSearchRoots[i])
-                + L"\\" + fd.cFileName + L"\\" + wModule;
-            if (ReadPeImageBase(candidate, base)) {
-                uint64_t va = base + offset;
-                char buf[32]; snprintf(buf, sizeof(buf), "0x%llX", (unsigned long long)va);
-                std::cerr << "[INFO] " << moduleName << ": base=0x" << std::hex << base
-                    << " + offset=0x" << offset << " => VA=0x" << va << std::dec << "\n";
-                FindClose(hFind);
-                return buf;
-            }
-        } while (FindNextFileW(hFind, &fd));
-        FindClose(hFind);
-    }
-
-    std::cerr << "[WARN] Could not find " << moduleName << " on disk to resolve image base.\n"
-        << "       Pass the full Ghidra VA directly: func " << moduleName << " 0x<fullVA>\n";
-    return NormaliseHex(offsetHex);
-}
-
-static bool ParseGhidraAddress(int argc, char** argv, int argStart,
-    std::string& outModule, std::string& outVA)
-{
-    int remaining = argc - argStart;
-    if (remaining == 1) {
-        std::string s = TrimCopy(argv[argStart]);
-        size_t plus = s.find('+');
-        if (plus == std::string::npos) {
-            std::cerr << "[ERROR] Single-arg address must be <module+offset>.\n"
-                << "        For a raw VA: func <module> <VA>\n";
-            return false;
-        }
-        std::string left = TrimCopy(s.substr(0, plus));
-        std::string right = TrimCopy(s.substr(plus + 1));
-        if (left.empty() || right.empty()) {
-            std::cerr << "[ERROR] Malformed module+offset: \"" << s << "\"\n";
-            return false;
-        }
-        outModule = ResolveModuleName(left);
-        outVA = ResolveGhidraVA(outModule, right);
-        return true;
-    }
-    if (remaining >= 2) {
-        // Accept a module+offset first token even when trailing tokens follow (e.g. `--dll <path>`),
-        // exactly like func/ripxref — otherwise the whole "module+0xRVA" gets mistaken for a filename.
-        std::string first = TrimCopy(argv[argStart]);
-        size_t plus = first.find('+');
-        if (plus != std::string::npos) {
-            std::string left = TrimCopy(first.substr(0, plus)), right = TrimCopy(first.substr(plus + 1));
-            if (!left.empty() && !right.empty()) {
-                outModule = ResolveModuleName(left);
-                outVA = ResolveGhidraVA(outModule, right);
-                return true;
-            }
-        }
-        outModule = ResolveModuleName(first);
-        outVA = NormaliseHex(TrimCopy(argv[argStart + 1]));
-        return true;
-    }
-    std::cerr << "[ERROR] Expected <module+offset> or <module> <VA>.\n";
-    return false;
-}
-
-// ============================================================
-// Persistent bridge client (TCP 127.0.0.1:18932)
-// ============================================================
-
-static int GetBridgePort() {
-    char buf[32]{};
-    if (GetEnvironmentVariableA("REVERSEME_BRIDGE_PORT", buf, sizeof(buf)) > 0) {
-        int p = atoi(buf);
-        if (p > 0 && p < 65536) return p;
-    }
-    return 18932;
-}
-
-// Non-static (external linkage): NativeDecompile.obj in ReverseMe_Analysis.lib references this symbol.
-// (It is only invoked when a decompile runs with noBridge=false; the native `func` path passes noBridge=true.)
-bool BridgeQuery(const std::string& cmd, std::string& response) {
-    response.clear();
-
-    WSADATA wsa{};
-    if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) return false;
-
-    SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-    if (s == INVALID_SOCKET) { WSACleanup(); return false; }
-
-    DWORD connectTimeout = 2000; // fast failure if bridge is down
-    setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, (char*)&connectTimeout, sizeof(connectTimeout));
-    DWORD recvTimeout = 60000;  // decompilation can take tens of seconds
-    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (char*)&recvTimeout, sizeof(recvTimeout));
-
-    sockaddr_in addr{};
-    addr.sin_family = AF_INET;
-    addr.sin_port = htons((u_short)GetBridgePort());
-    inet_pton(AF_INET, "127.0.0.1", &addr.sin_addr);
-
-    if (connect(s, (sockaddr*)&addr, sizeof(addr)) != 0) {
-        closesocket(s); WSACleanup(); return false;
-    }
-
-    std::string toSend = cmd + "\n";
-    send(s, toSend.c_str(), (int)toSend.size(), 0);
-
-    std::string buf;
-    buf.reserve(65536);
-    char tmp[4096];
-    int got;
-    while ((got = recv(s, tmp, sizeof(tmp), 0)) > 0) {
-        buf.append(tmp, got);
-        if (buf.find("ENDRESPONSE") != std::string::npos) break;
-    }
-
-    closesocket(s);
-    WSACleanup();
-
-    if (buf.empty()) return false;
-
-    const std::string kBegin = "BEGINRESPONSE ";
-    auto bpos = buf.find(kBegin);
-    if (bpos == std::string::npos) { response = buf; return true; }
-    auto lf = buf.find('\n', bpos);
-    if (lf == std::string::npos) { response = buf; return true; }
-    std::string body = buf.substr(lf + 1);
-    auto epos = body.rfind("ENDRESPONSE");
-    if (epos != std::string::npos) body = body.substr(0, epos);
-    while (!body.empty() && (body.back() == '\n' || body.back() == '\r')) body.pop_back();
-
-    response = body;
-    return true;
-}
-
-// ============================================================
-// Path / process helpers
-// ============================================================
-
-static std::wstring GetExeDirW() {
-    wchar_t path[MAX_PATH]{};
-    GetModuleFileNameW(nullptr, path, MAX_PATH);
-    std::wstring p(path);
-    size_t slash = p.find_last_of(L"\\/");
-    return (slash != std::wstring::npos) ? p.substr(0, slash) : L".";
-}
-
-static bool FileExistsW(const std::wstring& p) {
-    DWORD attr = GetFileAttributesW(p.c_str());
-    return attr != INVALID_FILE_ATTRIBUTES && !(attr & FILE_ATTRIBUTE_DIRECTORY);
-}
-
-static std::wstring JoinPathW(const std::wstring& a, const std::wstring& b) {
-    if (a.empty()) return b;
-    wchar_t last = a.back();
-    return (last == L'\\' || last == L'/') ? a + b : a + L"\\" + b;
-}
-
-static std::wstring ParentDirW(const std::wstring& p) {
-    std::wstring s = p;
-    while (!s.empty() && (s.back() == L'\\' || s.back() == L'/')) s.pop_back();
-    size_t slash = s.find_last_of(L"\\/");
-    return (slash != std::wstring::npos) ? s.substr(0, slash) : L"";
-}
-
-static std::wstring FindUpwardsW(const std::wstring& startDir, const std::wstring& fileName, int maxUp) {
-    std::wstring dir = startDir;
-    for (int i = 0; i <= maxUp; i++) {
-        std::wstring c = JoinPathW(dir, fileName);
-        if (FileExistsW(c)) return c;
-        std::wstring parent = ParentDirW(dir);
-        if (parent.empty() || parent == dir) break;
-        dir = parent;
-    }
-    return L"";
-}
-
-static std::wstring MakeTempOutPathW(const wchar_t* prefix, const wchar_t* ext) {
-    wchar_t tempDir[MAX_PATH]{};
-    GetTempPathW(MAX_PATH, tempDir);
-    std::wstring dir(tempDir);
-    if (!dir.empty() && dir.back() != L'\\') dir += L"\\";
-    DWORD pid = GetCurrentProcessId(), tick = GetTickCount();
-    wchar_t buf[MAX_PATH]{};
-    swprintf_s(buf, L"%s%lu_%lu%s", prefix, (unsigned long)pid, (unsigned long)tick, ext);
-    return dir + buf;
-}
-
-// Mirror a label into the GUI's project file (mcc.proj) so the GUI's project-watcher
-// surfaces it live. Best-effort: only updates an EXISTING [binary] block (keyed by
-// name=<module>); reads that block's own dll= to get the exact image base for an
-// accurate RVA (so it lines up with how the GUI keys labels). Never throws/blocks the
-// label command on failure.
-static void WriteProjectLabel(const std::string& moduleName, const std::string& vaHex, const std::string& name) {
-    uint64_t va = 0;
-    if (!ParseHex64(vaHex, va)) return;
-    wchar_t lad[MAX_PATH]{};
-    if (!GetEnvironmentVariableW(L"LOCALAPPDATA", lad, MAX_PATH)) return;
-    std::wstring projName = L"mcc";
-    wchar_t pe[256]{}; if (GetEnvironmentVariableW(L"REVERSEME_PROJECT", pe, 256)) projName = pe;
-    std::wstring projPath = std::wstring(lad) + L"\\ReverseMe\\projects\\" + projName + L".proj";
-    std::string all;
-    if (!ReadAllTextUtf8(projPath, all)) return;
-    std::vector<std::string> lines; { size_t s = 0; for (;;) { size_t nl = all.find('\n', s);
-        lines.push_back(all.substr(s, nl == std::string::npos ? std::string::npos : nl - s)); if (nl == std::string::npos) break; s = nl + 1; } }
-    auto strip = [](std::string l) { while (!l.empty() && (l.back() == '\r' || l.back() == '\n')) l.pop_back(); return l; };
-    int blk = -1; std::string dllPath;
-    for (size_t i = 0; i < lines.size() && blk < 0; ++i) {
-        if (strip(lines[i]) != "[binary]") continue;
-        std::string nm, dll;
-        for (size_t j = i + 1; j < lines.size(); ++j) { std::string l = strip(lines[j]); if (!l.empty() && l[0] == '[') break;
-            if (l.rfind("name=", 0) == 0) nm = l.substr(5);
-            else if (l.rfind("dll=", 0) == 0) dll = l.substr(4); }
-        if (nm == moduleName) { blk = (int)i; dllPath = dll; }
-    }
-    if (blk < 0) return;                                  // module not in the project — nothing for the GUI to show
-    uint64_t base = 0;
-    ReadPeImageBase(WidenUtf8(dllPath), base);
-    // `target` may be a full VA (when the base resolved) or already an RVA/offset (when it
-    // didn't, e.g. the binary is >1 dir deep). Both reduce to the same file RVA.
-    uint64_t rva = (base && va >= base) ? (va - base) : va;
-    char rvaBuf[24]; snprintf(rvaBuf, sizeof(rvaBuf), "0x%llX", (unsigned long long)rva);
-    std::string rvaTok = rvaBuf, rvaLow = rvaTok; for (auto& c : rvaLow) c = (char)tolower((unsigned char)c);
-    int blkEnd = (int)lines.size(); for (size_t i = blk + 1; i < lines.size(); ++i) { std::string l = strip(lines[i]); if (!l.empty() && l[0] == '[') { blkEnd = (int)i; break; } }
-    int labLine = -1; for (int i = blk + 1; i < blkEnd; ++i) if (strip(lines[i]).rfind("labels=", 0) == 0) { labLine = i; break; }
-    if (labLine < 0) { lines.insert(lines.begin() + blk + 1, "labels="); labLine = blk + 1; }
-    std::string blob = strip(lines[labLine]).substr(7);
-    std::string out; size_t p = 0;                        // rebuild without any existing entry for this rva
-    while (p < blob.size()) { size_t bar = blob.find('|', p); std::string part = blob.substr(p, bar == std::string::npos ? std::string::npos : bar - p);
-        if (!part.empty()) { size_t colon = part.find(':'); std::string a = part.substr(0, colon); for (auto& c : a) c = (char)tolower((unsigned char)c);
-            if (a != rvaLow) { if (!out.empty()) out += "|"; out += part; } }
-        if (bar == std::string::npos) break; p = bar + 1; }
-    if (!out.empty()) out += "|"; out += rvaTok + ":" + name;
-    lines[labLine] = "labels=" + out;
-    std::wstring bak = projPath + L".cli-backup"; if (GetFileAttributesW(bak.c_str()) == INVALID_FILE_ATTRIBUTES) CopyFileW(projPath.c_str(), bak.c_str(), TRUE);
-    std::ofstream of(projPath, std::ios::binary); if (!of) return;
-    for (size_t i = 0; i < lines.size(); ++i) { of << lines[i]; if (i + 1 < lines.size()) of << "\n"; }
-}
-
-static void PipeDrainThread(HANDLE hRead, std::ostream& out) {
-    char buf[4096]; DWORD got = 0;
-    while (ReadFile(hRead, buf, sizeof(buf), &got, nullptr) && got > 0) {
-        out.write(buf, got); out.flush();
-    }
-}
-
-static int RunProcessLive(const std::wstring& cmdLine) {
-    SECURITY_ATTRIBUTES sa{ sizeof(sa), nullptr, TRUE };
-    HANDLE hOutR, hOutW, hErrR, hErrW;
-    if (!CreatePipe(&hOutR, &hOutW, &sa, 0)) return (int)GetLastError();
-    if (!CreatePipe(&hErrR, &hErrW, &sa, 0)) { CloseHandle(hOutR); CloseHandle(hOutW); return (int)GetLastError(); }
-    SetHandleInformation(hOutR, HANDLE_FLAG_INHERIT, 0);
-    SetHandleInformation(hErrR, HANDLE_FLAG_INHERIT, 0);
-
-    STARTUPINFOW si{ sizeof(si) };
-    si.dwFlags = STARTF_USESTDHANDLES;
-    si.hStdOutput = hOutW; si.hStdError = hErrW;
-    si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
-
-    PROCESS_INFORMATION pi{};
-    std::wstring mc = cmdLine;
-    BOOL ok = CreateProcessW(nullptr, mc.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi);
-    CloseHandle(hOutW); CloseHandle(hErrW);
-    if (!ok) { CloseHandle(hOutR); CloseHandle(hErrR); return (int)GetLastError(); }
-
-    std::thread tOut(PipeDrainThread, hOutR, std::ref(std::cout));
-    std::thread tErr(PipeDrainThread, hErrR, std::ref(std::cerr));
-    WaitForSingleObject(pi.hProcess, INFINITE);
-    DWORD ec = 0; GetExitCodeProcess(pi.hProcess, &ec);
-    CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
-    tOut.join(); tErr.join();
-    CloseHandle(hOutR); CloseHandle(hErrR);
-    return (int)ec;
-}
-
-// ============================================================
-// One-shot Ghidra fallback
-// ============================================================
-
-static int RunGhidraOneShot(const std::string& moduleNameA,
-    const std::string& vaA,
-    const std::string& mode)
-{
-    std::wstring batPath = FindUpwardsW(GetExeDirW(), L"run_export_fast.bat", 6);
-    if (batPath.empty()) {
-        std::cerr << "[ERROR] run_export_fast.bat not found.\n"; return 2;
-    }
-    std::wstring outFile = MakeTempOutPathW(L"ghidra_query_", L".txt");
-    std::wstring cmd = L"cmd.exe /c \"\"" + batPath + L"\" \""
-        + WidenUtf8(moduleNameA) + L"\" \""
-        + WidenUtf8(vaA) + L"\" \""
-        + outFile + L"\" \""
-        + WidenUtf8(mode) + L"\"\"";
-
-    int rc = RunProcessLive(cmd);
-    if (rc != 0) {
-        std::cerr << "[ERROR] run_export_fast.bat rc=" << rc << "\n"; return rc;
-    }
-    std::string text;
-    if (!ReadAllTextUtf8(outFile, text) || text.empty()) {
-        std::cerr << "[ERROR] Ghidra output missing/empty.\n"; return 10;
-    }
-    std::cout << "\n" << text;
-    DeleteFileW(outFile.c_str());
-    return 0;
-}
-
-// ============================================================
-// Unified Ghidra query
-// ============================================================
-
-static int RunGhidraQuery(const std::string& moduleName,
-    const std::string& va,
-    const std::string& mode)
-{
-    std::string response;
-    if (BridgeQuery(mode + " " + moduleName + " " + va, response)) {
-        std::cout << "\n" << response << "\n";
-        return 0;
-    }
-
-    std::cerr << "[INFO] Bridge not reachable on port " << GetBridgePort() << ".\n";
-
-    std::wstring exeDir = GetExeDirW();
-    std::wstring lockFile = FindUpwardsW(exeDir, L"projects", 6);
-    if (!lockFile.empty()) {
-        lockFile = JoinPathW(lockFile, L"MCC.lock");
-        if (FileExistsW(lockFile)) {
-            std::cerr << "[ERROR] Project is locked by the bridge (MCC.lock exists).\n"
-                << "        The bridge is running but not responding on port "
-                << GetBridgePort() << ".\n"
-                << "        Check the bridge window for errors.\n"
-                << "        Run: Test-NetConnection 127.0.0.1 -Port "
-                << GetBridgePort() << "\n";
-            return 1;
-        }
-    }
-
-    std::cerr << "[INFO] Bridge not running. Starting one-shot Ghidra (slow ~5s).\n"
-        << "[TIP]  Run run_bridge.bat once to keep Ghidra warm for instant queries.\n";
-    return RunGhidraOneShot(moduleName, va, mode);
-}
-
-// Bridge-only query: no one-shot fallback (for commands the one-shot doesn't support).
-static int RunBridgeOnlyQuery(const std::string& bridgeCmd) {
-    std::string response;
-    if (BridgeQuery(bridgeCmd, response)) {
-        std::cout << "\n" << response << "\n";
-        // A reachable bridge that answers "[ERROR] ..." is a FAILED query, not a result.
-        // Returning 0 here made `findstr <module> <pat>` on a module the Ghidra project
-        // never imported look like a successful search that found nothing.
-        if (response.rfind("[ERROR]", 0) == 0 || response.find("\n[ERROR]") != std::string::npos) {
-            // Extract verb + module from "VERB <module> ..." for a message that says what to do.
-            std::string verb, mod;
-            { size_t a = bridgeCmd.find(' ');
-              if (a != std::string::npos) { verb = bridgeCmd.substr(0, a);
-                  size_t b = bridgeCmd.find(' ', a + 1);
-                  mod = bridgeCmd.substr(a + 1, (b == std::string::npos ? bridgeCmd.size() : b) - a - 1); } }
-            if (response.find("Program not found") != std::string::npos) {
-                std::cerr << "[ERROR] `" << (verb.empty() ? bridgeCmd : verb) << "` is a GHIDRA-PROJECT query, and '"
-                          << mod << "' is not imported into the open Ghidra project.\n"
-                          << "        This is NOT the answer \"there are none\" - the module was never searched at all.\n"
-                          << "        Either import " << mod << " into the Ghidra project, or use a NATIVE verb that reads\n"
-                          << "        the file on disk: `strsearch`/`bytesearch` for string data, `decompilegrep` for\n"
-                          << "        pseudo-C text, `ripxref` for references.\n";
-            } else {
-                std::cerr << "[ERROR] bridge query `" << bridgeCmd << "` failed; the output above is an error, not a result.\n";
-            }
-            return 6;
-        }
-        return 0;
-    }
-    std::cerr << "[ERROR] Bridge not reachable on port " << GetBridgePort() << ".\n"
-              << "        This command requires the persistent bridge (run_bridge.bat).\n";
-    return 1;
-}
-
-// ============================================================
-// Hook log helpers
-// ============================================================
-
-// Drain the hook log buffer once and print to stdout.
-// Returns false if pipe send failed.
-static bool DoGetLogs(const std::string& pipe) {
-    std::string resp;
-    if (!PipeClient::Send(pipe, "GETLOGS\n", resp)) {
-        std::cerr << "Pipe error (GETLOGS).\n";
-        return false;
-    }
-    // Only print if there's real content (not the empty notice)
-    if (!resp.empty() && resp != "OK (no new entries)\n")
-        std::cout << resp << std::flush;
-    return true;
-}
-
-// Poll GETLOGS every intervalMs until Ctrl+C.
-static int DoWatch(const std::string& pipe, int intervalMs) {
-    std::cerr << "[watch] Polling hook logs every " << intervalMs
-        << "ms — Ctrl+C to stop.\n";
-
-    // Install a console Ctrl+C handler so we can exit cleanly
-    static bool s_stop = false;
-    SetConsoleCtrlHandler([](DWORD type) -> BOOL {
-        if (type == CTRL_C_EVENT || type == CTRL_BREAK_EVENT) {
-            s_stop = true; return TRUE;
-        }
-        return FALSE;
-        }, TRUE);
-
-    while (!s_stop) {
-        if (!DoGetLogs(pipe)) break;
-        // Sleep in small chunks so Ctrl+C is responsive
-        int slept = 0;
-        while (!s_stop && slept < intervalMs) {
-            Sleep(50);
-            slept += 50;
-        }
-    }
-
-    std::cerr << "[watch] Stopped.\n";
-    return 0;
-}
-
-static int RunGhidraHeadless(const std::string& module, const std::string& cmd, const std::string& va, const std::string& label) {
-    std::wstring exeDir = GetExeDirW();
-    std::filesystem::path batPath(exeDir);
-    batPath = batPath.parent_path().parent_path() / L"ghidra" / L"run_export_fast.bat";
-
-    if (!FileExistsW(batPath.wstring())) {
-        std::wcerr << L"[ERROR] Could not find run_export_fast.bat at " << batPath << L"\n";
-        return 1;
-    }
-
-    // Create temp file for output
-    wchar_t tempPath[MAX_PATH];
-    GetTempPathW(MAX_PATH, tempPath);
-    wchar_t tempFile[MAX_PATH];
-    GetTempFileNameW(tempPath, L"RVT", 0, tempFile);
-
-    std::wstringstream wss;
-    wss << L"\"" << batPath.wstring() << L"\"";
-    if (cmd == "LABEL") {
-        wss << L" LABEL \"" << WidenUtf8(module) << L"\" \"" << WidenUtf8(va) << L"\" \"" << WidenUtf8(label) << L"\"";
-    } else {
-        wss << L" \"" << WidenUtf8(module) << L"\" \"" << WidenUtf8(va) << L"\" \"" << tempFile << L"\"";
-    }
-
-    if (RunProcessLive(wss.str()) != 0) {
-        return 1;
-    }
-
-    if (cmd != "LABEL") {
-        std::ifstream f(tempFile);
-        if (f) {
-            std::cout << f.rdbuf();
-        }
-    }
-    DeleteFileW(tempFile);
-    return 0;
-}
-#endif // !RM_NO_LIVE  (Ghidra bridge / live-session cluster)
 
 // ============================================================
 // main
@@ -756,7 +188,6 @@ static int RunGhidraHeadless(const std::string& module, const std::string& cmd, 
 //  Reimplemented natively over ReverseMe_Analysis.lib so a small/local model
 //  gets everything about a function in one budgeted, glossary-annotated dump.
 // ============================================================
-#ifdef REVERSEME_HAVE_NATIVE
 #include "ReAnalysis.h"
 #include <capstone/capstone.h>
 #include "MemAccess.h"   // fieldpp::memAccessFlags - ONE definition of "does this operand write?"
@@ -764,9 +195,6 @@ static int RunGhidraHeadless(const std::string& module, const std::string& cmd, 
 #include "Names.h"        // THE name provider (store + project + exports) and the one <fn|rva|name> resolver
 #include "DisJson.h"      // func --raw --json
 #include "templ/Header.h"    // template/alias comment lines above `func` output
-#if !RM_NO_MINIDUMP
-#include <dbghelp.h>   // crash/minidump verb only (dropped under RM_NO_MINIDUMP)
-#endif
 #include <map>
 #include <set>
 #include <regex>
@@ -1411,16 +839,9 @@ static int RunExplain(int argc, char** argv) {
 // addresses, and/or a root expanded by callees to a depth), and emits a COMPACT
 // per-function MAP for each so a whole call chain fits in one LLM prompt.
 //
-// The map is only useful if the load-bearing facts survive compaction, so on top
-// of the classic header (strings / callees) digest emits:
-//   * a FIELD MAP per tracked object — the actual offsets, r/w, access size, hit
-//     count, stored constants and compared immediates. "9 fields" tells you
-//     nothing; `+0x4330 b r (test ...,1)` is the thing you were going to spend
-//     twenty minutes hand-decoding.
-//   * every INDIRECT CALL as a vtable slot (`call vt+0x58`) against the object it
-//     dispatched on, resolved to a concrete target when the vtable can be pinned
-//     statically, and explicitly marked `(unresolved)` when it cannot. Collapsing
-//     these into "+55 indirect" threw away the interesting half of the function.
+// Besides strings and callees it prints, per tracked object, the field offsets with r/w,
+// size, hit count and the constants involved, and every indirect call as a vtable slot,
+// resolved when the vtable can be pinned statically and marked `(unresolved)` when not.
 // See DigestAnalysis.h for the analysis itself.
 //
 // ---------------------------------------------------------------------------
@@ -3226,13 +2647,9 @@ static void ApplyLabelsToDecompile(std::string& out, const std::map<uint32_t, st
 // ============================================================
 // Decompile cache + background prefetch  (feature: fast repeat decompiles + auto-warm context)
 // ------------------------------------------------------------
-// First-time native decompiles are slow. We cache the finished (pre-label) text per (binary, rva, raw)
-// under %LOCALAPPDATA%\ReverseMe\cache\<peId>\<rva>[_raw].txt. peId embeds the DLL size+mtime, so the
-// cache self-invalidates when the binary changes. On a MISS, `func` also enqueues the function's callees
-// + callers and spawns ONE detached background worker (`__prefetch`) that decompiles that surrounding
-// context into the cache while you think. A later `func` prepends its own neighbors to the FRONT of the
-// queue, so whatever you look at next gets decompiled first. Disable with REVERSEME_NO_CACHE /
-// REVERSEME_NO_PREFETCH.
+// The finished text is cached per (binary, rva, raw); the key holds the DLL's size and mtime.
+// On a miss, `func` also queues the function's callees and callers and starts one detached
+// `__prefetch` worker that decompiles them. Off with REVERSEME_NO_CACHE / REVERSEME_NO_PREFETCH.
 // ============================================================
 namespace NativeDecompile { const char* EmitterBuildStamp(); }   // defined in NativeDecompile.cpp
 namespace dcbridge { const char* EmitterBuildStamp(); }          // dc engine stamp (dc/Bridge.cpp); folded into the cache key
@@ -3246,36 +2663,11 @@ namespace DecompCache {
     inline bool Disabled() { const char* e = getenv("REVERSEME_NO_CACHE"); return e && *e; }
     inline bool PrefetchDisabled() { const char* e = getenv("REVERSEME_NO_PREFETCH"); return e && *e; }
     // ---- BUMP THIS whenever a change alters decompiler OUTPUT TEXT ---------------------
-    // Cached text is generator output, so a decompiler change makes every cached entry stale.
-    // Serving stale text is the failure mode that makes a "verified" fix a lie: you fix a
-    // pseudocode defect, rerun the repro, and silently get the OLD, WRONG text back.
-    //
-    // This used to be keyed on the exe's own size+mtime, which is correct-by-construction but
-    // far too coarse — EVERY rebuild invalidated everything. Measured over one day of tool work:
-    // 87 stranded buckets / 75,366 files, with typical bucket sizes of 200-400 entries, i.e. the
-    // agents doing the actual RE almost never saw a warm cache. Nearly all of those rebuilds
-    // touched verbs, tagging, or indexing — not the decompiler.
-    //
-    // So the key is a format version — but NOT this integer alone. Relying on a human to bump it
-    // failed exactly once and cost two false conclusions, so SelfId() now folds in the compile
-    // stamp of NativeDecompile.cpp (the TU that emits the text). Rebuilding the emitter therefore
-    // invalidates the cache by itself, while edits to Cli.cpp verbs still keep it warm.
-    //
-    // BUMP THIS INTEGER only for text changes the automatic stamp cannot see: the post-pass
-    // pipeline in DecompPostProcess.h compiles into a different TU, so changes there do not move
-    // the emitter stamp. When in doubt, bump — a cold cache costs seconds, stale text costs a
-    // wrong conclusion.
-    //
-    // REVERSEME_CACHE_STAMP=exe still forces the old per-build keying (invalidate on ANY rebuild).
-    // v2: correctness pass -- switch-chain terminal case folded in (was
-    // fabricating a trailing `if (reg == K)`), RIP globals resolved in cleaned
-    // output, call-return no longer aliased to the pre-call RAX binding,
-    // arity floor from home-slot spills + live-in fix, switch selector resolved
-    // at the jump. All of these change emitted text, so the cache MUST miss.
-    // v4: readable output folds provably-zero webs to 0 (ZeroFold.cpp) -- removes dead `__int64 v;`
-    // decls and `(unsigned __int8)0` cast-noise the OutOfSSA copies left. Changes emitted text.
-    // v5: readable output (no TLS struct type) keeps the gs:[58h]+index*8 TLS block pointer as one shared
-    // local instead of rematerialising the whole load into every use. Changes emitted text.
+    // The key also holds the compile stamp of both emitters (SelfId), so rebuilding one of them
+    // invalidates the cache by itself. Bump this for text changes that stamp cannot see: the
+    // post-pass pipeline in DecompPostProcess.h is another TU. When in doubt, bump: a cold cache
+    // costs seconds, stale text a wrong conclusion.
+    // REVERSEME_CACHE_STAMP=exe invalidates on any rebuild of the tool.
     static constexpr int kDecompFormatVersion = 5;
 
     inline std::string SelfId() {
@@ -3508,7 +2900,7 @@ static bool DecompileOwner(const std::string& pe, uint64_t base,
     }
     ownerEnd = trueEnd;
     uint32_t maxBytes = (trueEnd > ownerRva) ? (trueEnd - ownerRva) : 0;
-    if (!NativeDecompile::Decompile(pe, ownerRva, maxBytes, pe, !raw, !raw, !raw, false, true, out)) return false;
+    if (!NativeDecompile::Decompile(pe, ownerRva, maxBytes, pe, !raw, !raw, !raw, out)) return false;
     if (ppLoaded && !raw) {
         unsigned fnStart = 0, fnEnd = 0; std::string e2;
         if (NativeAnalyze::FindContainingFunction(pe, ownerRva, fnStart, fnEnd, e2) && fnEnd > fnStart) {
@@ -3704,7 +3096,7 @@ static void PrepareDevirt(const std::string& pe) {
 
 static int RunCompare(int argc, char** argv) {
     std::string refSel = "both", engineSel = "dc", show, corpusFile, sizeRange;
-    bool json = false, sbs = false, corpus = false, perFn = false, fetch = true, legacyNoCache = false;
+    bool json = false, sbs = false, corpus = false, perFn = false, fetch = true;
     int sample = 0, worst = 0, width = 70, jobs = 1; uint64_t seed = 1; bool arityCheck = false;
     bool semantic = false; int semSeeds = 8;
     std::vector<std::string> pos;
@@ -3988,9 +3380,9 @@ static void CollectNeighbors(const std::string& pe, uint32_t rva, uint32_t endRv
             if (decpp::pdataBounds(img, secs, r, s, e) && e > s && seen.insert(s).second) out.push_back(s); } }
 }
 
-// ---- native `func`: decompile a function fully in-process (NO Ghidra bridge) ----
+// ---- native `func`: decompile a function fully in-process ----
 // Resolves <module>+<rva> | <module> <addr|name>... to disk path + image base (same as explain),
-// then calls the in-process NativeDecompile::Decompile with noBridge=true. Name targets are resolved
+// then calls the in-process NativeDecompile::Decompile . Name targets are resolved
 // against the analyzed function table + the project labels.
 // Re-walk a printed RAW listing and assert the TILING property: consecutive
 // instruction offsets plus their byte-counts must exactly cover the region, with
@@ -4517,7 +3909,6 @@ static int RunFuncNative(int argc, char** argv) {
     if (ppLoaded) for (auto& s : ppRaw) ppSecs.push_back({ s.va, 0u, s.rp, s.rs, s.ch });
     std::string cachePeId = DecompCache::PeId(path);          // for the persistent decompile cache
 
-    auto lower = [](std::string s) { for (auto& c : s) c = (char)tolower((unsigned char)c); return s; };
 
     // Project labels (rva -> name) for this binary — applied to the decompile OUTPUT (the fn's own name
     // and every sub_<va> callee) AND used for name-based target lookup. Loaded once. `--no-project` skips.
@@ -4577,8 +3968,8 @@ static int RunFuncNative(int argc, char** argv) {
         std::string out;
         bool fromCache = !windowed && DecompCache::Get(cachePeId, rva, raw, out);
         if (!fromCache) {
-            // pseudo-C, clean + pretty unless --raw; withContext=false; noBridge=true (fully native).
-            if (!NativeDecompile::Decompile(pe, rva, maxBytes, pe, /*pseudo*/!raw, /*clean*/!raw, /*pretty*/!raw, /*withContext*/false, /*noBridge*/true, out)) {
+            // pseudo-C, clean + pretty unless --raw; 
+            if (!NativeDecompile::Decompile(pe, rva, maxBytes, pe, /*pseudo*/!raw, /*clean*/!raw, /*pretty*/!raw, out)) {
                 std::cerr << (out.empty() ? ("[ERROR] decompile failed at " + moduleName + "+0x" + [&]{ char b[16]; snprintf(b, sizeof b, "%X", rva); return std::string(b); }()) : out) << "\n";
                 exitCode = 3; continue; }
             // Shared reconstruction passes (skip on --raw): inline strings/globals, fix frame base + float
@@ -4744,7 +4135,7 @@ static int RunPrefetchWorker(int argc, char** argv) {
         while (budget-- > 0 && DecompCache::PopFront(peId, rva)) {
             std::string tmp; if (DecompCache::Get(peId, rva, raw, tmp)) continue;   // already cached
             std::string out;
-            if (!NativeDecompile::Decompile(pe, rva, 0, pe, /*pseudo*/!raw, /*clean*/!raw, /*pretty*/!raw, /*withContext*/false, /*noBridge*/true, out)) continue;
+            if (!NativeDecompile::Decompile(pe, rva, 0, pe, /*pseudo*/!raw, /*clean*/!raw, /*pretty*/!raw, out)) continue;
             DecompCache::Put(peId, rva, raw, out);
             std::vector<uint32_t> nb; ppc::cli::CollectNeighbors(pe, rva, nb, 48);
             DecompCache::Push(peId, nb, raw, /*front*/false);
@@ -6034,7 +5425,6 @@ static int RunVCalls(int argc, char** argv) {
     // vtable set + RTTI names
     std::vector<NativeAnalyze::VtableHit> vts; NativeAnalyze::FindVtables(pe, 2, vts, err);
     std::map<uint32_t, const NativeAnalyze::VtableHit*> vtByRva; for (auto& v : vts) vtByRva[v.rva] = &v;
-    auto isVtable = [&](uint32_t r) { return vtByRva.count(r) != 0; };
     // Structural vtable check independent of FindVtables/RTTI: target sits in a non-executable data
     // section and slot0 is a code pointer. FindVtables misses some real vtables (atypical/absent RTTI),
     // so a `lea` into [obj+0] is treated as a vtable install if it looks like one structurally.
@@ -6221,7 +5611,7 @@ static bool SafeDecompileRaw(const std::string& pe, uint32_t rva, uint32_t maxBy
     // __try to `try` while leaving __except mapped to `else`, which won't
     // compile. Use C++ try/catch (same behavior change as NativeDecompile.cpp:
     // a genuine hardware fault is no longer isolated to this call).
-    try { ok = NativeDecompile::Decompile(pe, rva, maxBytes, pe, /*pseudo*/true, /*clean*/true, /*pretty*/true, /*withContext*/false, /*noBridge*/true, out); }
+    try { ok = NativeDecompile::Decompile(pe, rva, maxBytes, pe, /*pseudo*/true, /*clean*/true, /*pretty*/true, out); }
     catch (...) { ok = false; }
     return ok;
 }
@@ -6484,26 +5874,17 @@ static int RunRipXref(int argc, char** argv) {
       if (decpp::pdataArray(img, ds, pdOff, nent))
           for (size_t i = 0; i < nent; ++i) { uint32_t b, e; memcpy(&b, &img[pdOff + i * 12], 4); memcpy(&e, &img[pdOff + i * 12 + 4], 4); if (e > b) ranges.push_back({ b, e }); }
       for (auto& fe : rep.functions) if (fe.endRva > fe.beginRva) ranges.push_back({ fe.beginRva, fe.endRva }); }
-    // SCAN EXECUTABLE SECTIONS, NOT JUST KNOWN FUNCTIONS. .pdata + rep.functions leaves real code
-    // unscanned - switch/jump-table continuations and hand-written stubs frequently have NO unwind
-    // entry. Reproduced on MCC-Win64-Shipping.exe: the `lea rcx,[rip+..]` at +0x1E4C4C that references
-    // the title-DLL path strings lives in such a gap, so every one of those strings reported
-    // "0 referencing site(s)" - read as proof of absence when the scan had simply never looked.
-    // .pdata is still used for ATTRIBUTION (containing()/ownerSuffix); it is just no longer the
-    // gate on WHAT gets disassembled. Garbage decoded out of embedded data cannot create a false
-    // positive here because a hit requires the operand to resolve to exactly the requested RVA.
+    // Executable sections are scanned too, not just known functions: jump-table continuations and
+    // hand-written stubs often have no unwind entry, and "0 sites" is read as proof of absence.
+    // .pdata still attributes a hit to its function. Data decoded as code cannot give a false
+    // positive: a hit needs an operand that resolves to exactly the requested RVA.
     for (auto& s : secs)
         if ((s.ch & 0x20000000u) && s.rs)                      // IMAGE_SCN_MEM_EXECUTE
             ranges.push_back({ s.va, s.va + (std::min)(s.vs ? s.vs : s.rs, s.rs) });
     std::sort(ranges.begin(), ranges.end());
     std::vector<std::pair<uint32_t, uint32_t>> merged;
     for (auto& r : ranges) { if (!merged.empty() && r.first <= merged.back().second) { if (r.second > merged.back().second) merged.back().second = r.second; } else merged.push_back(r); }
-    // CHUNK, DO NOT TRUNCATE. This used to be `if (e - b > 0x40000) e = b + 0x40000;` - but the ranges
-    // above are MERGED first, so a densely-packed .text collapses into ONE multi-megabyte range and the
-    // clamp then discarded everything past its first 256 KB. Result: silent false "0 referencing site(s)"
-    // for any reference living further in - reproduced on MCC-Win64-Shipping.exe, where all seven
-    // title-DLL path strings referenced from +0x1E4C28 reported zero. A zero from this verb is read as
-    // proof of absence, so a truncation here is a correctness bug, not a performance knob.
+    // The merged ranges can be many megabytes long: scan them in chunks, never cut one short.
     // Now: walk the whole range in windows, overlapping by 16 bytes so an instruction straddling a
     // window edge is still decoded (duplicate hits at the seam are suppressed by seenHit).
     std::set<uint32_t> seenHit;
@@ -7193,22 +6574,13 @@ static int RunFieldWrite(int argc, char** argv) {
     csh h = 0; if (cs_open(CS_ARCH_X86, CS_MODE_64, &h) != CS_ERR_OK) { std::cerr << "[ERROR] capstone init\n"; return 4; }
     cs_option(h, CS_OPT_DETAIL, CS_OPT_ON);
     int hitCount = 0, rmwCount = 0; bool capped = false; std::string jsites;
-    // Scan the SAME code ranges fieldread/fieldio do: analyzer functions UNION .pdata
-    // RUNTIME_FUNCTIONs UNION the requested scope. Iterating rep.functions alone silently
-    // missed writes inside functions the analyzer never indexed (short leaves without unwind
-    // data), e.g. `mov byte [r11+0x4330], cl` at +0x4C1EAB reported as "0 write site(s)".
-    // fieldread found it; the two verbs must not disagree about which code exists.
+    // The same code ranges fieldread/fieldio scan: analyzer functions, .pdata and the requested
+    // scope. The verbs must not disagree about which code exists.
     std::vector<std::pair<uint32_t, uint32_t>> wranges; uint64_t wExec = 0;
     fieldpp::collectCodeRanges(img, secs, rep, scope, wranges, wExec);
-    // CHUNK AND RESYNC, DO NOT TRUNCATE. This used to be `if (e - b > 0x40000) e = b + 0x40000;`,
-    // which was survivable only while collectCodeRanges returned per-function ranges. Now that it
-    // sweeps whole executable sections, a densely packed .text arrives as ONE multi-megabyte range
-    // and the clamp discarded everything past its first 256 KB. Compounding it, one cs_disasm per
-    // window stops dead at the first undecodable byte and returns only what preceded it.
-    // Net effect, measured: `fieldwrite 0x4584` reported "0 write site(s)" for a field written by
-    // `vmovups ymmword ptr [r13+0x4584], ymm0` at +0x55D4FC - which `fieldio`, already fixed, found.
-    // Same defect and same fix as ripxref; fieldwrite was the last verb still on the old scanner.
-    uint64_t fwScanned = 0, fwDecoded = 0; size_t fwResyncs = 0; std::set<uint32_t> fwSeen;
+    // Ranges can be many megabytes long: scan in chunks, and step over a byte that does not decode
+    // (cs_disasm stops at the first one).
+    std::set<uint32_t> fwSeen;
     for (auto& fe : wranges) {
         if (capped) break;
         uint32_t rb = fe.first, re_ = fe.second; if (re_ <= rb) continue;
@@ -7221,7 +6593,6 @@ static int RunFieldWrite(int argc, char** argv) {
         size_t fo = (size_t)s->rp + off, clen = (std::min)((size_t)(e - b), (size_t)(s->rs - off));
         if (fo + clen > img.size()) clen = img.size() - fo;
         uint32_t nextB = (e >= re_) ? re_ : (e - 16u);      // 16-byte overlap at window seams
-        fwScanned += clen;
         for (size_t pos = 0; pos < clen && !capped; ) {
         cs_insn* ins = nullptr; size_t n = cs_disasm(h, img.data() + fo + pos, clen - pos, base + b + pos, 0, &ins);
         for (size_t i = 0; i < n && !capped; ++i) { cs_insn& in = ins[i]; if (!in.detail) continue; cs_x86& d = in.detail->x86;
@@ -7301,8 +6672,8 @@ static int RunFieldWrite(int argc, char** argv) {
         // Advance by what capstone REALLY produced, not by the window length.
         size_t adv = n ? (size_t)((ins[n - 1].address + ins[n - 1].size) - (base + b + pos)) : 0;
         if (n) cs_free(ins, n);
-        fwDecoded += adv; pos += adv;
-        if (pos < clen) { ++pos; ++fwResyncs; }            // step over the byte capstone choked on
+        pos += adv;
+        if (pos < clen) ++pos;           // step over the byte capstone choked on
         }
         b = nextB;
       }
@@ -7695,7 +7066,6 @@ static int RunCallChain(int argc, char** argv) {
     std::map<uint32_t, std::string> names; std::map<uint32_t, uint32_t> fnEndOf; std::set<uint32_t> fnStartSet;
     for (auto& fe : rep.functions) { if (!fe.name.empty()) names[fe.beginRva] = fe.name; fnEndOf[fe.beginRva] = fe.endRva; fnStartSet.insert(fe.beginRva); }
     if (!noProject) { std::map<uint32_t, std::string> proj; LoadProjectLabels(moduleName, path, base, proj); for (auto& kv : proj) names[kv.first] = kv.second; }
-    auto lower = [](std::string s) { for (auto& c : s) c = (char)tolower((unsigned char)c); return s; };
     auto endOf = [&](uint32_t s) -> uint32_t { auto it = fnEndOf.find(s); if (it != fnEndOf.end()) return (uint32_t)it->second;
         unsigned a = 0, b = 0; std::string e; if (NativeAnalyze::FindContainingFunction(pe, s, a, b, e)) return b; return s; };
     // resolve the start function (rva or name/project label)
@@ -7723,557 +7093,10 @@ static int RunCallChain(int argc, char** argv) {
 }
 
 // ---- crash dump analysis (the crash/analyze verb) ----
-#if !RM_NO_MINIDUMP
-// The entire crash/analyze/dumpread surface (dbghelp MiniDump* stream readers, the
-// DbgEng CrashInfo bridge, the deep-scan heap walk, WER/GPU/HRESULT decoding) is
-// dropped on Linux (RM_NO_MINIDUMP): dbghelp has no Linux equivalent and the
-// external AnalyzeCrashDump()/ScanStackForReturnAddresses() live in the Windows-only
-// analysis lib. The dispatch entries print "not supported in this build" instead.
-static const char* ExceptionName(unsigned code) {
-    switch (code) {
-        case 0xC0000005: return "ACCESS_VIOLATION";
-        case 0xC00000FD: return "STACK_OVERFLOW";
-        case 0xC000001D: return "ILLEGAL_INSTRUCTION";
-        case 0xC0000094: return "INTEGER_DIVIDE_BY_ZERO";
-        case 0xC0000409: return "STACK_BUFFER_OVERRUN (/GS)";
-        case 0x80000003: return "BREAKPOINT";
-        case 0xC0000374: return "HEAP_CORRUPTION";
-        case 0xC0000096: return "PRIVILEGED_INSTRUCTION";
-        case 0xE0434352: return "CLR_EXCEPTION (.NET)";
-        case 0xE06D7363: return "CPP_EXCEPTION";
-        default: return "";
-    }
-}
-// SEH-guard the DbgEng call (a corrupt/wrong-arch dump can AV inside the lib). No C++
-// locals in this frame, so __except is well-formed.
-static bool SafeAnalyzeCrash(const std::string& dp, CrashInfo& ci, std::string& err) {
-    __try { return AnalyzeCrashDump(dp, ci, err); }
-    __except (EXCEPTION_EXECUTE_HANDLER) { err = "DbgEng faulted on this dump (corrupt, or a different architecture)"; return false; }
-}
-static std::wstring NewestDump() {
-    std::vector<std::wstring> dirs;
-    dirs.push_back(L"C:\\CrashDumps");
-    wchar_t lad[MAX_PATH]{}; if (GetEnvironmentVariableW(L"LOCALAPPDATA", lad, MAX_PATH)) dirs.push_back(std::wstring(lad) + L"\\CrashDumps");
-    wchar_t cd[2048]{}; if (GetEnvironmentVariableW(L"REVERSEME_CRASH_DIRS", cd, 2048)) {
-        std::wstring s = cd; size_t p = 0; for (;;) { size_t semi = s.find(L';', p);
-            std::wstring d = s.substr(p, semi == std::wstring::npos ? std::wstring::npos : semi - p);
-            if (!d.empty()) dirs.push_back(d); if (semi == std::wstring::npos) break; p = semi + 1; } }
-    std::wstring best; FILETIME bestT{};
-    for (auto& d : dirs) { WIN32_FIND_DATAW fd{}; HANDLE h = FindFirstFileW((d + L"\\*.dmp").c_str(), &fd); if (h == INVALID_HANDLE_VALUE) continue;
-        do { if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
-             if (best.empty() || CompareFileTime(&fd.ftLastWriteTime, &bestT) > 0) { bestT = fd.ftLastWriteTime; best = d + L"\\" + fd.cFileName; }
-        } while (FindNextFileW(h, &fd)); FindClose(h); }
-    return best;
-}
-
-// Known graphics-driver / D3D module name fragments → vendor. Lets the crash verb call out
-// a GPU/driver crash (the kind that plagued the MccMapStudio renderer).
-static const char* GpuVendor(const std::string& nameLc) {
-    struct P { const char* frag; const char* vendor; };
-    static const P pats[] = {
-        {"nvwgf2um","NVIDIA"},{"nvoglv","NVIDIA"},{"nvd3dum","NVIDIA"},{"nvldumd","NVIDIA"},{"nvcuda","NVIDIA"},{"nvapi","NVIDIA"},{"nvlddmkm","NVIDIA"},{"nvgpucomp","NVIDIA"},
-        {"atidxx","AMD"},{"atiumd","AMD"},{"atig6","AMD"},{"aticfx","AMD"},{"amdxc64","AMD"},{"amdihk","AMD"},{"atikmdag","AMD"},{"amdvlk","AMD"},{"amdxn","AMD"},
-        {"igd","Intel"},{"igc64","Intel"},{"igdgmm","Intel"},{"igxelpicd","Intel"},{"igvk64","Intel"},
-        {"d3d12","Direct3D"},{"d3d11","Direct3D"},{"d3d10","Direct3D"},{"d3d9","Direct3D"},{"dxgi","DXGI"},{"d3dcompiler","Direct3D"},{"dcomp","DirectComposition"},
-        {"vulkan-1","Vulkan"},{"opengl32","OpenGL"},{"dxcore","DXCore"},{"gfxsdk","GFX SDK"},{"gameoverlayrenderer","Steam overlay"},{"sharpdx","SharpDX"},
-        {0,0}
-    };
-    for (int i = 0; pats[i].frag; ++i) if (nameLc.find(pats[i].frag) != std::string::npos) return pats[i].vendor;
-    return nullptr;
-}
-// DXGI / D3D / common HRESULTs — so a raw 0x887A0005 reads as DXGI_ERROR_DEVICE_REMOVED.
-static const char* HresultName(uint32_t h) {
-    switch (h) {
-        case 0x887A0001: return "DXGI_ERROR_INVALID_CALL";
-        case 0x887A0002: return "DXGI_ERROR_NOT_FOUND";
-        case 0x887A0004: return "DXGI_ERROR_UNSUPPORTED";
-        case 0x887A0005: return "DXGI_ERROR_DEVICE_REMOVED";
-        case 0x887A0006: return "DXGI_ERROR_DEVICE_HUNG";
-        case 0x887A0007: return "DXGI_ERROR_DEVICE_RESET";
-        case 0x887A0020: return "DXGI_ERROR_DRIVER_INTERNAL_ERROR";
-        case 0x887A0022: return "DXGI_ERROR_NOT_CURRENTLY_AVAILABLE";
-        case 0x887A0026: return "DXGI_ERROR_SDK_COMPONENT_MISSING";
-        case 0x887A002B: return "DXGI_ERROR_ACCESS_LOST";
-        case 0x887A0001u + 0x2C: return "DXGI_ERROR_ACCESS_DENIED"; // 0x887A002D
-        default: return nullptr;
-    }
-}
-static bool IsDeviceRemovedReason(uint32_t h) {
-    return h == 0x887A0006 || h == 0x887A0007 || h == 0x887A0020 || h == 0x887A002B || h == 0x887A0005;
-}
-// Read a module's file version off disk (the dump records the on-disk path).
-static std::string FileVersionOf(const std::string& path) {
-    if (path.empty()) return "";
-    std::wstring wp = WidenUtf8(path);
-    DWORD h = 0, sz = GetFileVersionInfoSizeW(wp.c_str(), &h); if (!sz) return "";
-    std::vector<char> buf(sz); if (!GetFileVersionInfoW(wp.c_str(), 0, sz, buf.data())) return "";
-    VS_FIXEDFILEINFO* fi = nullptr; UINT len = 0; if (!VerQueryValueW(buf.data(), L"\\", (void**)&fi, &len) || !fi) return "";
-    char b[48]; snprintf(b, sizeof b, "%u.%u.%u.%u", HIWORD(fi->dwFileVersionMS), LOWORD(fi->dwFileVersionMS), HIWORD(fi->dwFileVersionLS), LOWORD(fi->dwFileVersionLS));
-    return b;
-}
-
-// Deep dump scan (the "heap walk"): map the .dmp, walk its memory regions for DXGI
-// device-removed HRESULTs (the smoking gun for a GPU/TDR crash), pull the WER comment,
-// and the unloaded-module list — all data DbgEng's CrashInfo doesn't surface.
-struct UnloadedMod { std::string name; uint64_t base, size; };
-struct DeepScan {
-    std::map<uint32_t, int> dxgiHits;     // hresult -> occurrence count in memory
-    std::vector<std::string> strHits;     // notable marker strings found in memory
-    std::wstring werComment;
-    std::vector<UnloadedMod> unloaded;
-    uint64_t scannedMB = 0; bool truncated = false; bool hadMemory = false;
-};
-static void DumpDeepScan(const std::wstring& dump, DeepScan& out) {
-    HANDLE hF = CreateFileW(dump.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
-    if (hF == INVALID_HANDLE_VALUE) return;
-    HANDLE hM = CreateFileMappingW(hF, nullptr, PAGE_READONLY, 0, 0, nullptr);
-    if (!hM) { CloseHandle(hF); return; }
-    void* base = MapViewOfFile(hM, FILE_MAP_READ, 0, 0, 0);
-    if (!base) { CloseHandle(hM); CloseHandle(hF); return; }
-
-    static const char* kStr[] = { "DXGI_ERROR_DEVICE_REMOVED","DXGI_ERROR_DEVICE_HUNG","DXGI_ERROR_DEVICE_RESET","DXGI_ERROR_DRIVER_INTERNAL_ERROR",
-        "DXGI_ERROR_ACCESS_LOST","DeviceRemovedReason","GpuCrashDump","Aftermath","D3D12 ERROR","HUNG","DRED ", nullptr };
-    std::set<std::string> strSeen;
-    const uint64_t kCap = 768ull << 20; uint64_t scanned = 0;
-    auto scanRegion = [&](const uint8_t* m, size_t n) {
-        if (scanned >= kCap) { out.truncated = true; return; }
-        size_t lim = (size_t)(std::min)((uint64_t)n, kCap - scanned); scanned += lim;
-        for (size_t i = 0; i + 4 <= lim; ++i) { uint32_t v; memcpy(&v, m + i, 4); if ((v & 0xFFFF0000u) == 0x887A0000u && HresultName(v)) out.dxgiHits[v]++; }
-        for (const char** kp = kStr; *kp; ++kp) { const char* k = *kp; size_t kl = strlen(k); if (strSeen.count(k) || kl > lim) continue;
-            for (size_t i = 0; i + kl <= lim; ++i) if (m[i] == (uint8_t)k[0] && !memcmp(m + i, k, kl)) { strSeen.insert(k); break; } }
-    };
-    PMINIDUMP_DIRECTORY dir = nullptr; PVOID sp = nullptr; ULONG ss = 0;
-    if (MiniDumpReadDumpStream(base, Memory64ListStream, &dir, &sp, &ss)) {
-        auto* ml = (MINIDUMP_MEMORY64_LIST*)sp; uint64_t rva = ml->BaseRva; out.hadMemory = ml->NumberOfMemoryRanges > 0;
-        for (ULONG64 i = 0; i < ml->NumberOfMemoryRanges && scanned < kCap; ++i) { auto& d = ml->MemoryRanges[i]; scanRegion((const uint8_t*)base + rva, (size_t)d.DataSize); rva += d.DataSize; }
-    } else if (MiniDumpReadDumpStream(base, MemoryListStream, &dir, &sp, &ss)) {
-        auto* ml = (MINIDUMP_MEMORY_LIST*)sp; out.hadMemory = ml->NumberOfMemoryRanges > 0;
-        for (ULONG32 i = 0; i < ml->NumberOfMemoryRanges && scanned < kCap; ++i) { auto& d = ml->MemoryRanges[i]; scanRegion((const uint8_t*)base + d.Memory.Rva, (size_t)d.Memory.DataSize); }
-    }
-    out.scannedMB = scanned >> 20; for (auto& s : strSeen) out.strHits.push_back(s);
-
-    if (MiniDumpReadDumpStream(base, CommentStreamW, &dir, &sp, &ss) && ss >= 2) out.werComment = std::wstring((wchar_t*)sp, ss / 2);
-    else if (MiniDumpReadDumpStream(base, CommentStreamA, &dir, &sp, &ss) && ss >= 1) out.werComment = WidenUtf8(std::string((char*)sp, ss));
-    while (!out.werComment.empty() && (out.werComment.back() == L'\0' || out.werComment.back() == L'\n' || out.werComment.back() == L'\r')) out.werComment.pop_back();
-
-    if (MiniDumpReadDumpStream(base, UnloadedModuleListStream, &dir, &sp, &ss)) {
-        auto* ul = (MINIDUMP_UNLOADED_MODULE_LIST*)sp; const uint8_t* e = (const uint8_t*)sp + ul->SizeOfHeader;
-        for (ULONG32 i = 0; i < ul->NumberOfEntries && i < 64; ++i) { auto* um = (MINIDUMP_UNLOADED_MODULE*)(e + (size_t)i * ul->SizeOfEntry);
-            auto* ms = (MINIDUMP_STRING*)((uint8_t*)base + um->ModuleNameRva);
-            std::wstring nm(ms->Buffer, ms->Length / 2);
-            out.unloaded.push_back({ WideToUtf8(nm), um->BaseOfImage, um->SizeOfImage }); }
-    }
-    UnmapViewOfFile(base); CloseHandle(hM); CloseHandle(hF);
-}
-
-// ---- read arbitrary VA memory out of a minidump (object / pointer-chain walking) ----
-// Maps the .dmp, indexes its memory regions (Memory64List / MemoryList) into a VA->file
-// map, and reads bytes at any captured VA. Resolves qwords to clean module+offset using
-// the dump's own module list. Powers the `dumpread` verb (post-mortem struct walking).
-struct DumpMem {
-    HANDLE hF = INVALID_HANDLE_VALUE, hM = nullptr; void* base = nullptr;
-    struct Region { uint64_t va, foff, size; };
-    std::vector<Region> regions;
-    struct Mod { std::string name; uint64_t base, size; };
-    std::vector<Mod> mods;
-    ~DumpMem() { if (base) UnmapViewOfFile(base); if (hM) CloseHandle(hM); if (hF != INVALID_HANDLE_VALUE) CloseHandle(hF); }
-    bool open(const std::wstring& path) {
-        hF = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
-        if (hF == INVALID_HANDLE_VALUE) return false;
-        hM = CreateFileMappingW(hF, nullptr, PAGE_READONLY, 0, 0, nullptr); if (!hM) return false;
-        base = MapViewOfFile(hM, FILE_MAP_READ, 0, 0, 0); if (!base) return false;
-        PMINIDUMP_DIRECTORY dir = nullptr; PVOID sp = nullptr; ULONG ss = 0;
-        if (MiniDumpReadDumpStream(base, Memory64ListStream, &dir, &sp, &ss)) {
-            auto* ml = (MINIDUMP_MEMORY64_LIST*)sp; uint64_t rva = ml->BaseRva;
-            for (ULONG64 i = 0; i < ml->NumberOfMemoryRanges; ++i) { auto& d = ml->MemoryRanges[i]; regions.push_back({ d.StartOfMemoryRange, rva, d.DataSize }); rva += d.DataSize; }
-        } else if (MiniDumpReadDumpStream(base, MemoryListStream, &dir, &sp, &ss)) {
-            auto* ml = (MINIDUMP_MEMORY_LIST*)sp;
-            for (ULONG32 i = 0; i < ml->NumberOfMemoryRanges; ++i) { auto& d = ml->MemoryRanges[i]; regions.push_back({ d.StartOfMemoryRange, d.Memory.Rva, d.Memory.DataSize }); }
-        }
-        if (MiniDumpReadDumpStream(base, ModuleListStream, &dir, &sp, &ss)) {
-            auto* ml = (MINIDUMP_MODULE_LIST*)sp;
-            for (ULONG32 i = 0; i < ml->NumberOfModules; ++i) { auto& m = ml->Modules[i];
-                auto* ms = (MINIDUMP_STRING*)((uint8_t*)base + m.ModuleNameRva);
-                std::wstring w(ms->Buffer, ms->Length / 2); std::string n = WideToUtf8(w);
-                size_t sl = n.find_last_of("\\/"); if (sl != std::string::npos) n = n.substr(sl + 1);
-                mods.push_back({ n, m.BaseOfImage, m.SizeOfImage }); }
-        }
-        return !regions.empty();
-    }
-    bool read(uint64_t va, void* dst, size_t n) const {
-        for (auto& r : regions) if (va >= r.va && va + n <= r.va + r.size) { memcpy(dst, (const uint8_t*)base + r.foff + (va - r.va), n); return true; }
-        return false;
-    }
-    std::string modOff(uint64_t va) const {
-        if (!va) return "0x0";
-        for (auto& m : mods) if (va >= m.base && va < m.base + m.size) { char b[64]; snprintf(b, sizeof b, "%s+0x%llX", m.name.c_str(), (unsigned long long)(va - m.base)); return b; }
-        char b[24]; snprintf(b, sizeof b, "0x%llX", (unsigned long long)va); return b;
-    }
-    // Base VA of a loaded module by name (case-insensitive, matches with or without extension). 0 if absent.
-    uint64_t modBase(const std::string& want) const {
-        auto low = [](std::string s) { for (char& c : s) c = (char)tolower((unsigned char)c); return s; };
-        std::string w = low(want);
-        for (auto& m : mods) { std::string n = low(m.name);
-            if (n == w || n == w + ".dll" || n == w + ".exe") return m.base; }
-        return 0;
-    }
-};
-static int RunDumpRead(int argc, char** argv) {
-    // dumpread <dump.dmp> <VA> [size] [--chain off1,off2,...]
-    std::string chainArg; long size = 64; std::vector<std::string> pos;
-    for (int i = 2; i < argc; ++i) { std::string a = argv[i];
-        if (a == "--chain" && i + 1 < argc) chainArg = argv[++i]; else pos.push_back(a); }
-    if (pos.size() < 2) { std::cerr << "usage: reverseme dumpread <dump.dmp> <VA | module+0xRVA> [size] [--chain off1,off2,...]\n"; return rmhelp::UsageHint("dumpread"); }
-    if (pos.size() >= 3) size = strtol(pos[2].c_str(), nullptr, 0);
-    DumpMem dm;
-    if (!dm.open(WidenUtf8(pos[0]))) { std::cerr << "[ERROR] cannot open/parse dump (no memory stream): " << pos[0] << "\n"; return 2; }
-    // Address: full VA, or `module+0xRVA` resolved against the dump's own module list.
-    uint64_t va = 0;
-    { std::string a = TrimCopy(pos[1]); size_t plus = a.find('+');
-      if (plus != std::string::npos) {
-          std::string mod = TrimCopy(a.substr(0, plus)); uint64_t off = strtoull(NormaliseHex(TrimCopy(a.substr(plus + 1))).c_str(), nullptr, 0);
-          uint64_t mb = dm.modBase(mod);
-          if (!mb) { std::cerr << "[ERROR] module '" << mod << "' not found in dump's module list. Loaded modules with 'crash', or pass a full VA.\n"; return 2; }
-          va = mb + off;
-      } else va = strtoull(a.c_str(), nullptr, 0); }
-    if (!chainArg.empty()) {
-        std::vector<long> offs; { size_t p = 0; for (;;) { size_t c = chainArg.find(',', p); std::string t = chainArg.substr(p, c == std::string::npos ? std::string::npos : c - p);
-            if (!t.empty()) offs.push_back(strtol(t.c_str(), nullptr, 0)); if (c == std::string::npos) break; p = c + 1; } }
-        uint64_t cur = va; printf("chain start %s (0x%llX)\n", dm.modOff(cur).c_str(), (unsigned long long)cur);
-        for (long off : offs) { uint64_t q; if (!dm.read(cur + off, &q, 8)) { printf("  [+0x%lX] NOT IN DUMP\n", off); return 3; }
-            printf("  [%s +0x%lX] = 0x%llX  -> %s\n", dm.modOff(cur).c_str(), off, (unsigned long long)q, dm.modOff(q).c_str()); cur = q; }
-        va = cur;
-    }
-    std::vector<uint8_t> buf(size);
-    if (!dm.read(va, buf.data(), size)) { std::cerr << "[ERROR] VA 0x" << std::hex << va << " not present in dump memory\n"; return 3; }
-    printf("// dump read %ld bytes @ va 0x%llX  (%s)\n", size, (unsigned long long)va, dm.modOff(va).c_str());
-    for (long i = 0; i < size; i += 16) { printf("0x%llX  ", (unsigned long long)(va + i));
-        for (int j = 0; j < 16; ++j) { if (i + j < size) printf("%02X ", buf[i + j]); else printf("   "); }
-        printf(" |"); for (int j = 0; j < 16 && i + j < size; ++j) { uint8_t c = buf[i + j]; putchar(c >= 32 && c < 127 ? c : '.'); } printf("|\n"); }
-    printf("qwords (resolved):\n");
-    for (long i = 0; i + 8 <= size; i += 8) { uint64_t q; memcpy(&q, &buf[i], 8); printf("  +0x%02lX  0x%llX  -> %s\n", i, (unsigned long long)q, dm.modOff(q).c_str()); }
-    return 0;
-}
-// ---- native minidump analyzer (fallback) --------------------------------------------------
-// The prebuilt ReverseMe_Analysis.lib's AnalyzeCrashDump() rejects large (>~160 MB) dumps with
-// "Not a valid minidump file (bad signature)" — its own preliminary header read does not use a
-// full-file mapping, so on big WER / UE crash dumps the signature check lands on the wrong bytes.
-// This native path maps the WHOLE file (MapViewOfFile(...,0,0,0) — 64-bit, size-agnostic) and
-// walks the minidump streams directly, populating the exact same CrashInfo the DbgEng path does,
-// so RunCrash's formatter is unchanged. It still rejects genuine non-MDMP files (signature check).
-static bool NativeAnalyzeCrashDump(const std::string& dp, CrashInfo& ci, std::string& err) {
-    ci.dumpPath = dp;
-    ci.exceptionCode = 0; ci.exceptionAddress = 0; ci.exceptionRva = 0;
-    ci.exceptionSymbolOffset = 0; ci.exceptionNumberParameters = 0;
-    memset(ci.exceptionParameters, 0, sizeof ci.exceptionParameters);
-    memset(ci.context, 0, sizeof ci.context);
-    memset(ci.misc, 0, sizeof ci.misc);
-    ci.ripBytes.valid = false; ci.ripBytes.rip = 0; ci.ripBytes.preBytes = 0; ci.ripBytes.data.clear();
-
-    std::wstring wp = WidenUtf8(dp);
-    HANDLE hF = CreateFileW(wp.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
-    if (hF == INVALID_HANDLE_VALUE) { err = "Cannot open dump file."; return false; }
-    LARGE_INTEGER fsz{}; GetFileSizeEx(hF, &fsz);
-    HANDLE hM = CreateFileMappingW(hF, nullptr, PAGE_READONLY, 0, 0, nullptr);
-    if (!hM) { CloseHandle(hF); err = "cannot map dump file"; return false; }
-    void* base = MapViewOfFile(hM, FILE_MAP_READ, 0, 0, 0);   // 64-bit whole-file view (the fix)
-    if (!base) { CloseHandle(hM); CloseHandle(hF); err = "cannot view dump file"; return false; }
-    auto cleanup = [&] { if (base) UnmapViewOfFile(base); if (hM) CloseHandle(hM); if (hF != INVALID_HANDLE_VALUE) CloseHandle(hF); };
-    const uint8_t* fb = (const uint8_t*)base; uint64_t flen = (uint64_t)fsz.QuadPart;
-
-    if (flen < sizeof(MINIDUMP_HEADER) || ((const MINIDUMP_HEADER*)base)->Signature != MINIDUMP_SIGNATURE) {
-        cleanup(); err = "Not a valid minidump file (bad signature)."; return false; }
-
-    // Modules
-    PMINIDUMP_DIRECTORY dir = nullptr; PVOID sp = nullptr; ULONG ss = 0;
-    if (MiniDumpReadDumpStream(base, ModuleListStream, &dir, &sp, &ss)) {
-        auto* ml = (MINIDUMP_MODULE_LIST*)sp;
-        for (ULONG32 i = 0; i < ml->NumberOfModules; ++i) { auto& m = ml->Modules[i];
-            std::string full, nm;
-            if (m.ModuleNameRva && m.ModuleNameRva + 4 <= flen) {
-                auto* msr = (MINIDUMP_STRING*)(fb + m.ModuleNameRva);
-                std::wstring w(msr->Buffer, msr->Length / 2); full = WideToUtf8(w); }
-            nm = full; size_t sl = nm.find_last_of("\\/"); if (sl != std::string::npos) nm = nm.substr(sl + 1);
-            CrashModule cm; cm.base = m.BaseOfImage; cm.size = m.SizeOfImage; cm.name = nm; cm.fullPath = full;
-            ci.modules.push_back(std::move(cm)); }
-    }
-    auto modName = [&](uint64_t va, uint64_t& rvaOut) -> std::string {
-        for (auto& m : ci.modules) if (va >= m.base && va < m.base + m.size) { rvaOut = va - m.base; return m.name; }
-        rvaOut = 0; return ""; };
-
-    // Memory (for RIP byte capture) — Memory64List (big dumps) or MemoryList
-    struct Reg { uint64_t va, foff, size; }; std::vector<Reg> regions;
-    if (MiniDumpReadDumpStream(base, Memory64ListStream, &dir, &sp, &ss)) {
-        auto* ml = (MINIDUMP_MEMORY64_LIST*)sp; uint64_t rva = ml->BaseRva;
-        for (ULONG64 i = 0; i < ml->NumberOfMemoryRanges; ++i) { auto& d = ml->MemoryRanges[i]; regions.push_back({ d.StartOfMemoryRange, rva, d.DataSize }); rva += d.DataSize; }
-    } else if (MiniDumpReadDumpStream(base, MemoryListStream, &dir, &sp, &ss)) {
-        auto* ml = (MINIDUMP_MEMORY_LIST*)sp;
-        for (ULONG32 i = 0; i < ml->NumberOfMemoryRanges; ++i) { auto& d = ml->MemoryRanges[i]; regions.push_back({ d.StartOfMemoryRange, d.Memory.Rva, d.Memory.DataSize }); }
-    }
-    auto readMem = [&](uint64_t va, void* dst, size_t n) -> bool {
-        for (auto& r : regions) if (va >= r.va && va + n <= r.va + r.size && r.foff + (va - r.va) + n <= flen) {
-            memcpy(dst, fb + r.foff + (va - r.va), n); return true; } return false; };
-
-    CrashContext* cctx = (CrashContext*)ci.context;
-    CrashMisc*    cmsc = (CrashMisc*)ci.misc;
-
-    // Exception record + faulting-thread register context
-    if (MiniDumpReadDumpStream(base, ExceptionStream, &dir, &sp, &ss)) {
-        auto* es = (MINIDUMP_EXCEPTION_STREAM*)sp; auto& er = es->ExceptionRecord;
-        ci.exceptionCode = er.ExceptionCode;
-        ci.exceptionAddress = er.ExceptionAddress;
-        ci.exceptionNumberParameters = er.NumberParameters;
-        for (ULONG i = 0; i < er.NumberParameters && i < 15; ++i) ci.exceptionParameters[i] = er.ExceptionInformation[i];
-        ci.exceptionModule = modName(ci.exceptionAddress, ci.exceptionRva);
-        cmsc->crashThreadId = es->ThreadId;
-        if (es->ThreadContext.Rva && es->ThreadContext.DataSize >= sizeof(CONTEXT) &&
-            es->ThreadContext.Rva + sizeof(CONTEXT) <= flen) {
-            auto* c = (const CONTEXT*)(fb + es->ThreadContext.Rva);
-            cctx->valid = true;
-            cctx->Rax = c->Rax; cctx->Rbx = c->Rbx; cctx->Rcx = c->Rcx; cctx->Rdx = c->Rdx;
-            cctx->Rsi = c->Rsi; cctx->Rdi = c->Rdi; cctx->Rbp = c->Rbp; cctx->Rsp = c->Rsp;
-            cctx->R8 = c->R8; cctx->R9 = c->R9; cctx->R10 = c->R10; cctx->R11 = c->R11;
-            cctx->R12 = c->R12; cctx->R13 = c->R13; cctx->R14 = c->R14; cctx->R15 = c->R15;
-            cctx->Rip = c->Rip; cctx->EFlags = c->EFlags;
-            cctx->SegCs = c->SegCs; cctx->SegSs = c->SegSs; cctx->SegDs = c->SegDs;
-            cctx->SegEs = c->SegEs; cctx->SegFs = c->SegFs; cctx->SegGs = c->SegGs;
-        }
-    }
-
-    // Faulting-instruction bytes (16 pre + up to 16 at RIP) so the formatter can disassemble.
-    uint64_t rip = cctx->valid ? cctx->Rip : ci.exceptionAddress;
-    if (rip) {
-        unsigned char buf[32];
-        if (readMem(rip - 16, buf, 32)) { ci.ripBytes.valid = true; ci.ripBytes.rip = rip; ci.ripBytes.preBytes = 16; ci.ripBytes.data.assign(buf, buf + 32); }
-        else if (readMem(rip, buf, 16)) { ci.ripBytes.valid = true; ci.ripBytes.rip = rip; ci.ripBytes.preBytes = 0;  ci.ripBytes.data.assign(buf, buf + 16); }
-    }
-
-    // Thread count + OS / CPU info (for the summary line)
-    if (MiniDumpReadDumpStream(base, ThreadListStream, &dir, &sp, &ss)) {
-        auto* tl = (MINIDUMP_THREAD_LIST*)sp; cmsc->totalThreadCount = tl->NumberOfThreads; }
-    if (MiniDumpReadDumpStream(base, SystemInfoStream, &dir, &sp, &ss)) {
-        auto* si = (MINIDUMP_SYSTEM_INFO*)sp; cmsc->hasOsInfo = true;
-        cmsc->osMajor = (unsigned short)si->MajorVersion; cmsc->osMinor = (unsigned short)si->MinorVersion; cmsc->osBuild = si->BuildNumber;
-        cmsc->processorArchitecture = si->ProcessorArchitecture; cmsc->numberOfProcessors = si->NumberOfProcessors; }
-
-    cleanup();
-    return true;
-}
-// SEH-guard the native walk (a malformed dump could reference an out-of-range RVA). No C++
-// locals with destructors in this frame, so __except is well-formed.
-static bool SafeNativeAnalyzeCrash(const std::string& dp, CrashInfo& ci, std::string& err) {
-    __try { return NativeAnalyzeCrashDump(dp, ci, err); }
-    __except (EXCEPTION_EXECUTE_HANDLER) { err = "native minidump parse faulted (corrupt dump)"; return false; }
-}
-
-static int RunCrash(int argc, char** argv) {
-    long budget = 0; std::string dumpArg;
-    // The dump is the sole positional arg. `--budget N` caps output; `--dll <path>` is accepted
-    // (and ignored) for call-site compatibility — the module table comes from the dump itself, so
-    // an external DLL isn't needed. Any other `--flag value` pair is skipped, not mistaken for the dump.
-    for (int i = 2; i < argc; ++i) { std::string a = argv[i];
-        if (a == "--budget" && i + 1 < argc) budget = atol(argv[++i]);
-        else if (a == "--dll" && i + 1 < argc) ++i;               // accept + ignore (symbols come from the dump)
-        else if (a.size() > 2 && a[0] == '-' && a[1] == '-' && i + 1 < argc) ++i;  // skip other --flag value pairs
-        else dumpArg = a; }
-    std::wstring dump = dumpArg.empty() ? NewestDump() : WidenUtf8(dumpArg);
-    if (dump.empty()) { std::cerr << "usage: reverseme crash <dump.dmp>   (no arg = newest .dmp in %LOCALAPPDATA%\\CrashDumps + REVERSEME_CRASH_DIRS)\n"; return rmhelp::UsageHint("crash"); }
-    std::string dp = WideToUtf8(dump), err;
-    CrashInfo ci;
-    if (!SafeAnalyzeCrash(dp, ci, err)) {
-        // The DbgEng-backed lib path failed (notably: it rejects large >~160 MB dumps with a bad
-        // "bad signature" error). Fall back to the native whole-file-mapped stream parser, which is
-        // size-agnostic. Only surface an error if the native path also fails (e.g. a genuine non-dump).
-        CrashInfo ci2; std::string nerr;
-        if (SafeNativeAnalyzeCrash(dp, ci2, nerr)) { ci = std::move(ci2); }
-        else { std::cerr << "[ERROR] " << (err.empty() ? nerr : err) << "\n"; return 3; }
-    }
-    const CrashContext* ctx = reinterpret_cast<const CrashContext*>(ci.context);
-    const CrashMisc*    mc  = reinterpret_cast<const CrashMisc*>(ci.misc);
-    DeepScan ds; DumpDeepScan(dump, ds);   // heap walk + WER comment + unloaded modules
-
-    // EVERY address → clean "module.dll+0xoffset" from the dump's module table (offset from
-    // the module LOAD BASE, never from a nearby export/import symbol). Non-module pointers
-    // (stack/heap) are left raw. This is the whole point of the verb.
-    auto modOff = [&](uint64_t va) -> std::string {
-        if (!va) return "0x0";
-        for (auto& m : ci.modules) if (va >= m.base && va < m.base + m.size) {
-            char b[40]; snprintf(b, sizeof b, "+0x%llX", (unsigned long long)(va - m.base)); return m.name + b; }
-        char b[24]; snprintf(b, sizeof b, "0x%llX", (unsigned long long)va); return b;
-    };
-
-    std::ostringstream o; auto line = [&](const std::string& s) { o << s << "\n"; };
-    line("================  CRASH ANALYSIS  ================");
-    { size_t sl = dp.find_last_of("\\/"); line("Dump:    " + (sl == std::string::npos ? dp : dp.substr(sl + 1))); }
-    { char code[16]; snprintf(code, sizeof code, "%08X", (unsigned)ci.exceptionCode); std::string exn = ExceptionName(ci.exceptionCode);
-      std::string f = "Fault:   " + std::string(code) + (exn.empty() ? "" : ("  " + exn));
-      if (ci.exceptionCode == 0xC0000005 && ci.exceptionNumberParameters >= 2) {
-          const char* op = ci.exceptionParameters[0] == 0 ? "reading" : ci.exceptionParameters[0] == 1 ? "writing" : ci.exceptionParameters[0] == 8 ? "executing" : "accessing";
-          f += "  —  " + std::string(op) + " " + modOff(ci.exceptionParameters[1]); }
-      line(f); }
-    line("In:      " + modOff(ci.exceptionAddress));    // crash location — ALWAYS clean module+offset
-    if (IsGsCanaryFailure(ci)) line("  /GS STACK-COOKIE / BUFFER OVERRUN — faulting frame is __report_gsfailure;\n    the REAL corruption is a caller below.");
-    if (IsManagedDump(ci)) line("  Managed (.NET) dump — native frames shown; managed frames need a CLR analyzer.");
-    for (auto& m : ci.modules) if (ci.exceptionAddress >= m.base && ci.exceptionAddress < m.base + m.size) {
-        char b[120]; snprintf(b, sizeof b, "Module:  %s  loaded @ 0x%llX  (size 0x%llX)", m.name.c_str(), (unsigned long long)m.base, (unsigned long long)m.size); line(b); break; }
-    // Use-after-unload: a fault address inside an UNLOADED module = executing/reading freed module memory.
-    // A currently-LOADED module takes precedence (a DLL can be unloaded then reloaded at the same base over the
-    // process lifetime, leaving a stale unload record — that is NOT a use-after-unload).
-    auto inLoaded = [&](uint64_t va) { for (auto& m : ci.modules) if (va >= m.base && va < m.base + m.size) return true; return false; };
-    auto inUnloaded = [&](uint64_t va) -> const UnloadedMod* { for (auto& u : ds.unloaded) if (u.size && va >= u.base && va < u.base + u.size) return &u; return nullptr; };
-    const UnloadedMod* faultUnl = inLoaded(ci.exceptionAddress) ? nullptr : inUnloaded(ci.exceptionAddress);
-    if (faultUnl) { char b[180]; snprintf(b, sizeof b, "  ** USE-AFTER-UNLOAD: fault is in UNLOADED module %s (was @0x%llX) — the code/data was freed when its DLL unloaded. **", faultUnl->name.c_str(), (unsigned long long)faultUnl->base); line(b); }
-    if (!ds.werComment.empty()) line("WER:     " + WideToUtf8(ds.werComment));
-
-    // ---- GRAPHICS / GPU diagnosis (revived MccMapStudio heap-walk): is a graphics driver
-    // implicated, and is there a DXGI device-removed / TDR signature in the exception or memory? ----
-    { auto lc = [](std::string s) { for (auto& c : s) c = (char)tolower((unsigned char)c); return s; };
-      auto inGpu = [&](uint64_t va) -> const std::string* { for (auto& m : ci.modules) if (va >= m.base && va < m.base + m.size && GpuVendor(lc(m.name))) return &m.name; return nullptr; };
-      const std::string* faultGpu = inGpu(ci.exceptionAddress);
-      std::set<std::string> stackGpu; for (auto& f : ci.stack) { auto* g = inGpu(f.va); if (g) stackGpu.insert(*g); }
-      std::set<uint32_t> exHres; if (HresultName(ci.exceptionCode)) exHres.insert(ci.exceptionCode);
-      for (unsigned i = 0; i < ci.exceptionNumberParameters && i < 15; ++i) { uint32_t p = (uint32_t)ci.exceptionParameters[i]; if (HresultName(p)) exHres.insert(p); }
-      const char* faultUnlGpu = (faultUnl ? GpuVendor(lc(faultUnl->name)) : nullptr);
-      // Collect DXGI/D3D HRESULTs (exception record + heap-walked memory) and check for a device-removed/TDR reason.
-      std::set<uint32_t> allHres = exHres; for (auto& kv : ds.dxgiHits) allHres.insert(kv.first);
-      bool devRemoved = false; for (uint32_t hh : allHres) if (IsDeviceRemovedReason(hh)) devRemoved = true;
-      // STRONG signal = a real GPU fault signature (fault in a driver, a DXGI HRESULT in the exception, or device-removed).
-      // WEAK = drivers merely loaded / generic memory markers (e.g. NVIDIA's "Aftermath" string is present in any NV process).
-      bool strong = faultGpu || faultUnlGpu || !exHres.empty() || devRemoved;
-      bool any = strong || !stackGpu.empty() || !ds.dxgiHits.empty() || !ds.strHits.empty();
-      if (any) {
-          line(""); line(strong ? "---- GRAPHICS / GPU DIAGNOSIS ----" : "---- Graphics drivers (informational) ----");
-          if (faultGpu) line("  ** FAULT IS INSIDE A GRAPHICS DRIVER: " + *faultGpu + "  (" + GpuVendor(lc(*faultGpu)) + ") **");
-          else if (faultUnlGpu) line("  ** FAULT IS IN AN UNLOADED GRAPHICS DRIVER: " + faultUnl->name + "  (" + faultUnlGpu + ") — driver DLL was unloaded; executing freed driver code. **");
-          else if (!stackGpu.empty()) { std::string s; for (auto& g : stackGpu) { if (!s.empty()) s += ", "; s += g; } line("  Graphics driver on the call stack: " + s); }
-          for (uint32_t hh : allHres) { const char* nm = HresultName(hh); if (!nm) continue;
-              char hx[16]; snprintf(hx, sizeof hx, "0x%08X", hh); std::string s = std::string("  ") + hx + "  " + nm;
-              if (exHres.count(hh)) s += "   (in the exception)";
-              if (ds.dxgiHits.count(hh)) s += "   (x" + std::to_string(ds.dxgiHits[hh]) + " in memory)";
-              line(s); }
-          if (devRemoved) line("  => DEVICE REMOVED / TDR — the GPU reset or the driver timed out/crashed. Usually a\n     driver bug, overclock, or VRAM exhaustion (check the driver version below), not app code.");
-          std::set<std::string> shownV;
-          for (auto& m : ci.modules) { if (!GpuVendor(lc(m.name))) continue; std::string ver = FileVersionOf(m.fullPath);
-              if (!ver.empty() && shownV.insert(m.name).second) line("  driver: " + m.name + "  v" + ver); }
-          if (!ds.strHits.empty()) { std::string s; for (auto& h : ds.strHits) { if (!s.empty()) s += ", "; s += h; } line("  memory markers: " + s); }
-          if (ds.hadMemory) { char b[72]; snprintf(b, sizeof b, "  (heap-walked %lluMB of dump memory%s)", (unsigned long long)ds.scannedMB, ds.truncated ? ", capped" : ""); line(b); }
-          if (!strong) line("  (no GPU-fault signature; drivers listed for reference — the crash is most likely elsewhere.)");
-      } }
-
-    uint64_t rip = ci.ripBytes.valid ? ci.ripBytes.rip : (ctx->valid ? ctx->Rip : 0);
-    if (!ci.ripBytes.data.empty() && rip) {
-        size_t off = (ci.ripBytes.preBytes < ci.ripBytes.data.size()) ? ci.ripBytes.preBytes : 0;
-        line(""); line("Faulting instruction @ " + modOff(rip) + ":");
-        csh h = 0; if (cs_open(CS_ARCH_X86, CS_MODE_64, &h) == CS_ERR_OK) {
-            cs_option(h, CS_OPT_DETAIL, CS_OPT_ON);
-            cs_insn* ins = nullptr; size_t n = cs_disasm(h, ci.ripBytes.data.data() + off, ci.ripBytes.data.size() - off, rip, 1, &ins);
-            line(n ? ("   " + std::string(ins[0].mnemonic) + " " + ins[0].op_str) : "   (could not decode)");
-            // Probable cause: correlate the faulting memory operand's base register with its value in the crash context.
-            if (n && ins[0].detail && ctx->valid && ci.exceptionCode == 0xC0000005 && ci.exceptionNumberParameters >= 2) {
-                uint64_t fa = ci.exceptionParameters[1];           // access target address (read/write/execute)
-                if (ci.exceptionParameters[0] == 8) {
-                    line("   => DEP / execute fault: tried to run non-code memory (corrupted return address, stale function pointer, or smashed vtable).");
-                } else {
-                    auto regVal = [&](unsigned r, bool& ok) -> uint64_t { ok = true; switch (r) {
-                        case X86_REG_RAX: case X86_REG_EAX: return ctx->Rax; case X86_REG_RBX: case X86_REG_EBX: return ctx->Rbx;
-                        case X86_REG_RCX: case X86_REG_ECX: return ctx->Rcx; case X86_REG_RDX: case X86_REG_EDX: return ctx->Rdx;
-                        case X86_REG_RSI: case X86_REG_ESI: return ctx->Rsi; case X86_REG_RDI: case X86_REG_EDI: return ctx->Rdi;
-                        case X86_REG_RBP: case X86_REG_EBP: return ctx->Rbp; case X86_REG_RSP: case X86_REG_ESP: return ctx->Rsp;
-                        case X86_REG_R8: return ctx->R8; case X86_REG_R9: return ctx->R9; case X86_REG_R10: return ctx->R10; case X86_REG_R11: return ctx->R11;
-                        case X86_REG_R12: return ctx->R12; case X86_REG_R13: return ctx->R13; case X86_REG_R14: return ctx->R14; case X86_REG_R15: return ctx->R15;
-                        case X86_REG_RIP: return ctx->Rip; default: ok = false; return 0; } };
-                    auto sentinel = [](uint64_t v) -> const char* {
-                        if (v == 0) return "NULL";
-                        if (v == 0xFFFFFFFFFFFFFFFFULL || v == 0xFFFFFFFFULL) return "-1 (an invalid-handle / 'none' index sentinel)";
-                        if (v == 0xCCCCCCCCCCCCCCCCULL) return "0xCC.. (uninitialized STACK memory — /RTC fill)";
-                        if (v == 0xCDCDCDCDCDCDCDCDULL) return "0xCD.. (uninitialized HEAP — debug CRT)";
-                        if (v == 0xDDDDDDDDDDDDDDDDULL) return "0xDD.. (FREED heap — debug CRT)";
-                        if (v == 0xFEEEFEEEFEEEFEEEULL) return "0xFEEE.. (FREED heap)";
-                        if (v == 0xBAADF00DBAADF00DULL || v == 0xBAADF00DULL) return "0xBAADF00D (uninitialized HeapAlloc)";
-                        return nullptr; };
-                    const x86_op_mem* mem = nullptr;
-                    for (int i = 0; i < ins[0].detail->x86.op_count; ++i)
-                        if (ins[0].detail->x86.operands[i].type == X86_OP_MEM) { mem = &ins[0].detail->x86.operands[i].mem; break; }
-                    bool explained = false;
-                    // Only attribute the fault to a register when the captured context arithmetically reproduces the
-                    // fault address (base + index*scale + disp == fault addr). Otherwise the context is stale/garbage
-                    // relative to this RIP and a register correlation would be misleading.
-                    if (mem && mem->base != X86_REG_INVALID) {
-                        bool okB = false; uint64_t bv = regVal(mem->base, okB); const char* rn = cs_reg_name(h, mem->base);
-                        uint64_t ix = 0; bool okI = true; if (mem->index != X86_REG_INVALID) ix = regVal(mem->index, okI);
-                        uint64_t ea = bv + (mem->index != X86_REG_INVALID ? ix * (uint64_t)(mem->scale > 0 ? mem->scale : 1) : 0) + (uint64_t)mem->disp;
-                        bool consistent = okB && okI && ea == fa;
-                        if (consistent) { char b[240]; const char* sen = sentinel(bv);
-                            const char* ds_ = mem->disp < 0 ? "-0x" : "+0x"; unsigned long long da_ = (unsigned long long)(mem->disp < 0 ? -mem->disp : mem->disp);
-                            if (sen) { snprintf(b, sizeof b, "   => PROBABLE CAUSE: base register %s = %s; the dereference of [%s%s%llX] reads/writes a bad pointer.", rn ? rn : "reg", sen, rn ? rn : "reg", ds_, da_); line(b); explained = true; }
-                            else if (fa < 0x10000) { snprintf(b, sizeof b, "   => PROBABLE CAUSE: NEAR-NULL dereference — %s = 0x%llX, field offset %s%llX lands at 0x%llX (low/null struct pointer).", rn ? rn : "reg", (unsigned long long)bv, ds_, da_, (unsigned long long)fa); line(b); explained = true; }
-                            else if (fa >= 0x0000800000000000ULL) { snprintf(b, sizeof b, "   => WILD POINTER: fault address 0x%llX is non-canonical / kernel-space (%s = 0x%llX) — the base pointer is corrupted (often a -1 or uninitialized value).", (unsigned long long)fa, rn ? rn : "reg", (unsigned long long)bv); line(b); explained = true; } }
-                    }
-                    if (!explained && fa < 0x10000) { char b[140]; snprintf(b, sizeof b, "   => NEAR-NULL dereference (fault address 0x%llX is in the first 64 KB — almost always a null pointer + struct offset).", (unsigned long long)fa); line(b); }
-                    else if (!explained && fa >= 0x0000800000000000ULL) { char b[140]; snprintf(b, sizeof b, "   => WILD POINTER (fault address 0x%llX is non-canonical / kernel-space — the pointer is corrupted, often a -1 or uninitialized value).", (unsigned long long)fa); line(b); }
-                }
-            }
-            if (ins) cs_free(ins, n); cs_close(&h);
-        }
-    }
-    if (ctx->valid) {
-        line(""); line("Registers:   (-> where the value points, as module+offset)");
-        auto reg = [&](const char* nm, uint64_t v) { std::string ann;
-            for (auto& m : ci.modules) if (v >= m.base && v < m.base + m.size) { char b[48]; snprintf(b, sizeof b, "    -> %s+0x%llX", m.name.c_str(), (unsigned long long)(v - m.base)); ann = b; break; }
-            char buf[48]; snprintf(buf, sizeof buf, "   %-3s %016llX", nm, (unsigned long long)v); line(std::string(buf) + ann); };
-        reg("RIP", ctx->Rip); reg("RAX", ctx->Rax); reg("RBX", ctx->Rbx); reg("RCX", ctx->Rcx); reg("RDX", ctx->Rdx);
-        reg("RSI", ctx->Rsi); reg("RDI", ctx->Rdi); reg("RBP", ctx->Rbp); reg("RSP", ctx->Rsp);
-        reg("R8", ctx->R8); reg("R9", ctx->R9); reg("R10", ctx->R10); reg("R11", ctx->R11);
-        reg("R12", ctx->R12); reg("R13", ctx->R13); reg("R14", ctx->R14); reg("R15", ctx->R15);
-    }
-
-    std::vector<ScannedFrame> scanned;
-    if (ci.stack.size() < 4) scanned = ScanStackForReturnAddresses(dp, ci, 64);
-    line(""); line("Call stack (" + std::to_string(ci.stack.size()) + (scanned.empty() ? "" : (" +" + std::to_string(scanned.size()) + " scanned")) + "):");
-    int idx = 0;
-    for (auto& f : ci.stack) { char num[8]; snprintf(num, sizeof num, "  %02d  ", idx++);
-        std::string s = std::string(num) + modOff(f.va);
-        if (!f.symbolName.empty() && f.symbolOffset == 0) s += "   " + f.symbolName;   // exact symbol only — never import+offset
-        line(s); }
-    if (!scanned.empty()) { line("  -- scanned return addresses (heuristic) --");
-        for (auto& sf : scanned) { char num[8]; snprintf(num, sizeof num, "  %02d~ ", idx++); line(std::string(num) + modOff(sf.va)); } }
-
-    { line(""); char tb[160]; snprintf(tb, sizeof tb, "Crash thread 0x%X  -  %u threads  -  %zu modules  -  %u CPUs",
-            mc->crashThreadId, mc->totalThreadCount, ci.modules.size(), mc->numberOfProcessors); line(tb);
-      if (mc->hasOsInfo) { char ob[48]; snprintf(ob, sizeof ob, "OS %u.%u build %u", mc->osMajor, mc->osMinor, mc->osBuild); line(ob); } }
-    if (!ds.unloaded.empty()) {
-        // Windows records every load/unload event over the process lifetime → dedup by (name, base), keep a cycle count.
-        std::vector<std::pair<UnloadedMod, int>> uniqUnl;
-        for (auto& u : ds.unloaded) { bool found = false;
-            for (auto& p : uniqUnl) if (p.first.name == u.name && p.first.base == u.base) { p.second++; found = true; break; }
-            if (!found) uniqUnl.push_back({ u, 1 }); }
-        line(""); line("Recently UNLOADED modules (" + std::to_string(uniqUnl.size()) + " unique — a fault/frame here = use-after-unload):");
-        for (auto& p : uniqUnl) {
-            std::string cnt = p.second > 1 ? ("  (x" + std::to_string(p.second) + " load/unload cycles)") : "";
-            bool isFault = faultUnl && faultUnl->name == p.first.name && faultUnl->base == p.first.base;
-            char ub[200]; snprintf(ub, sizeof ub, "   %s  @ 0x%llX  (size 0x%llX)%s%s", p.first.name.c_str(),
-                (unsigned long long)p.first.base, (unsigned long long)p.first.size, cnt.c_str(), isFault ? "   <-- FAULT HERE" : "");
-            line(ub); } }
-    if (!ci.modules.empty()) { line(""); line("Loaded modules (" + std::to_string(ci.modules.size()) + "):");
-        size_t cap = 40, shown = 0; for (auto& m : ci.modules) { if (shown++ >= cap) { line("   ... +" + std::to_string(ci.modules.size() - cap) + " more"); break; }
-            char b[140]; snprintf(b, sizeof b, "   %-30s @ 0x%llX  (0x%llX)", m.name.c_str(), (unsigned long long)m.base, (unsigned long long)m.size); line(b); } }
-
-    line(""); line("NEXT STEPS");
-    line("  explain crash fn:  reverseme explain " + modOff(ci.exceptionAddress));
-    line("  decompile:         reverseme func " + modOff(ci.exceptionAddress));
-
-    std::string out = o.str();
-    if (budget > 0 && (long)out.size() > budget) { out = out.substr(0, (size_t)budget) + "\n… [truncated to --budget]\n"; }
-    std::cout << out;
-    return 0;
-}
-#else
 // No dbghelp/DbgEng: the portable MDMP reader + x64 .pdata unwinder serves the same verbs.
 #include "MiniDump.h"
 static int RunCrash(int argc, char** argv)    { return mdmp::RunCrash(argc, argv); }
 static int RunDumpRead(int argc, char** argv) { return mdmp::RunDumpRead(argc, argv); }
-#endif // !RM_NO_MINIDUMP  (crash / analyze / dumpread verb)
-#endif // REVERSEME_HAVE_NATIVE
 
 // ---------------------------------------------------------------------------
 // tag / untag / tags / find / show   --  the annotation store (Annotations.h)
@@ -9269,8 +8092,18 @@ static int RunClassify(int argc, char** argv) {
 // Returns -1 when the module cannot be resolved on disk, so the dispatcher can
 // fall through to the Ghidra bridge exactly as before.
 // ---------------------------------------------------------------------------
+#include "InlinesVerb.h"   // `inlines`: inlined bodies (docs/DECOMPILER.md)
+std::map<uint32_t, size_t> RmInlinedCopies(const std::string& path) { std::map<uint32_t, size_t> m; for (auto& s : inlinesverb::Likely(path, 0, true, true)) ++m[s.tmpl]; return m; }
+// `hook module.dll+0xRVA`: calls the compiler or linker pasted in never reach the hook; say how many there may be.
+static void NoteInlinedCopies(const std::string& spec) {
+    const size_t p = spec.rfind("+0x"); if (p == std::string::npos || p == 0) return;
+    char* end = nullptr; const uint32_t rva = (uint32_t)strtoul(spec.c_str() + p + 1, &end, 16); if (!rva || *end) return;
+    std::string path; uint64_t base = 0; const std::string mod = ResolveModuleName(spec.substr(0, p)); if (!FindModulePath(mod, path, base)) return;
+    const size_t n = inlinesverb::Likely(path, rva, true).size();
+    if (n) fprintf(stderr, "note: about %zu other place(s) seem to have this function's body pasted in and will not reach the hook; `callers %s 0x%X` lists them\n", n, mod.c_str(), rva);
+}
 static int RunCallGraph(const std::string& verb, int argc, char** argv) {
-    std::string dll; std::vector<std::string> pos; bool json = false, up = false, hubs = false, directOnly = false;
+    std::string dll; std::vector<std::string> pos; bool json = false, up = false, hubs = false, directOnly = false, inlined = true;
     int depth = 3, maxNodes = 200, maxDepth = 12, listLimit = 200; bool listAll = false;
     for (int i = 2; i < argc; ++i) { std::string a = argv[i];
         if      (a == "--dll" && i + 1 < argc) dll = argv[++i];
@@ -9283,6 +8116,7 @@ static int RunCallGraph(const std::string& verb, int argc, char** argv) {
         else if (a == "--out" || a == "--down" || a == "out") up = false;
         else if (a == "--hubs") hubs = true;
         else if (a == "--direct") directOnly = true;
+        else if (a == "--no-inlined") inlined = false;
         else if (a == "--json") json = true;
         else if (a == "decompile") { /* bridge-era flag; the native tree does not inline bodies */ }
         else if (a.size() > 2 && a[0] == '-' && a[1] == '-') { /* ignore unknown flags */ }
@@ -9364,9 +8198,19 @@ static int RunCallGraph(const std::string& verb, int argc, char** argv) {
         bool callers = (verb == "callers");
         const auto& lst = callers ? G.In(fn) : G.Out(fn);
         const auto& ilst = callers ? G.IIn(fn) : G.IOut(fn);
+        // where the compiler or the linker (LTCG) pasted the body in instead of calling it: no edge in any call graph
+        std::vector<dc::InlineSite> pasted; if (inlined && !directOnly) pasted = inlinesverb::Likely(WideToUtf8(path), fn, callers);
+        const bool uncalled = callers && inlined && !directOnly && pasted.empty() && lst.empty() && ilst.empty();   // looks dead: was every call pasted in?
+        if (uncalled) pasted = inlinesverb::Likely(WideToUtf8(path), fn, true, false, true);
+        std::map<uint32_t, std::vector<const dc::InlineSite*>> grouped; for (auto& s : pasted) grouped[callers ? s.func : s.tmpl].push_back(&s);
+        std::vector<std::pair<uint32_t, std::vector<const dc::InlineSite*>>> byFn(grouped.begin(), grouped.end());   // strong matches first, then by address
+        std::stable_partition(byFn.begin(), byFn.end(), [](const auto& kv) { return std::any_of(kv.second.begin(), kv.second.end(), [](auto* s) { return s->conf() == 2; }); });
         if (json) { std::cout << "{\"module\":\"" << JsonEsc(modName) << "\",\"fn\":" << jrow(fn) << ",\"" << verb << "\":[";
             for (size_t i = 0; i < lst.size(); ++i) std::cout << (i ? "," : "") << jrow(lst[i]);
             if (ind) { std::cout << "],\"indirect\":["; for (size_t i = 0; i < ilst.size(); ++i) std::cout << (i ? "," : "") << ijson(ilst[i], callers); }
+            if (inlined && !directOnly) { std::cout << "],\"inlined\":["; size_t k = 0;
+                for (auto& kv : byFn) { std::string j = jrow(kv.first); j.pop_back(); int best = 0; std::string at; for (auto* s : kv.second) { best = std::max(best, s->conf()); char b[24]; snprintf(b, sizeof b, "\"0x%X\"", s->start); at += (at.empty() ? "" : ",") + std::string(b); }
+                    std::cout << (k++ ? "," : "") << j << ",\"conf\":" << (uncalled ? 1 : best) << ",\"at\":[" << at << "]}"; } }
             std::cout << "],\"edges\":\"" << (ind ? "direct call + tail jmp, and indirect (vtable/vcall/fn-ptr table/address-taken/data_ptr)" : "direct call + tail jmp (index)") << "\"}\n"; return 0; }
         if (ind) printf("// %s of %s  [%zu direct + %zu indirect edge(s) from the index; --direct for direct only]\n",
                         verb.c_str(), row(fn).c_str() + 2, lst.size(), ilst.size());
@@ -9381,6 +8225,17 @@ static int RunCallGraph(const std::string& verb, int argc, char** argv) {
             printf("// indirect (%zu): vtable slots, virtual calls, fn-ptr tables, address-taken, data pointers (data_ptr)\n", ilst.size());
             for (size_t i = 0; i < ilst.size() && i < cap; ++i) printf("%s\n", irow(ilst[i], callers).c_str());
             if (ilst.size() > cap) printf("// ... %zu more indirect (first %zu shown; --limit N, --all, or --json)\n", ilst.size() - cap, cap);
+        }
+        if (!pasted.empty()) {
+            const size_t sure = std::count_if(pasted.begin(), pasted.end(), [](const dc::InlineSite& s) { return s.conf() == 2; }), most = listAll ? byFn.size() : (size_t)(listLimit > 0 ? listLimit : 200);
+            if (!callers) printf("// likely inlined here (%zu function(s), %zu place(s), %zu of them strong matches): no call, the body was pasted in\n", byFn.size(), pasted.size(), sure);
+            else printf("// likely inlined (%zu function(s), %zu place(s), %zu of them strong matches): no call there, the body was pasted in; a hook or a patch of this function does not reach them\n", byFn.size(), pasted.size(), uncalled ? (size_t)0 : sure);
+            if (callers && uncalled) printf("//   nothing calls the function any more, so these rest on the likeness of the code alone\n");
+            size_t k = 0;
+            for (auto& kv : byFn) { if (k++ == most) break; std::string at; size_t n = 0; int best = 0;
+                for (auto* s : kv.second) { best = std::max(best, s->conf()); if (n++ < 4) { char b[24]; snprintf(b, sizeof b, " @0x%llX", (unsigned long long)(base + s->start)); at += b; } }
+                printf("%s   [inlined%s]%s%s\n", row(kv.first).c_str(), best == 2 && !uncalled ? "" : "?", at.c_str(), n > 4 ? (" +" + std::to_string(n - 4)).c_str() : ""); }
+            if (byFn.size() > most) printf("// ... %zu more inlined (first %zu shown; --limit N, --all, or --json)\n", byFn.size() - most, most);
         }
         return 0;
     }
@@ -10078,9 +8933,9 @@ static int RunBuildDiff(int argc, char** argv) {
 }
 
 #include "DevirtVerb.h"   // `devirt`: virtual-call resolution table (docs/release/DEVIRT.md)
-#include "InlinesVerb.h"   // `inlines`: inlined bodies (docs/DECOMPILER.md)
 #include "SigsVerb.h"   // `sigs`: library function signatures (docs/SIGS.md)
-#include "GoVerb.h"     // `go`: Go binaries -- names from the runtime's pclntab (docs/release/GO.md)
+#include "GoVerb.h"     // `go`: Go binaries -- names from the runtime's pclntab, types, interface tables (docs/release/GO.md)
+#include "RustVerb.h"   // `rust`: Rust binaries -- compiler, crates, panic locations (docs/release/RUST.md)
 #include "EmulateVerb.h"   // `emulate`: run one function's original bytes under Unicorn (dc/Sem.h)
 #include "SweepVerb.h"     // `probe`: automatic input exploration and fault discovery (dc/Sweep.h, docs/PROBE.md)
 #include "CommentsVerb.h"  // `comment` / `comments`: comments on any address
@@ -10226,7 +9081,6 @@ static bool SdkSelect(const std::string& mod, bool dropUnknown, std::string& res
 #include "triage/TriageVerb.h"   // `triage`: hashes, entropy, signature, packer id, overlay, anomalies
 #include "yarascan/YaraVerb.h"   // `yara`: scan with YARA rules (third_party/yara) and generate rules
 
-#ifdef REVERSEME_HAVE_NATIVE
 // Native replacements for the Windows build's Ghidra-bridge verbs
 // (xref/entry/xrefdata/exports/findstr/funcs/label). See NativeBridge.h.
 #include "NativeBridge.h"
@@ -10276,7 +9130,6 @@ int Query(rmsql::Db& db, uint64_t base, const std::string& query, bool json, boo
 #include "Locate3.h"         // locate <module> "<question>": a classifier-guided backtracking call-graph crawl (reuses ask's plumbing)
 #include "GlobalExplain.h"   // explain <data address>, fieldio --via <global>
 #include "instr/CliHook.h"   // instrument / trace: scripted live instrumentation (docs/INSTRUMENT.md)
-#endif
 
 // A name on several addresses (Names.h throws AmbiguousName): every match with its size,
 // where the name came from, and what the function does, so the caller can pick by address.
@@ -10631,6 +9484,7 @@ static int RunCliImpl(int argc, char** argv) {
     if (cmd == "ai") return aiverb::Run(argc, argv);
     if (cmd == "classifier") return clfverb::Run(argc, argv);
     if (cmd == "go" && argc >= 3) return goverb::Run(argc, argv);
+    if (cmd == "rust" && argc >= 3) return rustverb::Run(argc, argv);
     if (cmd == "live-server") { liveserver::SetDecompiler(LiveDecompile); liveserver::SetStore(LiveStoreLoad, LiveStoreSet); liveserver::SetSessions(LiveSessionLoad, LiveSessionSave); return liveserver::Run(argc, argv); }
     if ((cmd == "emulate" || cmd == "emu") && argc >= 3) return emuverb::Run(argc, argv);
     if ((cmd == "probe" || cmd == "sweep" || cmd == "explore") && argc >= 3) return probeverb::Run(argc, argv);
@@ -10681,7 +9535,6 @@ static int RunCliImpl(int argc, char** argv) {
     // no attach - pure offline name/string/call-graph lookup. See Symbols.cpp.
     if (cmd == "symbols" || cmd == "sym") return RunSymbols(argc, argv);
 
-#ifdef REVERSEME_HAVE_NATIVE
     if (cmd == "__prefetch") return RunPrefetchWorker(argc, argv);   // hidden background decompile worker
 #ifdef _WIN32
     // hidden: decompile-all's worker process on Windows (emit/EmitDecompile.cpp Spawn; no fork there)
@@ -10696,13 +9549,11 @@ static int RunCliImpl(int argc, char** argv) {
     if (cmd == "cachegc") return RunCacheGc(argc, argv);             // reclaim unreachable cache buckets
     if (cmd == "explain") return RunExplain(argc, argv);
     if (cmd == "digest")  return RunDigest(argc, argv);
-#ifdef REVERSEME_HAVE_NATIVE
     if (cmd == "types" && argc >= 3) return typescli::Run(argc, argv);
     if (cmd == "localname" && argc >= 3) return typescli::RunLocalName(argc, argv);
     if (cmd == "db" && argc >= 3)  return RunDb(argc, argv);
     if (cmd == "sql" && argc >= 3) return RunSql(argc, argv);
     if (cmd == "code") return RunCode(argc, argv);
-#endif
     if (cmd == "callargs" && argc >= 3) return RunCallArgs(argc, argv);
     if (cmd == "fingerprint" && argc >= 3) return RunFingerprint(argc, argv);
     if (cmd == "xdiff" && argc >= 3) return RunXDiff(argc, argv);   // cross-architecture builddiff (XMatch.h)   // cross-architecture IR features (dcbridge::Fingerprint)   // classify call-site argument values (CallArgs.h)
@@ -10710,9 +9561,7 @@ static int RunCliImpl(int argc, char** argv) {
     if ((cmd == "callers" || cmd == "callees" || cmd == "calltree" || cmd == "callpath") && argc >= 3) {
         int rc = RunCallGraph(cmd, argc, argv);        // native, from the index
         if (rc != -1) return rc;                       // -1: module not on disk -> Ghidra bridge below
-#if RM_NO_LIVE
         return 2;                                      // no bridge in this build; RunCallGraph printed why
-#endif
     }
     // The Windows build's Ghidra-bridge verbs, answered natively (NativeBridge.h). `--ghidra`
     // is accepted and ignored: there is no bridge to route to, and native is the default.
@@ -10832,7 +9681,7 @@ static int RunCliImpl(int argc, char** argv) {
     if (cmd == "todo") return emitall::RunTodoVerb(argc, argv);   // what to fix next in a rebuild folder
     if (cmd == "msvcbuild") return emitall::RunMsvcBuildVerb(argc, argv);
     if (cmd == "project") return emitall::RunProjectVerb(argc, argv);   // a Visual Studio solution for an MSVC emit tree (src/emit/EmitProject.cpp)
-    if (cmd == "bytecmp") {   // the native port of tools/emit/bytecmp.py (src/emit/EmitRecompile.cpp)
+    if (cmd == "bytecmp") {   // src/emit/EmitRecompile.cpp
         if (argc < 5) { std::cerr << "usage: reverseme bytecmp <module> <emit dir> <obj dir> [--rows rows.json]\n"; return rmhelp::UsageHint("bytecmp"); }
         std::string module = ResolveModuleName(TrimCopy(argv[2])), path; uint64_t base = 0;
         if (!FindModulePath(module, path, base)) { std::cerr << "[ERROR] couldn't find " << module << " on disk.\n"; return 2; }
@@ -10895,7 +9744,6 @@ static int RunCliImpl(int argc, char** argv) {
     if (cmd == "func" || cmd == "decomp" || cmd == "decompile" || cmd == "dec") {
         return rmhelp::UsageError("func");
     }
-#endif
 
 #if RM_LIVE
     // ---- LIVE verbs (Linux: ptrace, LiveLinux.cpp; Windows: DLL+pipe, win/LiveWin.cpp) ----
@@ -10914,7 +9762,7 @@ static int RunCliImpl(int argc, char** argv) {
     if (cmd == "resume"  && argc == 2) return live::Resume();
     if (cmd == "getlogs" && argc == 2) return live::GetLogs();
     if (cmd == "watch") { int ms = 500; if (argc >= 3 && atoi(argv[2]) > 0) ms = atoi(argv[2]); return live::Watch(ms); }
-    if (cmd == "hook"    && argc == 3) return live::Hook(argv[2]);
+    if (cmd == "hook"    && argc == 3) { const int rc = live::Hook(argv[2]); if (rc == 0) NoteInlinedCopies(argv[2]); return rc; }
     if (cmd == "unhook"  && argc == 3) return live::Unhook(argv[2]);
     if (cmd == "callnow" && argc == 3) return live::CallNow(argv[2]);
     if (cmd == "call"    && argc == 4) return live::Call(argv[2], argv[3]);
@@ -10958,244 +9806,6 @@ static int RunCliImpl(int argc, char** argv) {
     }
 #endif
 
-#if !RM_NO_LIVE
-    // ---- LIVE / Ghidra-bridge verb tail ----
-    // Everything from here to the final usage-error return is either a live-session verb
-    // (attach/detach/hook/.../watch, needing the injector + named pipe) or a
-    // Ghidra-bridge fallback (xref/entry/imports/exports/callees/findstr/funcs/
-    // calltree/callpath/label). None have a Linux target, so the whole tail is
-    // compiled out under RM_NO_LIVE. The native func/decompile/reach/etc. verbs
-    // were already dispatched above, inside REVERSEME_HAVE_NATIVE.
-    if (cmd == "attach" && argc == 3) {
-        DWORD pid = 0;
-        if (!Injector::Attach(argv[2], pid)) { std::cerr << "Attach failed\n"; ExitProcess(1); }
-        if (!Session::WritePid(pid)) { std::cerr << "Failed to write session file.\n"; ExitProcess(1); }
-        std::cout << "Attached to PID " << pid << "\n"; 
-        ExitProcess(0);
-    }
-
-    if (cmd == "detach") {
-        DWORD pid = 0;
-        if (!Session::ReadPid(pid)) { std::cerr << "Not attached.\n"; ExitProcess(1); }
-        if (!PipeClient::SendNoReply(Session::PipeName(pid), "DETACH\n")) {
-            std::cerr << "Detach failed.\n"; ExitProcess(1);
-        }
-        Session::Clear(); std::cout << "Detached\n"; 
-        ExitProcess(0);
-    }
-
-    // func / xref / entry: accept <module+offset>, <module> <addr1> <addr2> ..., or <module> <name1> <name2> ...
-    if ((cmd == "func" || cmd == "xref" || cmd == "entry") && argc >= 3) {
-        std::string modeUpper = cmd == "func" ? "FUNC" : cmd == "xref" ? "XREF" : "ENTRY";
-        // Collect positional tokens; tolerate func/ripxref-style flags (`--dll <path>`) even though this
-        // Ghidra path resolves on-disk itself — users copy the grammar across verbs. Drop them (with a note)
-        // instead of gluing them into a bogus "module+0xRVA.dll" program name.
-        std::vector<std::string> pos;
-        for (int i = 2; i < argc; ++i) { std::string a = TrimCopy(argv[i]);
-            if (a == "--dll" && i + 1 < argc) { std::cerr << "// note: " << cmd << " resolves the module on disk itself; ignoring --dll (use ripxref/xrefdata for a native xref).\n"; ++i; continue; }
-            if (a.size() > 2 && a[0] == '-' && a[1] == '-') continue;   // ignore other --flags
-            pos.push_back(a); }
-        if (pos.empty()) { std::cerr << "[ERROR] " << cmd << " needs <module>+<rva> or <module> <addr|name>...\n"; return 1; }
-        // Single module+offset token (possibly the only positional after flags were stripped).
-        if (pos.size() == 1 && pos[0].find('+') != std::string::npos) {
-            size_t plus = pos[0].find('+');
-            std::string moduleName = ResolveModuleName(TrimCopy(pos[0].substr(0, plus)));
-            std::string va = ResolveGhidraVA(moduleName, TrimCopy(pos[0].substr(plus + 1)));
-            return RunGhidraQuery(moduleName, va, modeUpper);
-        }
-
-        // <module> <addr1_or_name1> <addr2_or_name2> ...
-        std::string moduleName = ResolveModuleName(pos[0]);
-        int exitCode = 0;
-
-        for (size_t i = 1; i < pos.size(); i++) {
-            std::string arg = pos[i];
-            int res = 0;
-            if (IsAddress(arg)) {
-                res = RunGhidraQuery(moduleName, NormaliseHex(arg), modeUpper);
-            } else {
-                // name-based — bridge only
-                res = RunBridgeOnlyQuery(modeUpper + "NAME " + moduleName + " " + arg);
-            }
-            if (res != 0) exitCode = res;
-
-            // Add a newline separator between multiple queries if successful
-            if (i < pos.size() - 1 && res == 0) {
-                std::cout << "\n";
-            }
-        }
-        return exitCode;
-    }
-
-    // imports / exports
-    if (cmd == "imports" && argc >= 3) {
-        // Prefer the native IAT parser (slot RVAs + ordinal/name + optional xref
-        // count) whenever the module is on disk or an explicit --dll is given; the
-        // bridge form stays as the fallback for an in-project-only module.
-        std::string moduleName = ResolveModuleName(TrimCopy(argv[2]));
-        bool hasDll = false; for (int i = 3; i < argc; ++i) if (std::string(argv[i]) == "--dll") hasDll = true;
-        std::wstring pp; uint64_t pb = 0;
-        if (hasDll || FindModulePath(moduleName, pp, pb)) return RunImports(argc, argv);
-        return RunBridgeOnlyQuery("IMPORTS " + moduleName);
-    }
-    if (cmd == "exports" && argc >= 3) {
-        return RunBridgeOnlyQuery("EXPORTS " + ResolveModuleName(TrimCopy(argv[2])));
-    }
-
-    // xrefdata <module> <addr|name>
-    if (cmd == "xrefdata" && argc >= 4) {
-        std::string moduleName = ResolveModuleName(TrimCopy(argv[2]));
-        std::string arg        = TrimCopy(argv[3]);
-        if (IsAddress(arg)) arg = NormaliseHex(arg);
-        return RunBridgeOnlyQuery("XREFDATA " + moduleName + " " + arg);
-    }
-
-    // callees <module> <addr|name>
-    if (cmd == "callees" && argc >= 4) {
-        std::string moduleName = ResolveModuleName(TrimCopy(argv[2]));
-        std::string arg        = TrimCopy(argv[3]);
-        if (IsAddress(arg)) arg = NormaliseHex(arg);
-        return RunBridgeOnlyQuery("CALLEES " + moduleName + " " + arg);
-    }
-
-    // findstr <module> <pattern>  (pattern may contain spaces — join remaining args)
-    if (cmd == "findstr" && argc >= 4) {
-        std::string moduleName = ResolveModuleName(TrimCopy(argv[2]));
-        // Separate flags from the pattern FIRST. Previously `--dll <path>` was
-        // appended verbatim into the search text (pattern became "Unreal --dll
-        // C:/…"), so a real query against an out-of-project module silently found
-        // nothing. Flags are stripped here and never reach the pattern.
-        std::string dllOverride, pattern; int minLen = 3; long maxHits = 0;
-        for (int i = 3; i < argc; i++) {
-            std::string a = TrimCopy(argv[i]);
-            if (a == "--dll" && i + 1 < argc) { dllOverride = argv[++i]; continue; }
-            if (a == "--min" && i + 1 < argc) { minLen = atoi(argv[++i]); continue; }
-            if ((a == "--max" || a == "--limit") && i + 1 < argc) { maxHits = atol(argv[++i]); continue; }
-            if (!pattern.empty()) pattern += " ";
-            pattern += a;
-        }
-        // With an explicit --dll (or when the module isn't in the Ghidra project but
-        // IS on disk), answer from the native ASCII+UTF-16 scan instead of returning
-        // an empty bridge result that reads as "absent".
-        std::wstring probePath; uint64_t probeBase = 0;
-        bool onDisk = !dllOverride.empty() || FindModulePath(moduleName, probePath, probeBase);
-        if (!dllOverride.empty() || onDisk) {
-            if (minLen < 1) minLen = 1;
-            long n = RunStringsCore(argv[2], dllOverride, pattern, minLen,
-                                    /*ascii*/true, /*utf16*/true, /*code*/false, maxHits);
-            if (n >= 0) return 0;
-            // Could not load the PE — fall through to the bridge as a last resort.
-        }
-        return RunBridgeOnlyQuery("FINDSTR " + moduleName + " " + pattern);
-    }
-
-    // funcs <module> [pattern]
-    if (cmd == "funcs" && argc >= 3) {
-        std::string moduleName = ResolveModuleName(TrimCopy(argv[2]));
-        std::string pattern;
-        for (int i = 3; i < argc; i++) {
-            if (!pattern.empty()) pattern += " ";
-            pattern += TrimCopy(argv[i]);
-        }
-        std::string bridgeCmd = "FUNCS " + moduleName;
-        if (!pattern.empty()) bridgeCmd += " " + pattern;
-        return RunBridgeOnlyQuery(bridgeCmd);
-    }
-
-    // calltree <module> <addr|name> [depth] [in|out]
-    if (cmd == "calltree" && argc >= 4) {
-        std::string moduleName = ResolveModuleName(TrimCopy(argv[2]));
-        std::string target     = TrimCopy(argv[3]);
-        if (IsAddress(target)) target = NormaliseHex(target);
-
-        std::string bridgeCmd = "CALLTREE " + moduleName + " " + target;
-        for (int i = 4; i < argc; i++) {
-            bridgeCmd += " ";
-            bridgeCmd += argv[i];
-        }
-        return RunBridgeOnlyQuery(bridgeCmd);
-    }
-
-    // callpath <module> <from> <to> [decompile]
-    if (cmd == "callpath" && argc >= 5) {
-        std::string moduleName = ResolveModuleName(TrimCopy(argv[2]));
-        std::string fromTarget = TrimCopy(argv[3]);
-        std::string toTarget   = TrimCopy(argv[4]);
-
-        if (IsAddress(fromTarget)) fromTarget = NormaliseHex(fromTarget);
-        if (IsAddress(toTarget)) toTarget = NormaliseHex(toTarget);
-
-        std::string bridgeCmd = "CALLPATH " + moduleName + " " + fromTarget + " " + toTarget;
-        for (int i = 5; i < argc; i++) {
-            bridgeCmd += " ";
-            bridgeCmd += argv[i];
-        }
-        return RunBridgeOnlyQuery(bridgeCmd);
-    }
-
-    // label <module> <addr|name> <label>
-    if (cmd == "label" && argc >= 4) {
-        std::string labelName = TrimCopy(argv[argc - 1]);
-        std::string moduleName, target;
-        if (!ParseGhidraAddress(argc - 1, argv, 2, moduleName, target)) return 1;
-
-        // Mirror the label into the GUI's project file so the GUI's watcher shows it live.
-        WriteProjectLabel(moduleName, target, labelName);
-
-        // Try bridge first
-        std::string bridgeCmd = "LABEL " + moduleName + " " + target + " " + labelName;
-        std::string resp;
-        if (BridgeQuery(bridgeCmd, resp)) {
-            std::cout << resp << "\n";
-            return 0;
-        }
-        
-        // Fallback to bat
-        return RunGhidraHeadless(moduleName, "LABEL", target, labelName);
-    }
-
-    // All remaining commands require an active session
-    DWORD pid = 0; std::string pipe;
-    if (!RequireAttached(pid, pipe)) return 1;
-
-    if (cmd == "hook" && argc == 3)   return SendCmdExpectReply(pipe, "HOOK " + std::string(argv[2]) + "\n");
-    if (cmd == "unhook" && argc == 3) return SendCmdExpectReply(pipe, "UNHOOK " + std::string(argv[2]) + "\n");
-    if (cmd == "callnow" && argc == 3) return SendCmdExpectReply(pipe, "CALLNOW " + std::string(argv[2]) + "\n");
-    if (cmd == "call" && argc == 4)   return SendCmdExpectReply(pipe, "CALL " + std::string(argv[2]) + " " + std::string(argv[3]) + "\n");
-    if (cmd == "calljson") {
-        if (argc == 3) return SendCmdExpectReply(pipe, "CALLJSON  " + std::string(argv[2]) + "\n");
-        if (argc == 4) return SendCmdExpectReply(pipe, "CALLJSON " + std::string(argv[2]) + " " + std::string(argv[3]) + "\n");
-    }
-    if (cmd == "setmax" && argc == 3)  return SendCmdExpectReply(pipe, "SETMAX " + std::string(argv[2]) + "\n");
-    if (cmd == "read" && argc == 4)   return SendCmdExpectReply(pipe, "READ " + std::string(argv[2]) + " " + std::string(argv[3]) + "\n");
-    if (cmd == "write" && argc == 4)  return SendCmdExpectReply(pipe, "WRITE " + std::string(argv[2]) + " " + std::string(argv[3]) + "\n");
-    if (cmd == "deref" && argc == 4)   return SendCmdExpectReply(pipe, "DEREF " + std::string(argv[2]) + " " + std::string(argv[3]) + "\n");
-    if (cmd == "chain" && argc == 5)   return SendCmdExpectReply(pipe, "CHAIN " + std::string(argv[2]) + " " + std::string(argv[3]) + " " + std::string(argv[4]) + "\n");
-    if (cmd == "vtable" && argc == 4)  return SendCmdExpectReply(pipe, "VTABLE " + std::string(argv[2]) + " " + std::string(argv[3]) + "\n");
-
-    if (cmd == "bp" && argc >= 3) {
-        std::string line = "BP";
-        for (int i = 2; i < argc; i++) { line += " "; line += argv[i]; }
-        return SendCmdExpectReply(pipe, line + "\n");
-    }
-    if (cmd == "bpclear" && argc == 3) return SendCmdExpectReply(pipe, "BPCLEAR " + std::string(argv[2]) + "\n");
-    if (cmd == "resume")               return SendCmdExpectReply(pipe, "RESUME\n");
-    if (cmd == "status")               return SendCmdExpectReply(pipe, "STATUS\n");
-    if (cmd == "join" && argc == 6)    return SendCmdExpectReply(pipe, "SIMJOIN " + std::string(argv[2]) + " " + std::string(argv[3]) + " " + std::string(argv[4]) + " " + std::string(argv[5]) + "\n");
-
-    if (cmd == "getlogs") {
-        return DoGetLogs(pipe) ? 0 : 1;
-    }
-
-    if (cmd == "watch") {
-        int intervalMs = 500;
-        if (argc >= 3) {
-            int v = atoi(argv[2]);
-            if (v > 0) intervalMs = v;
-        }
-        return DoWatch(pipe, intervalMs);
-    }
-#else
     // Live-session + Ghidra-bridge verbs are dropped in this build. Give them an
     // explicit "not supported" rather than a bare usage dump so a script can tell
     // an unavailable feature from a typo.
@@ -11209,7 +9819,6 @@ static int RunCliImpl(int argc, char** argv) {
         for (int i = 0; kLiveVerbs[i]; ++i)
             if (cmd == kLiveVerbs[i]) { std::cerr << "not supported in this build\n"; return 2; }
     }
-#endif // !RM_NO_LIVE (live / bridge verb tail)
 
     // A known verb that fell through (too few arguments), or an unknown word.
     return rmhelp::IsKnownVerb(cmd.c_str()) ? rmhelp::UsageError(cmd.c_str()) : rmhelp::UnknownVerb(cmd.c_str());

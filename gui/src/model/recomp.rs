@@ -11,7 +11,7 @@
 //! (`emit --bytes`), or left out of the C. A behavecmp `"differs"` puts the function first in the review queue.
 //!
 //! Inputs, all inside one decompile / emit folder (docs/EMIT.md): `status.jsonl` (every decompiled function), `rows.json`
-//! (`tools/emit/bytecmp.py`, here or in `build/`), `bytes.json` + `externs.h` (kept as bytes / left out), `compile.jsonl` or
+//! (`reverseme bytecmp`, here or in `build/`), `bytes.json` + `externs.h` (kept as bytes / left out), `compile.jsonl` or
 //! `build/excluded.txt` (compile failures), `fn/<RVA>.c` (the C each grade is tied to), and `recompile_grades.json` (the grades).
 use super::diff::{eq_kind, EqKind, EquivSet};
 use serde_json::Value;
@@ -63,6 +63,10 @@ impl Auto {
             Auto::LeftOut => "Not emitted as C (assembly-only, a linker-made thunk, ...).",
             Auto::NotBuilt => "Decompiled, but no compiled object of it was compared.",
         }
+    }
+    /// Is there C of it to change? (not kept as bytes, nor left out)
+    pub fn has_c(self) -> bool {
+        !matches!(self, Auto::KeptBytes | Auto::LeftOut)
     }
     pub fn stable(self) -> bool {
         matches!(self, Auto::Exact | Auto::Regs | Auto::Behaves)
@@ -137,7 +141,7 @@ pub struct Row {
     /// Bytes of the recompiled function (0: none).
     pub new_size: u64,
     pub auto: Auto,
-    /// Instruction-sequence similarity 0..1 (`bytecmp.py` sim), when compiled.
+    /// Instruction-sequence similarity 0..1 (`bytecmp` sim), when compiled.
     pub sim: Option<f32>,
     /// Behaviour class from `equiv.py` (raw class), when loaded.
     pub eq: Option<Box<str>>,
@@ -147,7 +151,7 @@ pub struct Row {
     pub c_hash: String,
     /// Why it was left out / kept as bytes / failed, when known.
     pub why: String,
-    /// The published library source this function was built from, when it was found (`tools/libmatch`).
+    /// The published library source this function was built from, when it was found (`sdk match`).
     pub lib: Option<Box<LibSource>>,
 }
 
@@ -283,7 +287,7 @@ fn num(v: &Value) -> Option<u64> {
 pub fn find_rows(dir: &Path) -> Option<PathBuf> {
     let cands = [dir.join("rows.json"), dir.join("build").join("rows.json"), dir.join("lbuild").join("rows.json")];
     if let Some(p) = cands.iter().find(|p| p.is_file()) { return Some(p.clone()); }
-    // `bytecmp.py <tree> <objdir>` writes next to the object folder: a sibling build folder of the tree
+    // `bytecmp` writes next to the object folder: a sibling build folder of the tree
     let parent = dir.parent()?;
     for name in ["build", "lbuild"] {
         let p = parent.join(name).join("rows.json");
@@ -332,6 +336,7 @@ pub fn load(dir: &Path, rows_override: Option<&Path>, image_base: u64, names: &d
             let Some(va) = rest.split_whitespace().next().and_then(|w| u64::from_str_radix(w.trim_start_matches("0x"), 16).ok()) else { continue };
             let rva = va.wrapping_sub(image_base);
             let why = rest.split_once(" -- ").map(|(_, w)| w.trim_end_matches("*/").trim().to_string()).unwrap_or_default();
+            if why.contains(": part of the C of ") { rows.remove(&rva); continue; }   // no function of its own any more: its function's row covers it
             let r = rows.entry(rva).or_insert_with(|| mk(rva, names));
             r.auto = if why.contains("original machine code") || why.contains("bytes.S") { Auto::KeptBytes } else { Auto::LeftOut };
             r.why = why;
@@ -403,10 +408,10 @@ pub fn load(dir: &Path, rows_override: Option<&Path>, image_base: u64, names: &d
                 }
             }
             if no_regs {
-                notes.push("the registers-only check did not run (rows from an older bytecmp.py, or its Python has no capstone: `pip install capstone`, or set Python in Build settings to one that has it)".into());
+                notes.push("the registers-only check did not run (rows from an older version: run the comparison again)".into());
             }
         }
-        None => notes.push("no byte comparison (rows.json) found: compile the folder and run tools/emit/bytecmp.py, or choose rows.json".into()),
+        None => notes.push("no byte comparison (rows.json) found: compile the folder and run `reverseme bytecmp`, or choose rows.json".into()),
     }
     // the library source found for it: the same bytes from the code it was really built from
     for (rva, lib) in library_matches(dir, image_base) {

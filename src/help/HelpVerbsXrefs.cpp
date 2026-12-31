@@ -39,13 +39,14 @@ namespace rmhelp {
 void AddVerbsXrefs(std::vector<VerbDoc>& v) {
     v.push_back({"callers", "", "xrefs",
         "list the functions that call a function",
-        "reverseme callers <module> <fn> [--direct] [--limit N | --all] [--json]\n"
+        "reverseme callers <module> <fn> [--direct] [--no-inlined] [--limit N | --all] [--json]\n"
         "reverseme callers <module>+<rva> [options]\n",
         "ARM PE, linked ARM ELF and Mach-O support direct calls and known tail branches only.\n"
         "<module>   the binary's file name (mylib.dll); see `reverseme help modules`\n"
         "<fn>       the callee: a name, an RVA (0x45814), a VA (0x180045814) or sub_<VA>.\n"
         "           An address inside a function counts as that function.\n",
-        "--direct       only direct `call` and tail-`jmp` edges (no indirect edges)\n"
+        "--direct       only direct `call` and tail-`jmp` edges (no indirect edges, no inlined copies)\n"
+        "--no-inlined   leave out the likely inlined copies (they need a scan of the whole module, about 1 s the first time)\n"
         "--limit N      print at most N rows per list (default 200)\n"
         "--all          print every row\n"
         "--json         one JSON document with every row (never capped)\n"
@@ -67,9 +68,12 @@ void AddVerbsXrefs(std::vector<VerbDoc>& v) {
         "After `// indirect (N): ...` each row is a caller with its edge label in [..] and\n"
         "`@0x<VA>` = the call instruction, or a `[data: vtable]` row = the vtable holding it, or\n"
         "`<module>+0x<cell>  data_ptr: table ... [data_ptr; run read by ...]` = a pointer in data.\n"
+        "`// likely inlined (N function(s), ...)`: functions with no call, where the compiler or the linker (LTCG, LTO)\n"
+        "seems to have pasted the body in; [inlined] a strong match (listed first), [inlined?] a weaker one, @ = where. A guess from\n"
+        "the code (see `help inlines`), and not complete: a hook or a patch of the function does not reach these.\n"
         "`// ... N more (first M shown; --limit N, --all, or --json)` = rows not printed.\n"
         "--json: {module, fn:{rva,name,size,callers,hub}, callers:[{...}], indirect:[{...,kind,\n"
-        "site,aux,slot,label}], edges}. stderr: `// index: ... building it now` on first use.\n"
+        "site,aux,slot,label}], inlined:[{...,conf,at}], edges}. stderr: `// index: ... building it now` on first use.\n"
         "Exit: 0 ok, 1 the name/address did not resolve, 2 module or index unavailable.\n",
         "reverseme callers mylib.dll CreateWidget\n"
         "reverseme callers haloreach.dll Player_SetUnit\n"
@@ -163,6 +167,7 @@ void AddVerbsXrefs(std::vector<VerbDoc>& v) {
         "<module>   the binary's file name\n"
         "<fn>       the caller: a name, RVA, VA or sub_<VA>\n",
         "--direct       only direct `call` and tail-`jmp` targets\n"
+        "--no-inlined   leave out the likely inlined copies (they need a scan of the whole module, about 1 s the first time)\n"
         "--limit N      print at most N rows per list (default 200)\n"
         "--all          print every row\n"
         "--json         one JSON document (never capped)\n"

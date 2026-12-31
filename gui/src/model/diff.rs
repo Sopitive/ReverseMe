@@ -99,12 +99,12 @@ pub fn tier_label(kind: CorrKind, t: u8) -> &'static str {
         (_, b'S') => "strings: references a string no other function uses",
         (_, b'H') => "structure: same instruction-structure hash",
         (CorrKind::XMatch, b'P') => "propagated: the mutual best candidate among a matched pair's callers / callees",
+        (CorrKind::XDiff, b'P') => "aligned: in step in a matched pair's call sequence, sharing at least one feature (measured ~89% right)",
         (_, b'P') => "propagated along the call graph from matched neighbours",
         (_, b'C') => "callee tuple: calls the same matched functions",
         (_, b'T') => "thunk: a jump stub to a matched function",
         (_, b'K') => "constants: shares rare immediate constants",
         (CorrKind::XDiff, b'A') => "anchor: shares rare features -- strings, folded constants, switch case values, vtable slots (measured 96% right)",
-        (CorrKind::XDiff, b'P') => "aligned: in step in a matched pair's call sequence, sharing at least one feature (measured ~89% right)",
         _ => "matched",
     }
 }

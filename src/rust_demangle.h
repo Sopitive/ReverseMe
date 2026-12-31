@@ -120,7 +120,6 @@ struct V0 {
         for (uint64_t k = 0; k < n; k++) { depth++; added++; if (k) r += ", "; r += nameAt(depth - 1); }
         return r + "> ";
     }
-    void optLifetimes() { while (peek() == 'L') { i++; base62(); } }
 
     std::string ident() {                                               // ["u"] <dec> "_"? bytes   (u = punycode: left raw)
         bool puny = eat('u');

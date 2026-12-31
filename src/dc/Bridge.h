@@ -22,6 +22,7 @@ const char* EmitterBuildStamp();
 bool DecompileForCompare(const std::string& pePath, uint32_t rva, std::string& out);
 // `func --engine dc`: names from the name provider; ir = dump optimised IR instead of C.
 // `func --compilable`: C for a translation unit that prototypes every callee (see DecompileOptions::compilable).
+void SetInlineMarks(bool on);   // DecompileOptions::inlineMarks (decompile-all)
 void SetCompilable(bool on);
 // `func --gs-cookie`: keep the MSVC /GS stack-cookie set-up and __security_check_cookie check visible.
 void SetShowCookie(bool on);
@@ -32,7 +33,6 @@ void SetNameLocals(bool on);
 // functions the user typed and everything their typed pointers reach, then stores it. Returns the number of derived arguments
 // (-1: no user types). `report` is a one-line summary.
 int PropagateTypes(const std::string& pePath, const NameFn& fnName, const std::string& userDir, const std::string& sha256, bool force, std::string& report);
-void SetFlow(bool on);   // the printer uses the derived argument types
 // Statement lines end in ` /*@<ip>*/` (the instruction the statement came from) while on.
 void SetSiteMarks(bool on);
 bool Decompile(const std::string& pePath, uint32_t rva, bool ir, const NameFn& fnName, const NameFn& dataName,
@@ -57,6 +57,7 @@ bool ParamShapes(const std::string& pePath, uint32_t rva, std::vector<ParamShape
 // The C return type emit declares an import with when dc's prototype table knows it narrower than the register
 // ("int", "unsigned int", "short", "double", ...); empty: the usual `__int64` (ImportProtos.cpp).
 std::string ImportRetCType(const std::string& name);
+std::string ImportFloatParams(const std::string& name);
 // `func --check`: semantic differential check (machine code under Unicorn vs dc's IR).
 // verdict: 0 ok, 1 mismatch, 2 uncheckable, -1 error. report = one line + detail lines.
 int SemCheck(const std::string& pePath, uint32_t rva, int seeds, bool verbose, std::string& report);

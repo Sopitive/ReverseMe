@@ -108,7 +108,7 @@ static std::string PrimitiveCode(csh cs, cs_insn* ci, const dc::Image& im, uint3
 }
 
 void SelectPrimitives(const Ctx& c, const dc::Image& im, uint32_t entry, const std::string& userFile,
-                      std::map<uint32_t, std::string>& out, const std::map<uint32_t, std::string>& extraNames) {
+                      std::map<uint32_t, std::string>& out, const std::map<uint32_t, std::string>& extraNames, bool byName) {
     csh cs;
     if (cs_open(CS_ARCH_X86, CS_MODE_64, &cs) != CS_ERR_OK) return;
     cs_option(cs, CS_OPT_DETAIL, CS_OPT_ON);
@@ -144,7 +144,8 @@ void SelectPrimitives(const Ctx& c, const dc::Image& im, uint32_t entry, const s
     for (auto& f : c.functions) {
         std::string why;
         auto n = c.names.find(f.begin);
-        if (n != c.names.end() && PrimitiveName(n->second)) why = "name";
+        if (!byName) ;
+        else if (n != c.names.end() && PrimitiveName(n->second)) why = "name";
         else { auto x = extraNames.find(f.begin); if (x != extraNames.end() && PrimitiveName(x->second)) why = "name"; }
         if (why.empty() && startup.count(f.begin)) why = "startup";
         if (why.empty() && im.isExec(f.begin)) {

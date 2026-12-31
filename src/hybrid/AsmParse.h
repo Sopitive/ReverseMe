@@ -1,6 +1,6 @@
 #pragma once
 // hybrid/AsmParse.h -- parse clang -S output (AT&T, x86_64-pc-windows-msvc) into functions of basic
-// blocks plus the leftover (non-.text) data. A direct port of tools/hybrid/rmh/asmparse.py.
+// blocks plus the leftover (non-.text) data.
 //
 // Each `.seh_proc NAME .. .seh_endproc` region is one function; its body is split into basic blocks at
 // labels and after control-flow terminators. `.seh_*` directives are kept inline (build.py keys chunk

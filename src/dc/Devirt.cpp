@@ -327,7 +327,6 @@ ProfAcc g_prof;
 struct Tm { std::atomic<uint64_t>& a; std::chrono::steady_clock::time_point t = std::chrono::steady_clock::now();
     explicit Tm(std::atomic<uint64_t>& x) : a(x) {} ~Tm() { a += (uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t).count(); } };
 
-std::string MethodName(const ClassHier& H, int c, int slot) { return H.displayName(c) + "::vf" + std::to_string(slot); }
 const size_t kMaxCands = 16;
 
 // Class-hierarchy analysis of `[[obj]+8*slot]` where obj is the incoming `this` (pi 0) or another incoming parameter (pi 1..3):

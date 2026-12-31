@@ -1,6 +1,5 @@
 #pragma once
 // hybrid/Classify.h -- can this function be taken over at all? Every refusal carries a reason.
-// Port of tools/hybrid/rmh/classify.py.
 #include "Image.h"
 #include "Pdata.h"
 #include "Unit.h"

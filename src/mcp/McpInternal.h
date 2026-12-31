@@ -63,7 +63,6 @@ std::string CleanStderr(const std::string& err, size_t cap);
 
 // ---- verb classification (the `run` tool and the allow flags) -------------
 enum class Access { Read, Write, Live, Blocked };
-const char* AccessName(Access a);
 
 // Classifies a whole command line (argv[0] = verb). `why` names the reason for
 // anything that is not Read. Aliases are resolved through the help registry.
@@ -118,11 +117,9 @@ public:
     // Server-to-client notifications (notifications/message). stdio only.
     void SetNotifier(std::function<void(const Value&)> n) { notifier_ = std::move(n); }
 
-    void CancelAll();
     void WaitIdle();             // returns when no call is running
 
     const Options& options() const { return opt_; }
-    const std::string& negotiatedVersion() const { return version_; }
 
 private:
     struct Running { std::shared_ptr<std::atomic<bool>> cancel; };

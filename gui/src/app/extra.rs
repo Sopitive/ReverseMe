@@ -1,6 +1,5 @@
 //! State of the smaller tools: hex view, SQL console, call graph, SDK map.
 use super::slot::Slot;
-use crate::model::tables::Table;
 
 /// One slot of a function-pointer table (`table` verb), for the Hex view's "function table" mode.
 #[derive(Clone)]

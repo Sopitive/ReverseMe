@@ -1,0 +1,40 @@
+{
+ "name": "detours",
+ "title": "Detours",
+ "present": "\\.detour\\x00",
+ "try": [
+  "4.0.1"
+ ],
+ "url_template": "https://github.com/microsoft/Detours/archive/refs/tags/v{version}.tar.gz",
+ "versions": {},
+ "sources": [
+  "src/*.cpp"
+ ],
+ "exclude": [
+  "src/uimports.cpp",
+  "src/disolx86.cpp",
+  "src/disolx64.cpp",
+  "src/disolia64.cpp",
+  "src/disolarm.cpp",
+  "src/disolarm64.cpp"
+ ],
+ "includes": [
+  "src"
+ ],
+ "defines": [
+  "_CRT_SECURE_NO_WARNINGS",
+  "_CRT_NONSTDC_NO_WARNINGS",
+  "NDEBUG",
+  "WIN32_LEAN_AND_MEAN",
+  "_WIN32_WINNT=0x501",
+  "DETOURS_X64"
+ ],
+ "cflags": [
+  "/Gy",
+  "/EHsc"
+ ],
+ "link_libs": [
+  "libvcruntime.lib",
+  "kernel32.lib"
+ ]
+}

@@ -29,8 +29,7 @@ reverseme db mylib.dll --import-bytecmp D/obj/rows.json
 * `<module>` is the original binary, named as every verb names it (`reverseme help modules`); the
   function extents come from its own analysis.
 * `rows.json` is written next to `<obj dir>` (in `D/obj` above), or where `--rows` says.
-* Needs nothing beyond the binary (capstone is built in; the older `tools/emit/bytecmp.py`, which needed
-  Python with capstone and pefile, stays in the tree for reference). Use the same compiler flags for the whole run;
+* Needs nothing beyond the binary (capstone is built in). Use the same compiler flags for the whole run;
   the manifest's `opt` / `probe` / `eha` and a regions file (`reverseme docs emit`) tell you which
   functions need other flags (`/Ot`, `/Gs0`, `/EHa`).
 
@@ -38,7 +37,7 @@ reverseme db mylib.dll --import-bytecmp D/obj/rows.json
 the functions MSVC rejects and repeats until everything builds
 (`reverseme msvcbuild D W --flags "/O1 /Gy /Oi /fp:fast /GF /GS" [--lang c] [--link]`; objects in `W/obj`;
 `--cl` or `RM_MSVC_CL` names the `cl` or wrapper to run). Each file's `FILE_FLAGS` from the tree's Makefile
-are added by default (`--no-file-flags` leaves them out). It replaces `tools/msvc/build.py`.
+are added by default (`--no-file-flags` leaves them out).
 
 ### Which toolset
 

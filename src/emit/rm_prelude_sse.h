@@ -203,6 +203,20 @@ RM_INL __m128i __rm_pmovzxwd(__m128i a) { __rm_v8hu x = (__rm_v8hu)a; __rm_v4si 
 #define _mm_punpckldq(a, b) __rm_punpckldq(__RML(a), __RML(b))
 #define _mm_punpckhdq(a, b) __rm_punpckhdq(__RML(a), __RML(b))
 #define _mm_punpcklqdq(a, b) __rm_punpcklqdq(__RML(a), __RML(b))
+/* AVX loads and stores of the lanes a mask selects, on the 16-byte halves dc splits a ymm register into (written out: the tree is
+ * built without -mavx) */
+RM_INL __m128 __rm_maskload4(const void *p, __m128i m) { __rm_v4si k = (__rm_v4si)m, r = { 0, 0, 0, 0 }; for (int i = 0; i < 4; ++i) if (k[i] < 0) r[i] = ((const int *)p)[i]; return (__m128)r; }
+RM_INL __m128 __rm_maskload8(const void *p, __m128i m) { __rm_v4si k = (__rm_v4si)m, r = { 0, 0, 0, 0 }; for (int i = 0; i < 4; ++i) if (k[i | 1] < 0) r[i] = ((const int *)p)[i]; return (__m128)r; }
+RM_INL void __rm_maskstore4(void *p, __m128i m, __m128 v) { __rm_v4si k = (__rm_v4si)m, x = (__rm_v4si)v; for (int i = 0; i < 4; ++i) if (k[i] < 0) ((int *)p)[i] = x[i]; }
+RM_INL void __rm_maskstore8(void *p, __m128i m, __m128 v) { __rm_v4si k = (__rm_v4si)m, x = (__rm_v4si)v; for (int i = 0; i < 4; ++i) if (k[i | 1] < 0) ((int *)p)[i] = x[i]; }
+#define __rm_maskload_ps(p, m) __rm_maskload4((const void *)(p), __RML(m))
+#define __rm_maskload_epi32(p, m) __rm_maskload4((const void *)(p), __RML(m))
+#define __rm_maskload_pd(p, m) __rm_maskload8((const void *)(p), __RML(m))
+#define __rm_maskload_epi64(p, m) __rm_maskload8((const void *)(p), __RML(m))
+#define __rm_maskstore_ps(p, m, v) __rm_maskstore4((void *)(p), __RML(m), __RMV(v))
+#define __rm_maskstore_epi32(p, m, v) __rm_maskstore4((void *)(p), __RML(m), __RMV(v))
+#define __rm_maskstore_pd(p, m, v) __rm_maskstore8((void *)(p), __RML(m), __RMV(v))
+#define __rm_maskstore_epi64(p, m, v) __rm_maskstore8((void *)(p), __RML(m), __RMV(v))
 #define _mm_pshufd(a, i) __rm_pshufd(__RML(a), (int)(i))
 #define _mm_pshuflw(a, i) __rm_pshuflw(__RML(a), (int)(i))
 #define _mm_pshufhw(a, i) __rm_pshufhw(__RML(a), (int)(i))

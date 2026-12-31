@@ -2,7 +2,7 @@
 # tests/rebuild_link.sh [path/to/reverseme] [workdir]
 # The smallest meaningful rebuild (docs/EMIT.md "Linking the tree"): decompile-all + emit --link a small DLL, compile the
 # tree, link it into a DLL with lld-link, check statically that every relocated pointer of the original's data points at the
-# same symbol in the rebuilt data (tools/emit/relocverify.py), and load the rebuilt DLL in a throwaway host (tools/emit/loadhost.c)
+# same symbol in the rebuilt data (`relocverify`), and load the rebuilt DLL in a throwaway host (tools/emit/loadhost.c)
 # under wine: DllMain(DLL_PROCESS_ATTACH) with the CRT's static initialisers must succeed, every export must resolve, and
 # FreeLibrary (DLL_PROCESS_DETACH) must work. The original is loaded first as the control.
 #
@@ -55,7 +55,7 @@ R="$D/rebuilt/$MOD"
 ( cd "$D" && lld-link @link.rsp /libpath:"${MSVC_LIB:-$HOME/tools/msvc/14.29/lib/x64}" /out:rebuilt/$MOD /lldmap:rebuilt/$MOD.map > /dev/null 2>&1 ) && ok "lld map written" || fail "lld map"
 
 # static: relocated pointers, pointer-free bytes, sections (no execution)
-python3 -I "$ROOT/tools/emit/relocverify.py" "$DLL" "$D" "$R" "$D/rebuilt/$MOD.map" > "$W/verify.txt" 2>&1 \
+"$B" relocverify "$DLL" "$D" "$R" "$D/rebuilt/$MOD.map" > "$W/verify.txt" 2>&1 \
     && ok "relocverify: every relocated pointer resolves to the same symbol + offset, data bytes equal" || { head -12 "$W/verify.txt"; fail "relocverify"; }
 sed -n 1,3p "$W/verify.txt"
 

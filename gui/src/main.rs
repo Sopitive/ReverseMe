@@ -1,5 +1,5 @@
 //! ReverseMe GUI: a friendly front-end for the `reverseme` command line.
-use reverseme_gui::{app, appicon, headless, model, rm, settings, ui, util};
+use reverseme_gui::{app, appicon, headless, settings, ui};
 
 use app::core::Core;
 use std::sync::mpsc::{channel, Receiver};

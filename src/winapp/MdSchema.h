@@ -7,5 +7,4 @@ const char* MdSchemaOf(int table);               // column DSL: 1/2/4 fixed byte
 int MdCodedBits(int coded);
 int MdCodedTable(int coded, uint32_t tag);       // -1 when the tag names no table
 int MdCodedCount(int coded);
-const int8_t* MdCodedTables(int coded);
 }

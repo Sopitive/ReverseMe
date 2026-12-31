@@ -21,8 +21,6 @@ bool ComDb::open(const WinRoot& w, const std::string& sw, const std::string& sys
 Hive::Key ComDb::root(const std::string& view) const {
     return h_.find(view == "wow64" ? "Classes\\WOW6432Node" : "Classes");
 }
-size_t ComDb::classCount() const { return h_.subkeyCount(h_.find("Classes\\CLSID")); }
-size_t ComDb::interfaceCount() const { return h_.subkeyCount(h_.find("Classes\\Interface")); }
 
 void ComDb::fillServer(ComServer& s) const {
     std::string p = s.path; size_t q = p.find('"'); if (q == 0) { size_t e = p.find('"', 1); p = p.substr(1, e == std::string::npos ? std::string::npos : e - 1); }

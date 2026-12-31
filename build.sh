@@ -241,15 +241,18 @@ CXX_TUS=(
   # IR decompiler (src/dc, `--engine dc`)
   "$SRC/dc/Ir.cpp"
   "$SRC/dc/Lift.cpp"
+  "$SRC/dc/GoAbi.cpp"
   "$SRC/dc/Dom.cpp"
   "$SRC/dc/Slots.cpp"
   "$SRC/dc/Thread.cpp"
   "$SRC/dc/EhObjects.cpp"
+  "$SRC/dc/TryCatch.cpp"
   "$SRC/dc/Ssa.cpp"
   "$SRC/dc/Simplify.cpp"
   "$SRC/dc/Opt.cpp"
   "$SRC/dc/Calls.cpp"
   "$SRC/dc/ImportProtos.cpp"
+  "$SRC/dc/MangledProto.cpp"
   "$SRC/dc/PtrParams.cpp"
   "$SRC/dc/RetUse.cpp"
   "$SRC/dc/Inline.cpp"
@@ -305,6 +308,7 @@ CXX_TUS=(
   "$SRC/emit/EmitModel.cpp"
   "$SRC/emit/EmitGroups.cpp"
   "$SRC/emit/EmitWrite.cpp"
+  "$SRC/emit/EmitInlined.cpp"
   "$SRC/emit/EmitMsvc.cpp"
   "$SRC/emit/EmitManifest.cpp"
   "$SRC/emit/EmitData.cpp"
@@ -568,8 +572,8 @@ needs_build() {
   # src/sql (db / sql verbs): included by Cli.cpp only; help/* reads sql/Schema.h
   case "$src" in "$SRC"/Cli.cpp|"$SRC"/cls/*) for g in "$SRC"/cls/*.h; do [ "$g" -nt "$obj" ] && return 0; done;; esac
   case "$src" in "$SRC"/Cli.cpp) for g in "$SRC"/sql/*.h "$SRC"/sdk/*.h "$SRC"/rpc/*.h; do [ "$g" -nt "$obj" ] && return 0; done;; esac
-  # src/sdk/*.cpp (refbuild): its own RefBuild*.h plus the zip reader it borrows from src/winapp
-  case "$src" in "$SRC"/sdk/*.cpp) for g in "$SRC"/sdk/RefBuild*.h "$SRC"/winapp/AppxZip.h "$SRC"/winapp/Wa.h "$SRC"/compat/win/rm_win_extra.h; do [ "$g" -nt "$obj" ] && return 0; done;; esac
+  # src/sdk/*.cpp (refbuild, match): their own headers plus the zip reader it borrows from src/winapp
+  case "$src" in "$SRC"/sdk/*.cpp) for g in "$SRC"/sdk/RefBuild*.h "$SRC"/sdk/ByteRegex.h "$SRC"/sdk/CoffMatch.h "$SRC/rm_json.h" "$SRC"/winapp/AppxZip.h "$SRC"/winapp/Wa.h "$SRC"/compat/win/rm_win_extra.h; do [ "$g" -nt "$obj" ] && return 0; done;; esac
   case "$src" in "$SRC"/help/*) [ "$SRC/sql/Schema.h" -nt "$obj" ] && return 0;; esac
   # these include help/Help.h (the rest of src/help only rebuilds src/help)
   case "$src" in "$SRC"/Cli.cpp|"$SRC"/main.cpp|"$SRC"/Symbols.cpp|"$SRC"/types/Verb.cpp|"$SRC"/types/DbCli.cpp) [ "$SRC/help/Help.h" -nt "$obj" ] && return 0;; esac

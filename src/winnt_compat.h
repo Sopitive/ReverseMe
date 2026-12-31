@@ -3,13 +3,13 @@
 /* =============================================================================
  * winnt_compat.h — the winnt PE IMAGE_* structs/macros the ReverseMe sources
  * use as REAL C++ types (PeEditor.h / NativeDecompile.cpp), reconstructed for
- * the Linux build. platform_compat.h handoff item (G).
+ * the Linux build.
  *
  * All layouts are the on-disk PE layout. We force #pragma pack(push,1): every
  * member here is already naturally aligned at its PE offset, so pack(1) yields
  * the identical byte layout AND guarantees the compiler never inserts padding
- * (landmine #3). Fixed-width types come from platform_compat.h (landmine #1):
- * DWORD=uint32_t, WORD=uint16_t, ULONGLONG=uint64_t — never 'unsigned long'.
+ * Fixed-width types come from platform_compat.h: DWORD=uint32_t, WORD=uint16_t,
+ * ULONGLONG=uint64_t — never 'unsigned long'.
  * ===========================================================================*/
 #include "platform_compat.h"
 #include <cstdint>

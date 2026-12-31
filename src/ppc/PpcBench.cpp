@@ -82,7 +82,6 @@ int RunBench(const std::string& pePath, const std::string& mapPath, bool json, b
     Score sFound = Compare(found, truthFn, &fps, &fns);
     Score sPd = Compare(pd, truthFn, &pfps, &pfns);
     Score sAll = Compare(foundAll, truthAll, nullptr, nullptr);
-    Score fnMissLeaf;
     printf("// ppc bench  %s  (%.2fs)\n", pePath.c_str(), secs);
     printf("image: base 0x%X, %zu sections, %zu .pdata entries, entry 0x%X\n", (unsigned)im->base, im->secs.size(), im->pdata.size(), im->va(im->entry));
     printf("decoder: %llu text words: %llu valid (%.3f%%), %llu inline jump-table words (data), %llu zero padding, %llu in import thunks, %llu undecodable inside functions, %llu undecodable outside\n",

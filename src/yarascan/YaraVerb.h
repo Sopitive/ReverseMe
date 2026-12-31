@@ -196,8 +196,8 @@ inline int Score(const std::string& s, const std::set<std::string>& importNames)
         "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "0123456789", "constructor iterator'", "destructor iterator'", "`eh vector", "`vector ", "`managed vector", "`local static", "`dynamic ", "`anonymous namespace'", "`placement delete", "`string'", "`RTTI ", ".?AVtype_info@@", ".?AVexception@std", ".?AVbad_", "std::", "basic_string", "Copyright", "(null)", "invalid argument", "permission denied", "no such file", "resource unavailable", "operation not permitted", "SunMonTueWedThuFriSat", "JanFebMar" };
     if (importNames.count(s)) return -100;
     for (auto* c : kCommon) if (s.find(c) != std::string::npos) return -50;
-    int alpha = 0, digit = 0, other = 0, upperRun = 0, maxRun = 0; char prev = 0; int repeats = 0;
-    for (char c : s) { if (isalpha((unsigned char)c)) ++alpha; else if (isdigit((unsigned char)c)) ++digit; else ++other; if (c == prev) ++repeats; prev = c;
+    int alpha = 0, upperRun = 0, maxRun = 0; char prev = 0; int repeats = 0;
+    for (char c : s) { if (isalpha((unsigned char)c)) ++alpha; if (c == prev) ++repeats; prev = c;
         upperRun = isupper((unsigned char)c) ? upperRun + 1 : 0; maxRun = std::max(maxRun, upperRun); }
     if (alpha < (int)s.size() / 3 || repeats > (int)s.size() / 3) return -10;
     int sc = std::min<int>((int)s.size(), 40);

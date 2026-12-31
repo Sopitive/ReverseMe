@@ -1,0 +1,30 @@
+{
+ "name": "mbedtls",
+ "title": "Mbed TLS",
+ "profile": "mbedtls-wolfssl",
+ "detect": "[Mm]bed TLS ([23]\\.[0-9]+\\.[0-9]+)\\x00",
+ "url_template": [
+  "https://github.com/Mbed-TLS/mbedtls/archive/refs/tags/v{version}.tar.gz",
+  "https://github.com/Mbed-TLS/mbedtls/archive/refs/tags/mbedtls-{version}.tar.gz"
+ ],
+ "versions": {},
+ "sources": [
+  "library/*.c"
+ ],
+ "includes": [
+  "include",
+  "library"
+ ],
+ "defines": [
+  "_CRT_SECURE_NO_WARNINGS",
+  "_CRT_NONSTDC_NO_WARNINGS",
+  "NDEBUG"
+ ],
+ "cflags": [
+  "/Gy"
+ ],
+ "link_libs": [
+  "libvcruntime.lib",
+  "kernel32.lib"
+ ]
+}

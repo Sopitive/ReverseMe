@@ -266,7 +266,9 @@ void AddVerbsLive(std::vector<VerbDoc>& v) {
         "microseconds at best), so a hook on a function called thousands of times a second stalls\n"
         "the program. Over 5000 calls in one second the hook disarms itself: status lists it as\n"
         "DISARMED and getlogs says why. Hook a less frequent caller, add a condition\n"
-        "(`bp <addr> if rcx==<value>`), or use `instrument` for hot functions.\n",
+        "(`bp <addr> if rcx==<value>`), or use `instrument` for hot functions.\n"
+        "Where the compiler or the linker pasted the function into its callers there is no call to log: for\n"
+        "module.dll+0x<RVA> a note says how many such places are likely (`callers` lists them).\n",
         "OK when installed. Each call adds a Breakpoint Hit block to the log (`help bp`):\n"
         "RCX/RDX/R8/R9 are arguments 1-4; `<reg> -> <VA>` lines dump 64 bytes at arguments that\n"
         "look like pointers (often a struct or a string).\n",

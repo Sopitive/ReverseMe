@@ -541,7 +541,6 @@ inline bool Analyzer::decodeReachable() {
                            I.id == X86_INS_UD2 || I.id == X86_INS_INT3);
             bool isJmp  = (I.id == X86_INS_JMP);
             bool isCond = (I.id >= X86_INS_JAE && I.id <= X86_INS_JS && I.id != X86_INS_JMP);
-            bool isCall = (I.id == X86_INS_CALL);
 
             auto push = [&](uint32_t t) {
                 if (t < fnStart || t >= hardEnd) return;

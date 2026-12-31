@@ -62,7 +62,7 @@ void WorkerLoop(const std::string& pe, const std::string& fnDir, int in, int out
     signal(SIGPIPE, SIG_IGN);
 #endif
     // one translation unit prototypes every callee: pointer arguments get (__int64) (DECOMPILER.md)
-    dcbridge::SetCompilable(!getenv("REVERSEME_EMIT_READABLE"));
+    dcbridge::SetCompilable(!getenv("REVERSEME_EMIT_READABLE")); dcbridge::SetInlineMarks(true);
     dcbridge::NameFn none = [](uint32_t) { return std::string(); };   // auto names; non-null keeps record comments
     dc::Decompiler* d = nullptr;
     size_t warmed = 0;
@@ -299,7 +299,7 @@ int DecompileAll(const Ctx& c, int argc, char** argv) {
     if (dcbridge::Types()) {   // `--types`: the printer names struct types; emit includes this from externs.h
         std::ofstream th(o.out + "/types.h", std::ios::binary); th << dcbridge::Types()->header(false);
     }
-    if (todo.empty()) return 0;
+    if (todo.empty() && !o.resume) return 0;
 
     double t0 = Now();
     // The "is the result read" scan (dc/RetUse.cpp) covers the whole module: do it once here, before the workers fork.
@@ -307,8 +307,8 @@ int DecompileAll(const Ctx& c, int argc, char** argv) {
         std::string pe; dcbridge::SetCompilable(!getenv("REVERSEME_EMIT_READABLE"));
         if (dc::Decompiler* d = dc::ForPath(c.pe, pe)) dc::PrimeReturnUse(d->image());
     }
-    // Readable trees carry the inlined-body comments (dc/Inline.cpp): one module scan here, shared by the forked workers.
-    if (getenv("REVERSEME_EMIT_READABLE")) { std::string pe; if (dc::Decompiler* d = dc::ForPath(c.pe, pe)) d->primeInlines(); }
+    // Both kinds of tree show inlined bodies (dc/Inline.cpp; compilable ones through marks, EmitInlined.h): one module scan here, shared by the forked workers.
+    { std::string pe; if (dc::Decompiler* d = dc::ForPath(c.pe, pe)) d->primeInlines(); }
     // Phase 1: warm the summary cache. First across forked workers a call-graph level at a time (dc/WarmPlan.cpp; every worker is
     // isolated: one that crashes or hangs costs only its share), then the pass below settles what is left, one function at a time.
     if (o.warm && todo.size() >= 2000) {
@@ -335,14 +335,49 @@ int DecompileAll(const Ctx& c, int argc, char** argv) {
     FILE* st = fopen(statusPath.c_str(), o.resume ? "ab" : "wb");
     if (!st) { fprintf(stderr, "[ERROR] cannot write %s\n", statusPath.c_str()); return 2; }
     std::map<std::string, size_t> counts;
-    bool pooled = RunPool(c.pe, fnDir, todo, o.jobs, o.timeout, [&](const std::vector<std::string>& f) {
+    std::vector<uint32_t> fresh;   // decompiled in this round
+    auto record = [&](const std::vector<std::string>& f) {
         if (f.size() < 7) return;
         uint32_t rva = (uint32_t)strtoul(f[0].c_str(), nullptr, 16);
         fprintf(st, "{\"rva\":\"0x%X\",\"status\":\"%s\",\"ms\":%s,\"bugs\":%s,\"asm\":%s,\"bytes\":%s,\"err\":%s}\n",
                 rva, f[1].c_str(), f[2].c_str(), f[3].c_str(), f[4].c_str(), f[5].c_str(), JsonStr(f[6]).c_str());
         fflush(st);
         ++counts[f[1]];
-    }, "decompile");
+        if (f[1] == "ok") fresh.push_back(rva);
+    };
+    bool pooled = todo.empty() || RunPool(c.pe, fnDir, todo, o.jobs, o.timeout, record, "decompile");
+    fresh.insert(fresh.end(), skip.begin(), skip.end());
+    // A whole-module run also takes what the C refers to and no function list has: small functions without unwind data that only
+    // a jump or a table reaches. Each round can name more.
+    std::set<uint32_t> known(fns.begin(), fns.end());
+    size_t extra = 0;
+    const dc::Image* im = nullptr;
+    if (pooled && o.list.empty() && o.excludeList.empty() && o.sample <= 1 && !o.lo && o.hi == 0xFFFFFFFFu) { std::string pe; if (dc::Decompiler* d = dc::ForPath(c.pe, pe)) im = &d->image(); }
+    while (im && pooled && !fresh.empty()) {
+        std::set<uint32_t> named;
+        for (uint32_t r : fresh) {
+            char p[32]; snprintf(p, sizeof p, "/%08X.c", r);
+            std::ifstream in(fnDir + p, std::ios::binary); std::string s((std::istreambuf_iterator<char>(in)), {});
+            for (size_t q = s.find("sub_"); q != std::string::npos; q = s.find("sub_", q + 4)) {
+                if (q && (isalnum((unsigned char)s[q - 1]) || s[q - 1] == '_')) continue;
+                char* end; uint64_t va = strtoull(s.c_str() + q + 4, &end, 16);
+                if (end - (s.c_str() + q + 4) >= 6 && !isalnum((unsigned char)*end) && *end != '_' && va >= c.base && va - c.base < 0xFFFFFFFFull) named.insert((uint32_t)(va - c.base));
+            }
+        }
+        std::deque<Job> more;
+        for (uint32_t r : named) {
+            if (known.count(r) || r < 0x1000 || !im->isExec(r) || im->iat.count(r)) continue;
+            auto pd = im->pdataAt(r); if (pd) continue;   // inside a listed function (or one itself)
+            auto f = std::upper_bound(c.functions.begin(), c.functions.end(), r, [](uint32_t v, const auto& x) { return v < x.begin; });
+            // (a function without unwind data is listed up to the next one that has some: an aligned start after int3 is another)
+            const bool padded = (r & 15) == 0 && im->u8(r - 1) == 0xCC && im->u8(r - 2) == 0xCC;
+            if (!padded && f != c.functions.begin() && r < std::prev(f)->end) continue;
+            known.insert(r); more.push_back({ OP_DECOMPILE, r });
+        }
+        fresh.clear(); extra += more.size();
+        if (!more.empty()) pooled = RunPool(c.pe, fnDir, more, o.jobs, o.timeout, record, "decompile");
+    }
+    if (extra) fprintf(stderr, "[decompile-all] %zu more functions the C refers to\n", extra);
     fclose(st);
     if (!pooled) return 2;
     double tAll = Now() - t0;

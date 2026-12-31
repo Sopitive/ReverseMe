@@ -38,7 +38,6 @@ Value StructJson(const StructRec& s, const std::string& cname, Mapper& mp, const
         }
         Mapped t = mp.map(m.type);
         std::vector<uint32_t> dims = m.dims.empty() ? t.dims : m.dims;
-        uint32_t cnt = 1; for (auto d : dims) cnt *= d ? d : 1;
         bool zeroDim = false; for (auto d : dims) zeroDim |= d == 0;
         bool ok = t.ok && !t.isVoid && !bad.count((int)i) && !zeroDim;
         if (ok && t.structRef && t.ptr == 0 && !defined.count(t.structName)) { ok = false; }

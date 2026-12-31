@@ -1,7 +1,7 @@
 #pragma once
 // hybrid/Build.h -- turn planned units into an actual patched PE: relink every chunk at its final address,
 // rebuild UNWIND_INFO / the exception directory, patch the original bytes, append the new sections.
-// Port of tools/hybrid/rmh/build.py apply_units(). SENSITIVE (produces the modified image).
+// SENSITIVE (produces the modified image).
 #include "Coff.h"
 #include "EmitAsm.h"
 #include "Link.h"

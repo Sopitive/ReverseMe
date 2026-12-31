@@ -48,7 +48,6 @@ struct Xex {
   uint32_t windowSize = 0, firstBlockSize = 0;
   uint32_t fileSize = 0;
   mutable std::string warning;   // set by ExtractImage (e.g. truncated payload)
-  uint32_t optFlag(uint32_t key) const;
   const OptHeader* Find(uint32_t key) const;
 };
 

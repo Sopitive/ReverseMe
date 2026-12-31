@@ -54,7 +54,6 @@ private:
     bool tick() { if (++steps_ > 400000) bad_ = true; return !bad_; }
     char peek(size_t k = 0) const { return i_ + k < s_.size() ? s_[i_ + k] : '\0'; }
     bool eat(char c) { if (peek() == c) { ++i_; return true; } return false; }
-    bool eatS(const char* t) { size_t n = strlen(t); if (s_.compare(i_, n, t) == 0) { i_ += n; return true; } return false; }
 
     // ---- numbers ---------------------------------------------------------------
     // 0-9 => 1-10;  A-P hex digits terminated by '@';  '?' prefix = negative;  "A@" = 0

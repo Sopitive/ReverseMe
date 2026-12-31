@@ -1,7 +1,6 @@
 //! Libraries tab behaviour: loading members, proposing names (`sdk names`), accepting / rejecting them, one undo step per batch.
 use super::core::*;
 use super::lib_state::*;
-use super::slot::Slot;
 use crate::model::libs::*;
 use crate::util::hex;
 use std::sync::Arc;

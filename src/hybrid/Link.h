@@ -1,6 +1,6 @@
 #pragma once
 // hybrid/Link.h -- apply an object's relocations to bytes that will live at known RVAs (a one-purpose
-// linker). Port of tools/hybrid/rmh/link.py.
+// linker).
 #include "Coff.h"
 #include "Symbols.h"
 #include <cstdint>

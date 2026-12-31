@@ -3,7 +3,7 @@
 //
 // Included INTO Cli.cpp (uses its static helpers FindModulePath, ResolveModuleName, JsonEsc).
 //
-//   reverseme inlines <module> [<function-rva>] [--of <template-rva>] [--min N] [--clones] [--all] [--json]
+//   reverseme inlines <module> [<function>] [--of <function>] [--min N] [--clones] [--all] [--json]
 #include "dc/Bridge.h"
 #include "help/Help.h"
 
@@ -16,6 +16,18 @@ inline std::string Nm(const rmnames::Provider& P, uint32_t rva) {
     if (e && !e->name.empty()) return e->name;
     char b[32]; snprintf(b, sizeof b, "sub_%llX", (unsigned long long)(P.base + rva));
     return b;
+}
+
+// The inlined copies of `fn` (of: true) or inside it, conf 1 and 2, by address. uncalled: `fn` has no caller left, so the rule that a template
+// needs one is dropped (tools/inlines: 67-81% of those are right, as with the rule). Empty for what the scan does not read (PowerPC, ARM).
+inline std::vector<dc::InlineSite> Likely(const std::string& path, uint32_t fn, bool of, bool every = false, bool uncalled = false) {
+    std::vector<dc::InlineSite> out; NativeAnalyze::Report rep; std::string e; if (!NativeAnalyze::Analyze(path, rep, e)) return out;
+    std::vector<std::pair<uint32_t, uint32_t>> fns; for (auto& f : rep.functions) fns.push_back({ (uint32_t)f.beginRva, (uint32_t)f.endRva });
+    std::sort(fns.begin(), fns.end()); fns.erase(std::unique(fns.begin(), fns.end()), fns.end());
+    dc::InlineOptions o; o.needCallers = !uncalled; dc::InlineScan S; if (!dcbridge::ScanInlines(path, fns, o, S, e)) return out;
+    for (auto& s : S.sites) if (s.kind != 'c' && s.conf() >= 1 && (every || (of ? s.tmpl : s.func) == fn)) out.push_back(s);
+    std::sort(out.begin(), out.end(), [](const dc::InlineSite& a, const dc::InlineSite& b) { return a.start < b.start; });
+    return out;
 }
 
 inline int Run(int argc, char** argv) {
@@ -47,8 +59,8 @@ inline int Run(int argc, char** argv) {
     if (!dcbridge::ScanInlines(path, fns, o, S, e)) { std::cerr << "[ERROR] " << e << "\n"; return 3; }
     const rmnames::Provider& P = rmnames::For(module, path, base);
     uint32_t onlyFn = 0, onlyOf = 0; bool haveFn = false, haveOf = false;
-    if (pos.size() >= 2) { onlyFn = (uint32_t)strtoul(pos[1].c_str(), nullptr, 16); haveFn = true; }
-    if (!of.empty()) { onlyOf = (uint32_t)strtoul(of.c_str(), nullptr, 16); haveOf = true; }
+    if (pos.size() >= 2) { if (!ResolveFnArg(module, path, base, pos[1], onlyFn)) return 1; haveFn = true; }
+    if (!of.empty()) { if (!ResolveFnArg(module, path, base, of, onlyOf)) return 1; haveOf = true; }
     std::vector<const dc::InlineSite*> out;
     for (auto& s : S.sites) {
         if (haveFn && s.func != onlyFn) continue;

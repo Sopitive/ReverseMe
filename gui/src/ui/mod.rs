@@ -47,7 +47,6 @@ pub mod settings_win;
 pub mod shortcuts;
 pub mod side;
 pub mod sql;
-pub mod sync;
 pub mod tables;
 pub mod theme;
 pub mod welcome;

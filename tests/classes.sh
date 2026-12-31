@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # tests/classes.sh [path/to/reverseme] -- the class association layer (`class`, `classes --members`, src/cls, docs/release/CLASSES.md)
 # on tests/classes_target/cls.cpp, built with MSVC /GR (RTTI) and /GR- (none); the PDB gives the ground truth.
-#   1. the RTTI view of `class` / `classes` is untouched; no class line in `func` until you (or --apply) put one in the store
+#   1. the RTTI view of `class` / `classes` is untouched; `func` shows the inferred class, `--no-class` hides it
 #   2. RTTI classes: constructors, destructors, deleting destructors, virtual slots (override / new), thunks, methods, bases
 #   3. a build WITHOUT RTTI: classes found by their constructors, with the base-constructor chain
 #   4. precision / recall against the PDB names (`class infer --eval`), and the hold-out form
@@ -60,7 +60,7 @@ F_B=$(rv cls '?f@Base@@UEAAHXZ'); F_D=$(rv cls '?f@Derived@@UEAAHXZ'); G_B=$(rv 
 GET_B=$(rv cls '?get@Base@@QEAAHXZ'); HELP_B=$(rv cls '?helper@Base@@QEAAHH@Z'); STEP2_D=$(rv cls '?step2@Derived@@QEAAHXZ'); INIT_P=$(rv cls '?init@Plain@@QEAAXH@Z'); SUM_P=$(rv cls '?sum@Plain@@QEAAHXZ')
 [ -n "$CTOR_D" ] && [ -n "$STEP2_D" ] || { echo "SKIP  the PDB truth lacks the expected symbols"; exit 0; }
 
-# ---- 1. the RTTI view is untouched; no class line in `func` before anything is stored ------------------------------
+# ---- 1. the RTTI view is untouched; the inferred class line of `func` ------------------------------
 "$B" class $M Derived > "$W/rtti1.txt" 2> /dev/null; "$B" classes $M > "$W/rtti2.txt" 2> /dev/null
 head -1 "$W/rtti1.txt" | grep -q '^struct Derived : Base' && grep -q 'vtable 0x' "$W/rtti1.txt" && grep -q 'marks: inherited' "$W/rtti1.txt" && ok "class <m> <C>: the original RTTI view" || fail "class <m> <C> RTTI view changed: $(head -2 "$W/rtti1.txt")"
 grep -q '^  struct Derived ' "$W/rtti2.txt" && grep -q 'RTTI class(es)' "$W/rtti2.txt" && ok "classes <m>: the original RTTI list" || fail "classes <m> list changed"
@@ -70,8 +70,9 @@ if [ -n "${RM_BASE_BIN:-}" ] && [ -x "${RM_BASE_BIN:-}" ]; then
     cmp -s "$W/n.out" "$W/b.out" && ok "byte-identical to the previous build: $a" || fail "output differs from the previous build: $a"
   done
 fi
-"$B" func $M $CTOR_D > "$W/f0.txt" 2> /dev/null
-grep -q '^// class ' "$W/f0.txt" && fail "func printed a class line with an empty store" || ok "func: no class line until a class is stored"
+"$B" func $M $CTOR_D > "$W/f0.txt" 2> /dev/null; "$B" func $M $CTOR_D --no-class > "$W/f0n.txt" 2> /dev/null
+grep -q '^// class Derived : Base  (ctor)' "$W/f0.txt" && ok "func: the inferred class line" || fail "func printed no class line for a constructor"
+grep -q '^// class ' "$W/f0n.txt" && fail "--no-class printed a class line" || ok "func --no-class: none"
 
 # ---- 2. RTTI classes -----------------------------------------------------------------------------------------------
 "$B" classes $M --members --json > "$W/classes.json" 2> "$W/err.txt" || fail "classes --members failed: $(tail -2 "$W/err.txt")"

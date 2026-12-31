@@ -1,0 +1,66 @@
+{
+ "name": "openal-soft",
+ "title": "OpenAL Soft",
+ "profile": "openal-sdl",
+ "detect": "1\\.1 ALSOFT (1\\.[0-9]+\\.[0-9]+)",
+ "url_template": [
+  "https://github.com/kcat/openal-soft/archive/refs/tags/{version}.tar.gz",
+  "https://github.com/kcat/openal-soft/archive/refs/tags/openal-soft-{version}.tar.gz"
+ ],
+ "versions": {},
+ "prep": [
+  {
+   "op": "write",
+   "path": "config.h",
+   "content": "#define HAVE_SSE 1\n#define ALSOFT_EAX 0\n#define FORCE_ALIGN\n#define HAVE_MALLOC_H 1\n#define HAVE_INTRIN_H 1\n"
+  },
+  {
+   "op": "write",
+   "path": "version.h",
+   "content": "#define ALSOFT_VERSION \"{version}\"\n#define ALSOFT_VERSION_NUM 1,21,1,0\n#define ALSOFT_GIT_COMMIT_HASH \"\"\n#define ALSOFT_GIT_BRANCH \"\"\n"
+  }
+ ],
+ "sources": [
+  "Alc/*.c",
+  "Alc/*/*.c",
+  "OpenAL32/*.c",
+  "common/*.c",
+  "al/*.cpp",
+  "al/effects/*.cpp",
+  "alc/*.cpp",
+  "alc/effects/*.cpp",
+  "common/*.cpp",
+  "core/*.cpp",
+  "core/filters/*.cpp",
+  "core/mixer/mixer_c.cpp"
+ ],
+ "includes": [
+  ".",
+  "include",
+  "common",
+  "alc",
+  "core",
+  "hrtf",
+  "Alc",
+  "OpenAL32/Include"
+ ],
+ "defines": [
+  "_CRT_SECURE_NO_WARNINGS",
+  "_CRT_NONSTDC_NO_WARNINGS",
+  "NDEBUG",
+  "AL_ALEXT_PROTOTYPES",
+  "AL_BUILD_LIBRARY",
+  "AL_LIBTYPE_STATIC",
+  "NOMINMAX",
+  "RESTRICT=__restrict"
+ ],
+ "cflags": [
+  "/Gy",
+  "/EHsc",
+  "/std:c++17"
+ ],
+ "link_libs": [
+  "libvcruntime.lib",
+  "kernel32.lib"
+ ]
+}

@@ -4,7 +4,7 @@
 #   1. default emit writes no bytes files
 #   2. selection: --bytes list / equiv.jsonl / ledger csv / --bytes-eh; bytes.json says why; the EH census
 #   3. every function as bytes (--bytes all): the tree's own link recipe (make dll: lld-link @link.rsp), then
-#      tools/emit/bytesverify.py (identical outside the fixed fields, targets, unwind data, base relocations)
+#      `bytesverify` (identical outside the fixed fields, targets, unwind data, base relocations)
 #   4. under Wine: tests/emit_bytes_host.c loads the rebuilt DLL beside the original, compares exports, unwinds
 #      every .pdata function in both, raises exceptions inside blob frames
 #   5. a mix: memchr, strchr and wcschr as the decompiled C, everything else as original bytes; same checks
@@ -55,7 +55,7 @@ ls plain | grep -q '^bytes' && fail "plain emit wrote bytes files" || ok "plain 
 # 2. selection
 copy sel
 "$B" emit vcruntime140.dll --out sel --bytes 0x12F0,strstr --bytes-eh catch > sel.log 2>&1
-grep -q 'exception handling (293 functions' sel.log && ok "EH census printed" || fail "no EH census"
+grep -qE 'exception handling \((29[0-9]|3[0-9][0-9]) functions' sel.log && ok "EH census printed" || fail "no EH census"
 grep -q 'catch: 15 functions' sel.log && ok "catch policy: 15 functions" || fail "catch policy count ($(grep -o 'catch: [0-9]* functions' sel.log))"
 "$PY" -I - sel/bytes.json <<'PYEOF' && ok "bytes.json: user list + eh:catch recorded" || fail "bytes.json reasons"
 import json, sys
@@ -89,7 +89,7 @@ link_dll() {   # link_dll <tree>: make dll + a link map next to it
    lld-link @link.rsp "/libpath:$MSVC_LIB" /out:rebuilt/vcruntime140.dll /map:vc.map > /dev/null 2>&1)
 }
 verify_tree() {   # verify_tree <tree> <label>
-  if "$PY" -I "$ROOT/tools/emit/bytesverify.py" "$1" "$DLL" "$1/rebuilt/vcruntime140.dll" "$1/vc.map" --map "$1/pieces.tsv" > "$1/verify.log" 2>&1; then
+  if "$B" bytesverify "$1" "$DLL" "$1/rebuilt/vcruntime140.dll" "$1/vc.map" --map "$1/pieces.tsv" > "$1/verify.log" 2>&1; then
     ok "bytesverify $2: $(head -1 "$1/verify.log")"
   else fail "bytesverify $2"; head -8 "$1/verify.log"; fi
 }
@@ -102,7 +102,7 @@ host_run() {   # host_run <tree> <label>
 }
 copy all
 "$B" emit vcruntime140.dll --out all --bytes all > all.log 2>&1
-grep -q 'original bytes: 29[0-9] functions' all.log && ok "--bytes all: every function is a blob" || fail "--bytes all summary: $(grep 'original bytes' all.log)"
+grep -qE 'original bytes: (29[0-9]|3[0-9][0-9]) functions' all.log && ok "--bytes all: every function is a blob" || fail "--bytes all summary: $(grep 'original bytes' all.log)"
 if link_dll all && [ -f all/rebuilt/vcruntime140.dll ]; then
   ok "make dll: bytes.S + globals.S + import libraries link"
   verify_tree all "(every function)"

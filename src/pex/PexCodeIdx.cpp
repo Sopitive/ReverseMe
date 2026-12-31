@@ -10,16 +10,6 @@ static uint32_t Rd32(const std::vector<uint8_t>& v, size_t o) { uint32_t x = 0; 
 uint32_t CodeIdx::U32(uint32_t rva) const { return Rd32(im->img, rva); }
 uint64_t CodeIdx::U64(uint32_t rva) const { return (uint64_t)U32(rva) | (uint64_t)U32(rva + 4) << 32; }
 
-std::string CodeIdx::CStr(uint32_t rva, size_t max) const {
-    std::string s;
-    for (size_t i = 0; i < max && im->In(rva + (uint32_t)i, 1); ++i) {
-        uint8_t c = im->img[rva + i]; if (!c) return s;
-        if (c < 0x20 || c > 0x7E) return "";
-        s += (char)c;
-    }
-    return "";
-}
-
 std::string CodeIdx::WStr(uint32_t rva, size_t maxChars) const {
     std::string s;
     for (size_t i = 0; i < maxChars && im->In(rva + (uint32_t)i * 2, 2); ++i) {

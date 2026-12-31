@@ -51,29 +51,4 @@ inline int CmdMembers(const Args& a, Ctx& C, const std::string& mod, const sdk::
     return 0;
 }
 
-inline int CmdNames(const Args& a, Ctx& C, const std::string& mod) {
-    const sdk::Input& I = C.L.in; const rmnames::Provider& P = rmnames::For(C.L.modName, C.L.path, I.base);
-    size_t nNew = 0, kept = 0; std::vector<annot::Record> writes;
-    if (!a.json) printf("// sdk names %s %s: %zu proposed name(s) from %zu recovered class(es)\n", mod.c_str(), C.P().name.c_str(), C.names.size(), C.classes.size());
-    for (auto& n : C.names) {
-        const rmnames::Entry* e = P.find(n.rva); bool have = e && !rmnames::IsAutoName(e->name) && e->by.compare(0, 4, "sdk:") != 0;
-        if (have) ++kept; else ++nNew;
-        if (!a.json) printf("  0x%07X %-8s %-4s %-40s %s%s\n", n.rva, n.kind.c_str(), n.conf.c_str(), n.name.c_str(), n.evidence.c_str(), have ? ("   [kept: " + e->name + " by " + e->by + "]").c_str() : "");
-        bool same = e && e->by == "sdk:" + C.P().name && e->name == n.name;
-        bool synthetic = n.evidence.find("an unlabeled table") != std::string::npos || n.evidence.find("class unknown") != std::string::npos;   // vt<rva>_...: shown, never written
-        if (!have && !same && !synthetic) { annot::Record r; r.rva = n.rva; r.name = n.name; r.by = "sdk:" + C.P().name; r.confidence = n.conf; r.module = C.L.modName; r.ts = annot::NowStamp();
-            r.tags = { "sdk", C.P().name, n.kind }; r.evidence = n.evidence; writes.push_back(r); }
-    }
-    if (a.json) { printf("{\"module\":\"%s\",\"sdk\":\"%s\",\"names\":[", JsonEsc(mod).c_str(), JsonEsc(C.P().name).c_str());
-        for (size_t i = 0; i < C.names.size(); ++i) { auto& n = C.names[i]; const rmnames::Entry* e = P.find(n.rva); bool have = e && !rmnames::IsAutoName(e->name) && e->by.compare(0, 4, "sdk:") != 0;
-            printf("%s{\"rva\":%u,\"name\":\"%s\",\"kind\":\"%s\",\"confidence\":\"%s\",\"evidence\":\"%s\",\"existing\":\"%s\"}", i ? "," : "", n.rva, JsonEsc(n.name).c_str(), n.kind.c_str(), n.conf.c_str(), JsonEsc(n.evidence).c_str(), have ? JsonEsc(e->name).c_str() : ""); }
-        printf("],\"new\":%zu,\"kept\":%zu}\n", nNew, kept); }
-    else printf("// %zu new, %zu already have a name (an existing name always wins)\n", nNew, kept);
-    if (!a.apply) { if (!a.json) printf("// --apply writes the new ones (except vt<rva>_ names of tables whose class is unknown) as by=sdk:%s to %s (use REVERSEME_ANNOT_DIR for a scratch copy)\n", C.P().name.c_str(), annot::PathForBuild(C.L.sha).c_str()); return 0; }
-    if (a.dry) { fprintf(stderr, "// --dry-run: nothing written (%zu record(s) would go to %s)\n", writes.size(), annot::PathForBuild(C.L.sha).c_str()); return 0; }
-    for (auto& r : writes) { std::string err; if (!annot::Append(C.L.sha, r, err)) { std::cerr << "[ERROR] " << err << "\n"; return 2; } }
-    rmnames::Invalidate(); fprintf(a.json ? stderr : stdout, "// wrote %zu record(s) to %s\n", writes.size(), annot::PathForBuild(C.L.sha).c_str());
-    return 0;
-}
-
 } // namespace sdkverb

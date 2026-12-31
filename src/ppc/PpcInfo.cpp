@@ -66,7 +66,6 @@ bool IsUncondBranch(const Insn& i) {
     return (i.opc == OPC_bclrx || i.opc == OPC_bcctrx || i.opc == OPC_bcx) && BoAlways(i);
 }
 bool IsCondBranch(const Insn& i) { return (i.opc == OPC_bcx || i.opc == OPC_bclrx || i.opc == OPC_bcctrx) && !BoAlways(i); }
-bool IsIndirectBranch(const Insn& i) { return i.opc == OPC_bclrx || i.opc == OPC_bcctrx; }
 int BranchTarget(const Insn& i, uint32_t* out) {
     if (i.opc == OPC_bx) { *out = (uint32_t)i.ops[0].imm; return 1; }
     if (i.opc == OPC_bcx) { *out = (uint32_t)i.ops[2].imm; return 1; }

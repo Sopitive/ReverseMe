@@ -319,13 +319,6 @@ inline std::vector<std::pair<long, uint64_t>> collectDecisionCases(const cs_insn
     chainRegOut = chainReg;
     return cases;
 }
-inline std::string detectDecisionSwitch(const cs_insn* insn, size_t count) {
-    unsigned cr; auto cases = collectDecisionCases(insn, count, cr);
-    if (cases.size() < 3) return "";
-    std::string note = "recovered switch (" + std::to_string(cases.size()) + " cases): ";
-    for (size_t k = 0; k < cases.size(); ++k) { char b[40]; snprintf(b, sizeof b, "%s%ld -> sub_%llX", k ? ", " : "", cases[k].first, (unsigned long long)cases[k].second); note += b; }
-    return note;
-}
 
 // Full reconstruction of a decision-chain switch FUNCTION: cases + selector + run-once guard + common
 // convergence, all rendered as C from the machine code (call lines are extracted from the original text
@@ -552,7 +545,7 @@ inline void postProcess(std::string& text,
         // jump table: `jmp <reg>` (indirect register jump)
         if (insn[i].id == X86_INS_JMP && x.op_count == 1 && x.operands[0].type == X86_OP_REG && jtNote.empty()) {
             unsigned jr = x.operands[0].reg; int64_t tblDisp = -1, byteTblDisp = -1; long caseN = -1, caseBias = 0;
-            unsigned idxReg = X86_REG_INVALID, idxSrc = X86_REG_INVALID;
+            unsigned idxReg = X86_REG_INVALID;
             // Canonicalise a register to its 64-bit form so EAX and RAX compare equal.
             auto reg64 = [](unsigned r) -> unsigned {
                 switch (r) {
@@ -579,7 +572,7 @@ inline void postProcess(std::string& text,
                 if (!insn[j].detail) continue; cs_x86& xj = insn[j].detail->x86;
                 if ((insn[j].id == X86_INS_MOV || insn[j].id == X86_INS_MOVSXD) && xj.op_count == 2
                     && xj.operands[1].type == X86_OP_MEM && xj.operands[1].mem.index != X86_REG_INVALID
-                    && xj.operands[1].mem.scale == 4) { tblDisp = xj.operands[1].mem.disp; idxReg = reg64(xj.operands[1].mem.index); idxSrc = idxReg; }
+                    && xj.operands[1].mem.scale == 4) { tblDisp = xj.operands[1].mem.disp; idxReg = reg64(xj.operands[1].mem.index); }
             }
             // Pass 2, BACKWARDS from the jmp: follow the index register back through its
             // producers. Two things fall out of the same walk:

@@ -264,8 +264,8 @@ void AddVerbsDecompile(std::vector<VerbDoc>& v) {
         "find the compiler's inlined copies of small functions (regions repeating a function of the module)",
         "reverseme inlines <module> [<function>] [options]\n",
         "<module>    the binary's file name\n"
-        "<function>  only the regions inside this function (RVA, hex)\n",
-        "--of <rva>      only the regions that inline this function: \"who inlines the bitstream helper?\"\n"
+        "<function>  only the regions inside this function (name, RVA, VA or sub_<VA>)\n",
+        "--of <function> only the regions that inline this function: \"who inlines the bitstream helper?\"\n"
         "--min N         shortest template, in instructions (default 5)\n"
         "--clones        also list regions repeated across the module that have no function of their own\n"
         "                (the inline body of a function every caller inlined; precision about 45%)\n"
@@ -288,7 +288,7 @@ void AddVerbsDecompile(std::vector<VerbDoc>& v) {
         "sub-expression elimination). A region that is nearly a whole other function is a clone, not an\n"
         "inlined body, and is dropped; where several templates fit one region the best fit owns it.\n"
         "It is a heuristic: conf 2 (every field access and call of the template repeated, most shapes\n"
-        "equal) was right about 80% of the time against the PDB's inline records, conf 1 about 74%;\n"
+        "equal) was right 80-95% of the time against the PDB's inline records, conf 1 65-90%;\n"
         "about 30% of the real inline sites are found (the rest were optimised beyond recognition or are\n"
         "tiny). `func` annotates conf 2 sites as comments (REVERSEME_DC_NO_INLINES=1 turns that off).\n"
         "The scan costs about 2 s per million instructions, once per module (cached next to the summaries).\n"
@@ -305,7 +305,7 @@ void AddVerbsDecompile(std::vector<VerbDoc>& v) {
         "reverseme inlines mylib.dll 0x75508\n"
         "    (example on halo3.dll) the one-bit write inlined at the end of c_network_message_election_refuse::encode\n"
         "reverseme inlines mylib.dll --of 0x16EF8 --json\n",
-        "func decompilegrep digest sql howto:find-inlined-code topic:decompiler",
+        "func callers decompilegrep digest sql howto:find-inlined-code topic:decompiler",
         "all"});
 
     v.push_back({"emulate", "emu", "decompile",

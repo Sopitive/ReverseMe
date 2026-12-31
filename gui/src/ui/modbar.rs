@@ -39,21 +39,6 @@ pub fn inline(ui: &mut egui::Ui, core: &mut Core, acts: &mut Vec<Action>) {
     }
 }
 
-/// The Compare entry (right side of the top bar).
-#[allow(dead_code)] // (the menu-bar Compare button was removed: Analysis > Compare versions, Ctrl+Shift+D)
-pub fn compare_button(ui: &mut egui::Ui, core: &mut Core, acts: &mut Vec<Action>) {
-    let mods = core.open_modules();
-    let label = match core.diff.as_ref() {
-        Some(d) => format!("Compare: {}  vs  {}", d.a_mod, d.b_mod),
-        None => "Compare".to_string(),
-    };
-    let r = ui.add(egui::Button::new(label).selected(core.show_diff));
-    let r = r.on_hover_text("Version differences between two builds: matched functions, side-by-side C, calls, shape, equivalence evidence, name porting (Ctrl+Shift+D). With fewer than two modules open it asks for the two files.");
-    if r.clicked() {
-        acts.push(Action::Diff(if core.diff.is_none() && mods.len() < 2 { DiffAct::ShowSetup } else { DiffAct::Toggle }));
-    }
-}
-
 fn module_info(core: &Core, name: &str) -> (usize, String, &'static str) {
     match core.module_data(name) {
         Some(md) => {

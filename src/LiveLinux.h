@@ -67,7 +67,6 @@ int Join(const std::string& targetId, const std::string& localId,
 // ---- building blocks for the instrument host (src/instr) -----------------------
 std::vector<ModuleInfo> Modules(int pid);          // PE images mapped in pid (lowest..highest mapping)
 bool ReadMemory(int pid, uint64_t addr, void* dst, size_t n);
-bool WriteMemory(int pid, uint64_t addr, const void* src, size_t n);   // data; code via /proc/<pid>/mem
 // The recorded session (pid, exe path, agent socket); false when not attached.
 bool CurrentSession(int& pid, std::string& exe, std::string& sock);
 bool AgentAlive();                                  // the session's agent answers PING

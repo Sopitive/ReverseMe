@@ -1,6 +1,11 @@
 {
   "name": "curl",
   "profile": "libcurl",
+  "title": "libcurl",
+  "detected_as": "curl",
+  "detect": "libcurl/([78]\\.[0-9]+\\.[0-9]+)",
+  "detect_if": [["passed in to libcurl|CURLOPT_|Could not resolve host: %s", "\\x00([78]\\.[0-9]{1,3}\\.[0-9])\\x00"]],
+  "url_template": "https://curl.se/download/curl-{version}.tar.gz",
   "doc": "libcurl for Windows (Schannel, no external libraries). Your own build's lib/curl_config or defines differ: copy this recipe and edit defines / sources.",
   "versions": {
     "7.80.0": {"url": "https://curl.se/download/curl-7.80.0.tar.gz", "file": "curl-7.80.0.tar.gz", "strip": 1}

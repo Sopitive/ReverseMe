@@ -54,6 +54,7 @@ static bool DelayLoadPiece(Model& m, BytesPlan& plan, uint32_t r) {
     // a plain import thunk `jmp [slot]`: the LINKER's (an import called without dllimport gets one from the import library) --
     // not emitted, not original bytes; its name is an /alternatename for the import's own (EmitLink)
     if (why.rfind("import stub:", 0) == 0) { plan.linkerMade.insert(r); m.excluded[r] = why; return true; }
+    if (why.rfind("control-flow guard's", 0) == 0) { plan.linkerMade.insert(r); m.excluded[r] = why; return true; }   // rm_support.S's
     if (why.rfind("delay-load __tailMerge", 0) == 0) { plan.linkerMade.insert(r); m.excluded[r] = why; return true; }
     return false;
 }
@@ -194,7 +195,9 @@ bool PrepareBytes(Model& m, const Ctx& c, const Options& o, BytesPlan& plan, std
     if (!SelectBytes(c, s, plan.why, err)) { fprintf(stderr, "[ERROR] %s\n", err.c_str()); return false; }
     if (!o.noBytesPrimitives) {
         std::map<uint32_t, std::string> prim;
-        SelectPrimitives(c, *m.im, m.pe.ok ? m.pe.entry : 0, o.bytesPrimitives, prim, {});
+        // (MSVC builds the CRT's start-up and helpers from their C like the rest, whether the user named them or not: its own
+        // epilogues and handlers call the ones of its library. clang's target keeps the original's code)
+        SelectPrimitives(c, *m.im, m.pe.ok && !m.msvc ? m.pe.entry : 0, o.bytesPrimitives, prim, {}, !m.msvc);
         for (auto& [r, w] : prim) plan.why[r] += (plan.why[r].empty() ? "" : ";") + w;
     }
     eh = std::make_unique<EhScanner>(*m.im, c);
@@ -204,6 +207,7 @@ bool PrepareBytes(Model& m, const Ctx& c, const Options& o, BytesPlan& plan, std
     {   std::vector<uint32_t> cand; for (auto& [r, w] : plan.why) cand.push_back(r);
         for (auto& [r, w] : m.excluded) cand.push_back(r);
         for (uint32_t r : cand) DelayLoadPiece(m, plan, r); }
+    for (auto& [r, why] : m.excluded) if (why.find(": part of the C of ") != std::string::npos) plan.linkerMade.insert(r);   // cl makes it from its function's try statement (Model::load)
     for (auto& [r, why] : m.excluded) if (dc::IsChkstk(*m.im, r)) plan.linkerMade.insert(r);   // rm_support.S's __chkstk serves every caller
     for (auto& [r, slot] : plan.delayStubs) plan.why.erase(r);
     for (uint32_t r : plan.linkerMade) plan.why.erase(r);
@@ -212,10 +216,8 @@ bool PrepareBytes(Model& m, const Ctx& c, const Options& o, BytesPlan& plan, std
     for (auto& [r, f] : m.fns)
         if (!(m.msvc ? MsvcLeftOut(f.raw) : UncompilableAnyTarget(f.raw)).empty()) plan.why[r] += (plan.why[r].empty() ? "" : ";") + std::string(m.msvc ? "omitted-msvc" : "omitted-uncompilable");
     AnalyzeBytes(m, c, plan, *eh);
-    size_t failed = 0;
     for (auto it = plan.blobs.begin(); it != plan.blobs.end();) {
         if (it->second.errors.empty()) { ++it; continue; }
-        ++failed;
         fprintf(stderr, "[bytes] 0x%llX stays %s: %s\n", (unsigned long long)(c.base + it->first), m.fns.count(it->first) ? "C" : "omitted", it->second.errors[0].c_str());
         plan.failed.push_back({ it->first, it->second.errors[0] });
         for (uint32_t pb : it->second.pieces) plan.pieces.erase(pb);

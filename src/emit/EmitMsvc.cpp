@@ -1,6 +1,5 @@
 // EmitMsvc.cpp — `emit --target msvc` (docs/EMIT.md, "MSVC target"): the MSVC prelude and the
-// changes MSVC needs in the text dc prints. tools/msvc/prep.py used to make these on a copy of a
-// clang tree; the emitted tree now compiles with plain `cl /c /TP` (or `/TC /std:c11`) as written.
+// changes MSVC needs in the text dc prints. The emitted tree compiles with plain `cl /c /TP` (or `/TC /std:c11`) as written.
 #include "EmitLayout.h"
 #include "EmitScan.h"
 #include "../PeFile.h"

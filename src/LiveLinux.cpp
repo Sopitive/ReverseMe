@@ -396,7 +396,6 @@ struct AgentState {
     std::vector<std::string> disarmed;   // hot hooks the guard took out (STATUS lists them)
 } g;
 
-long PeekWord(pid_t t, uint64_t addr) { errno = 0; return ptrace(PTRACE_PEEKTEXT, t, (void*)addr, 0); }
 void PokeByte(pid_t t, uint64_t addr, uint8_t b) {
     uint64_t aligned = addr & ~0x7ULL; int sh = (int)(addr & 7) * 8;
     errno = 0; long w = ptrace(PTRACE_PEEKTEXT, t, (void*)aligned, 0);
@@ -2428,9 +2427,6 @@ std::vector<ModuleInfo> Modules(int pid) {
     return out;
 }
 bool ReadMemory(int pid, uint64_t addr, void* dst, size_t n) { return MemReadExact(pid, addr, dst, n); }
-bool WriteMemory(int pid, uint64_t addr, const void* src, size_t n) {
-    return MemWrite(pid, addr, (const uint8_t*)src, n) == (ssize_t)n;
-}
 bool CurrentSession(int& pid, std::string& exe, std::string& sock) { return ReadSession(pid, exe, sock); }
 bool AgentAlive() { return AgentPid() != 0; }
 int AgentPid() {

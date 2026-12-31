@@ -26,7 +26,6 @@ public:
 
     // Removes every breakpoint the script installed (also done by the destructor).
     void detachAll();
-    bool exitRequested() const;
     int hookErrors() const;                    // exceptions thrown by hook callbacks
 
     struct Impl;

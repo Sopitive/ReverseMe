@@ -101,7 +101,7 @@ bool SelectBytes(const Ctx& c, const BytesSelect& s, std::map<uint32_t, std::str
 
 // Library primitives (EmitBytesPrim.cpp): memcpy & co, the CRT start-up chain, stack probes; by name, pattern or user list
 void SelectPrimitives(const Ctx& c, const dc::Image& im, uint32_t entry, const std::string& userFile,
-                      std::map<uint32_t, std::string>& out, const std::map<uint32_t, std::string>& extraNames);
+                      std::map<uint32_t, std::string>& out, const std::map<uint32_t, std::string>& extraNames, bool byName = true);
 
 // ---- unwind data and EH classification (EmitBytesEh.cpp)
 enum class HandlerKind : uint8_t { None, Scope, ScopeGs, FuncInfo, FuncInfoGs, Gs, Unknown };
@@ -128,7 +128,6 @@ bool AddDataPiece(BytesPlan& plan, Piece p, std::string& err);       // fails wh
 Piece MakeDataPiece(uint32_t rva, uint32_t size, const char* kind, const char* sec);
 
 // ---- analysis and output (EmitBytesScan.cpp, EmitBytesWrite.cpp)
-struct BytesSyms;
 // Decode the selected functions: pieces, fixups, outside targets. Adds functions the selected ones need
 // (funclets) to the plan. Call after Model::load, before names and data objects.
 void AnalyzeBytes(Model& m, const Ctx& c, BytesPlan& plan, EhScanner& eh);

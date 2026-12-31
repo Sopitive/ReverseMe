@@ -1,6 +1,6 @@
 #pragma once
 // hybrid/Toolchain.h -- the clang invocations the hybrid engine makes (same target flags as `emit`'s
-// Makefile) and small helpers. Port of tools/hybrid/rmh/toolchain.py.
+// Makefile) and small helpers.
 //
 // hybrid code must be position-fixed C with no runtime of its own (no stack protector, no probes we
 // cannot bind) and MUST carry real x64 unwind data on every function, even a leaf: EmitAsm/Build key a
@@ -93,7 +93,7 @@ inline bool WriteFileBytes(const std::string& path, const std::vector<uint8_t>& 
     std::ofstream f(path, std::ios::binary); if (!f) return false; f.write((const char*)bytes.data(), (std::streamsize)bytes.size()); return (bool)f;
 }
 
-// Target / language / codegen flags -- parity with rmh/toolchain.py.
+// Target / language / codegen flags.
 inline std::vector<std::string> ClangTarget() { return {"-target", "x86_64-pc-windows-msvc", "-msse4.2", "-mpopcnt"}; }
 inline std::vector<std::string> ClangLang()   { return {"-fms-extensions", "-std=gnu17", "-flax-vector-conversions=all",
     "-fno-builtin", "-fwrapv", "-fno-strict-aliasing", "-fno-delete-null-pointer-checks", "-w", "-g0"}; }

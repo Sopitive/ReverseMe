@@ -42,6 +42,8 @@ struct DecompileOptions {
     // (callee rva, argument) -> C type -> uses; filled while printing, null = not collecting
     std::map<std::pair<uint32_t, int>, std::map<std::string, int>>* flowObs = nullptr;
     bool nameLocals = true;  // readable output with user prototypes/types: locals take member / callee-parameter names (--no-name-locals)
+    bool inlineMarks = false; // compilable output of decompile-all: ` /*@inl <helper rva> <conf> <matched> <len> .*/` ends the first statement of
+                              // an inlined body (`?` for `.`: after the closing brace, no statement of its own); emit takes them out (EmitInlined.h)
     LineMap* lineMap = nullptr;   // filled by the printer when set (`func --linemap`); never changes the text
     bool compilable = false; // `func --compilable`: pointer arguments of direct calls cast to the callee's
                              // integer parameters, for a translation unit that prototypes every callee
@@ -55,9 +57,11 @@ struct VerifyReport {
     bool ok() const { return problems.empty(); }
 };
 
+class GoModule;
 class Decompiler {
 public:
-    explicit Decompiler(std::shared_ptr<Image> im) : im_(std::move(im)) {}
+    explicit Decompiler(std::shared_ptr<Image> im);
+    std::shared_ptr<GoModule> go;      // a Go program: names, types and signatures from its own tables (GoAbi.h); null otherwise
     const Image& image() const { return *im_; }
 
     // Display names (function / data rva -> name). Null = sub_<VA> / IDA-style data names.
@@ -85,15 +89,11 @@ public:
     bool analyze(uint32_t rva, Function& fn, std::string& err, int depth, bool top = false, const Inspection* inspect = nullptr, std::string* snapshot = nullptr, LineMap* map = nullptr);
     // Callee summary (cached). Null while the callee is being analysed (recursion) or past the depth bound.
     const Summary* summary(uint32_t rva, int depth);   // summaryRaw() with the pointer classes of a library name (libAdjust)
-    // Seed or override a summary (whole-program driver, user annotations).
-    void setSummary(uint32_t rva, const Summary& s) { sums_[rva] = s; }
-    size_t summaryCount() const { return sums_.size(); }
 
     // Persist summaries across processes (SumCache.cpp): load `file` now if it matches this
     // binary (sha256) and this tool build; flushSummaryCache() writes new ones back.
     void enableSummaryCache(const std::string& file, const uint8_t sha256[32]);
     void flushSummaryCache();
-    size_t cacheLoaded() const { return cacheLoaded_; }
 
     bool decompile(uint32_t rva, std::string& out, std::string& err, const DecompileOptions& o = {});
     // Every indirect call site of one function with the status Devirt.cpp reached (the `devirt` verb).
@@ -133,6 +133,7 @@ private:
     std::unordered_map<uint32_t, std::unique_ptr<Summary>> libAdj_;   // rva -> the summary with library pointer classes (null: none)
     // order-dependent summaries (computed with a provisional one somewhere below): never persisted
     std::unordered_set<uint32_t> volatile_, cached_;
+    std::unordered_set<uint32_t> withoutTries_;   // functions whose try blocks the text could not express (TryCatch.cpp)
     std::vector<char> volStack_;          // per summary() in progress: "used something volatile"
     void markVolatile() { if (!volStack_.empty()) volStack_.back() = 1; }
     std::string cacheFile_;

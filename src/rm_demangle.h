@@ -1,6 +1,6 @@
 /* rm_demangle.h — portable replacement for dbghelp's UnDecorateSymbolName.
  *
- * Deliverable F3 (demangle). On Windows/MSVC the tool demangled MSVC-decorated
+ * On Windows/MSVC the tool demangled MSVC-decorated
  * names (RTTI type descriptors found in a PE's .rdata, e.g. ".?AVfoo@@" and the
  * "?...@@" template/function names) through dbghelp!UnDecorateSymbolName. That
  * API does not exist on Linux, so every UnDecorateSymbolName call site becomes

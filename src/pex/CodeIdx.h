@@ -24,7 +24,6 @@ struct CodeIdx {
     uint64_t U64(uint32_t rva) const;
     bool InCode(uint32_t rva) const { return im->IsCode(rva); }
     bool ConstData(uint32_t rva) const { auto s = im->SecOf(rva); return s && !(s->ch & 0x80000000u); }     // in a section that is never written (read-only data, code)
-    std::string CStr(uint32_t rva, size_t max = 260) const;          // NUL-terminated ASCII at rva ("" if not printable)
     std::string WStr(uint32_t rva, size_t maxChars = 260) const;     // NUL-terminated UTF-16 -> UTF-8
 };
 

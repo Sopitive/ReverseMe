@@ -3,21 +3,13 @@
 /* =============================================================================
  * platform_compat.h — Windows(MSVC) -> Linux(clang++/g++) platform shim.
  *
- * Deliverable F1. This is the SINGLE place that maps the Windows types,
- * macros, intrinsics and CRT/OS calls the ReverseMe sources actually use onto
- * clean Linux (POSIX / libstdc++) equivalents. It is self-contained and
- * include-once guarded. Include it FIRST (before <windows.h> is removed by the
- * Phase-2 porters) in every translation unit that used to rely on <windows.h>.
+ * The one place that maps the Windows types, macros, intrinsics and CRT / OS calls
+ * the sources use onto POSIX / libstdc++. Include it first.
  *
- * SCOPE NOTE: this header shims the primitives that have a clean, correct
- * Linux equivalent. Large Windows-only surfaces (the winnt PE IMAGE_* structs,
- * live-process/minidump/winsock APIs, CNG/BCrypt hashing, the wide-char OS
- * temp-path code) are deliberately NOT emulated here — they are enumerated in
- * the "PHASE-2 HANDOFF" block at the bottom of this file so the file/verb
- * owners can drop-guard or rewrite them. Faking those here would be silently
- * incorrect, which is the one outcome the port must avoid.
+ * Only primitives with a correct Linux equivalent are here. The PE structs are in
+ * winnt_compat.h; live-process code has its own backend per system.
  *
- * The three portability landmines this header is built around:
+ * Three things to watch:
  *   1. LLP64 vs LP64 — Windows 'long'/'unsigned long' are 32-bit; on Linux
  *      they are 64-bit. Every Windows integer type below is pinned to a
  *      FIXED WIDTH via <cstdint>. DWORD is uint32_t, never 'unsigned long'.
@@ -101,8 +93,7 @@ typedef uintptr_t    UINT_PTR;
 
 /* HANDLE / module handles. These let struct members and locals that hold a
  * Windows handle keep compiling; they do NOT make the handle-based Win32 APIs
- * (CreateFile/MapViewOfFile/...) exist — those call sites are rewritten to
- * MappedFile (below) or drop-guarded in Phase 2. See handoff notes. */
+ * (CreateFile/MapViewOfFile/...) exist: use MappedFile (below). */
 typedef void*     HANDLE;
 typedef void*     HMODULE;
 typedef void*     HINSTANCE;
@@ -167,30 +158,14 @@ typedef int errno_t;
 /* =============================================================================
  * 3. STRUCTURED EXCEPTION HANDLING (__try / __except / __finally)
  *
- * There is no SEH on Linux. Every REAL __try site in the ported sources
- * (NativeDecompile.cpp:557,586 and Cli.cpp:5370,5386; the two crash-dump ones
- * at Cli.cpp:6820,7135 live in drop-guarded minidump code) is a plain
- * crash-guard whose filter is the constant EXCEPTION_EXECUTE_HANDLER and whose
- * handler does not touch GetExceptionCode()/GetExceptionInformation(). That
- * makes the mechanical lowering below both correct-enough and lowest-churn:
+ * There is no SEH on Linux. Every __try in the shared sources is a crash guard whose
+ * filter is EXCEPTION_EXECUTE_HANDLER, so it is lowered to plain code:
  *
- *     __try { BODY } __except(FILTER) { HANDLER }
- *  becomes
- *     if (true) { BODY } else { HANDLER }        // HANDLER is dead code
+ *     __try { BODY } __except(FILTER) { HANDLER }  ->  if (true) { BODY } else { HANDLER }
+ *     __try { BODY } __finally { CLEANUP }         ->  if (true) { BODY } CLEANUP
  *
- *     __try { BODY } __finally { CLEANUP }
- *  becomes
- *     if (true) { BODY } CLEANUP                 // CLEANUP always runs
- *
- * The macros expand only outside string literals/comments, so the many places
- * that EMIT the text "__try"/"__except" into decompiler output are untouched.
- *
- * BEHAVIOUR CHANGE (documented for Phase 2): the guard no longer catches a
- * hardware fault — a fault in BODY now aborts the process instead of setting
- * ok=false. Acceptable for a static-analysis tool on trusted input; if a
- * verb must survive malformed input, install a SIGSEGV/SIGBUS handler around
- * that verb in Phase 2. GetExceptionCode/GetExceptionInformation are provided
- * as inert stubs so any stray reference still compiles.
+ * A hardware fault in BODY therefore ends the process here instead of reaching HANDLER.
+ * GetExceptionCode/GetExceptionInformation are stubs so stray references compile.
  * ===========================================================================*/
 #ifndef __try
 #define __try        if (true)
@@ -371,8 +346,7 @@ static inline DWORD GetCurrentProcessId(void) {
  *    if (mf.open(path)) { const uint8_t* p = mf.data; size_t n = mf.size; ... }
  *
  * Read-only, whole-file, private mapping (the tool never writes through the
- * map). Phase 2 rewrites the handle-based mapping in BinaryCache.h and the
- * (drop-guarded) dump readers in Cli.cpp to use this.
+ * map).
  * ===========================================================================*/
 namespace RM {
 
@@ -435,56 +409,5 @@ private:
 };
 
 } /* namespace RM */
-
-/* =============================================================================
- * PHASE-2 HANDOFF — Windows surfaces this header intentionally does NOT shim.
- * Each must be drop-guarded (print "not supported in this build" and continue)
- * or rewritten by the owning file's porter. Cited file:line.
- *
- * A. WIN32 HANDLE-BASED FILE MAPPING / IO  -> rewrite to RM::MappedFile / fstream
- *    - BinaryCache.h:281-301,447-450  (CreateFileA/CreateFileMappingA/
- *      MapViewOfFile/UnmapViewOfFile/GetFileSizeEx/WriteFile/CloseHandle)  KEPT
- *    - Cli.cpp:484-515                (CreateFileW + ReadFile PE header probe)  KEPT
- *
- * B. LIVE-PROCESS / IPC / WINSOCK  -> guard behind RM_NO_LIVE
- *    - Cli.cpp:747-778  (WSAStartup/socket/connect/closesocket/WSACleanup)
- *    - Cli.cpp:908-930,3482-3516  (pipe drain, CreateProcessW, CreateMutexW,
- *      WaitForSingleObject, OpenProcess, SECURITY_ATTRIBUTES)
- *    - PipeClient.cpp / Injector.cpp  (already dropped translation units)
- *
- * C. MINIDUMP / CRASH VERB  -> guard behind RM_NO_MINIDUMP
- *    - Cli.cpp:6820,6897-6954,7044-7135  (dbghelp MiniDump*, PMINIDUMP_DIRECTORY,
- *      DumpMem mapping, NativeAnalyzeCrashDump)
- *    - main.cpp:101  SetUnhandledExceptionFilter(ReverseMeCrashFilter)
- *
- * D. CNG / BCrypt SHA-256  -> replace with a portable SHA-256 (KEPT feature)
- *    - Annotations.h:49,60-72  (bcrypt.h, BCryptOpenAlgorithmProvider/HashData/
- *      FinishHash). The annotation store keys on this digest, so the Linux
- *      build needs an equivalent 32-byte SHA-256 (bundle a public-domain impl
- *      or link libcrypto). No clean single-header shim; NOT attempted here.
- *
- * E. WIDE-CHAR OS TEMP-PATH CODE  -> narrow to std::string/char in Phase 2
- *    (do NOT juggle 32-bit wchar_t OS paths — landmine #2 spirit)
- *    - Script.h:66-124  (GetTempPathW, wchar_t[MAX_PATH], swprintf_s,
- *      _wfopen_s, _wremove, wcscpy_s)  KEPT (script verb)
- *    - Cli.cpp:560-627  (MultiByteToWideChar/WideCharToMultiByte + std::wstring
- *      Steam-library path scan, FindFirstFileW/WIN32_FIND_DATAW dir walk)
- *
- * F. PROCESS PRIORITY / ENV  -> guard or map (nice()/setpriority differ)
- *    - main.cpp:87-98  (GetEnvironmentVariableA -> getenv; SetPriorityClass/
- *      GetCurrentProcess / the *_PRIORITY_CLASS macros have no clean equivalent — guard)
- *
- * G. winnt PE STRUCTS  -> provide a winnt-compat header (separate deliverable)
- *    Used but not defined locally: IMAGE_DOS_HEADER, IMAGE_FILE_HEADER,
- *    IMAGE_OPTIONAL_HEADER32/64, IMAGE_TLS_DIRECTORY64, IMAGE_IMPORT_DESCRIPTOR,
- *    IMAGE_DOS_SIGNATURE, IMAGE_NT_SIGNATURE, IMAGE_NT_OPTIONAL_HDR32/64_MAGIC,
- *    IMAGE_DIRECTORY_ENTRY_{IMPORT,EXCEPTION,TLS}, IMAGE_SCN_MEM_{READ,WRITE,
- *    EXECUTE}, IMAGE_SCN_ALIGN_*. These build ON the fixed-width typedefs above
- *    and MUST use #pragma pack(push,1) to preserve on-disk layout (landmine #3).
- *
- * MISC unused-but-noted MSVC pragmas that clang/gcc simply ignore (harmless):
- *    - TraitIndex.h:228-232  #pragma warning(push/disable:4996/pop)
- *    - Cli.cpp                #pragma comment(lib, "Ws2_32.lib")
- * ===========================================================================*/
 
 #endif /* RM_PLATFORM_COMPAT_H */

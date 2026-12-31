@@ -60,10 +60,4 @@ void Bundle::Strings() {
     }
 }
 
-std::string Bundle::RegExpText(uint32_t id) const {
-    if (id >= regexps.size()) return "";
-    const RegExpEntry& r = regexps[id]; if ((uint64_t)r.off + r.len > h.regExpStorageSize) return "";
-    return std::string((const char*)data.data() + regStorageOff_ + r.off, r.len);   // pattern bytes, then flags (see docs)
-}
-
 } // namespace hbc

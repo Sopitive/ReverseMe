@@ -1,11 +1,16 @@
 {
   "name": "libpng",
   "profile": "libpng",
+  "title": "libpng",
+  "present": "Not a PNG file\\x00",
+  "try": ["1.2.50", "1.2.59", "1.4.22", "1.5.30", "1.6.10", "1.6.16", "1.6.21", "1.6.28", "1.6.34", "1.6.35", "1.6.37", "1.6.40", "1.6.43"],
+  "detect": "libpng version (1\\.[0-9.]*[0-9])",
+  "url_template": "https://github.com/pnggroup/libpng/archive/refs/tags/v{version}.tar.gz",
   "versions": {
     "1.6.37": {"url": "https://github.com/glennrp/libpng/archive/refs/tags/v1.6.37.tar.gz", "file": "libpng-1.6.37.tar.gz", "strip": 1}
   },
   "deps": [{"lib": "zlib", "version": "1.2.11"}],
-  "prep": [{"op": "copy", "from": "scripts/pnglibconf.h.prebuilt", "to": "pnglibconf.h"}],
+  "prep": [{"op": "copy", "from": "scripts/pnglibconf.h.prebuilt", "to": "pnglibconf.h", "ignore_fail": true}],
   "sources": ["png.c", "pngerror.c", "pngget.c", "pngmem.c", "pngpread.c", "pngread.c", "pngrio.c", "pngrtran.c", "pngrutil.c", "pngset.c", "pngtrans.c", "pngwio.c", "pngwrite.c", "pngwtran.c", "pngwutil.c"],
   "includes": ["."],
   "defines": ["_CRT_SECURE_NO_DEPRECATE", "NDEBUG"],

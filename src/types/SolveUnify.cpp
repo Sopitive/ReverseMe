@@ -7,7 +7,6 @@
 namespace types {
 
 namespace {
-inline uint8_t SizeBit(uint32_t sz) { switch (sz) { case 1: return 1; case 2: return 2; case 4: return 4; case 8: return 8; case 16: return 16; default: return 32; } }
 inline uint32_t MaxSize(uint8_t bits) { for (int i = 5; i >= 0; --i) if (bits & (1u << i)) return i == 5 ? 0 : 1u << i; return 0; }
 inline bool IsPtrish(const FInfo& f) { return f.ptr >= 0 || (f.kinds & K_PTR); }
 constexpr int64_t kMaxOff = 0x200000;
@@ -149,7 +148,7 @@ bool Solver::unify(int a, int64_t da, int b, int64_t db, const char* why, bool f
         if (trace_) {
             auto lab = [&](int r) { auto it = n_[r].label.find(0); return it != n_[r].label.end() && labels_[it->second].name == traceLabel_; };
             int64_t ex = std::max(extent(rx), extent(ry));
-            int64_t lo = std::min(extent(rx), extent(ry)), kk = k < 0 ? -k : k;
+            int64_t lo = std::min(extent(rx), extent(ry));
             int64_t nx = std::max(extent(rx), k + extent(ry));
             if (traceLabel_ == "*" ? (ex < 0x8000 && nx >= 0x8000 && lo > 0) : ((lab(rx) || lab(ry)) && ex < 0x8000 && nx >= 0x8000)) {
                 char b[160]; snprintf(b, sizeof b, "%s k=%llX ext %llX/%llX f %zu/%zu", why, (long long)k, (long long)extent(rx), (long long)extent(ry), n_[rx].f.size(), n_[ry].f.size());

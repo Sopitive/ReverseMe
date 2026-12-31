@@ -1,6 +1,14 @@
 {
   "name": "openssl",
   "profile": "openssl",
+  "title": "OpenSSL",
+  "covers": "1.1.0 and 1.1.1",
+  "detect": "OpenSSL (1\\.1\\.[01][a-z]?)  [0-9]",
+  "absent": "OpenSSL 3\\.[0-9]|providers[\\\\/]implementations[\\\\/]",
+  "present": "crypto[\\\\/](?:sm2|siphash|store)[\\\\/]",
+  "try": ["1.1.1", "1.1.1a", "1.1.1b", "1.1.1c", "1.1.1d", "1.1.1e", "1.1.1f", "1.1.1g", "1.1.1h", "1.1.1i", "1.1.1j", "1.1.1k", "1.1.1l", "1.1.1m", "1.1.1n", "1.1.1o", "1.1.1p", "1.1.1q", "1.1.1s", "1.1.1t", "1.1.1u", "1.1.1v", "1.1.1w"],
+  "url_template": "https://www.openssl.org/source/old/{branch}/openssl-{version}.tar.gz",
+  "match_flags": ["/O2 /Gs0", "/O2 /Gs0 /MD", "/O1 /Gs0"],
   "doc": "OpenSSL 1.1.x (libcrypto + libssl, C only: no-asm). Configure runs under Linux perl with CONFIGURE_INSIST=1; the source list and compile flags come from configdata.pm.",
   "versions": {
     "1.1.1c": {"url": "https://www.openssl.org/source/old/1.1.1/openssl-1.1.1c.tar.gz", "file": "openssl-1.1.1c.tar.gz", "sha256": "f6fb3079ad15076154eda9413fed42877d668e7069d9b87396d0804fdb3f4c90", "strip": 1},
@@ -9,9 +17,12 @@
   },
   "prep": [
     {"op": "run", "env": {"CONFIGURE_INSIST": "1"}, "argv": ["perl", "Configure", "VC-WIN64A", "no-asm", "no-shared", "no-tests"], "ignore_fail": true},
+    {"op": "run", "unless_file": "configdata.pm", "env": {"CONFIGURE_INSIST": "1"}, "argv": ["perl", "Configure", "VC-WIN64A", "no-asm", "no-shared"], "ignore_fail": true},
     {"op": "run", "argv": ["perl", "-I.", "-Mconfigdata", "util/dofile.pl", "-omakefile", "include/openssl/opensslconf.h.in"], "stdout_to": "include/openssl/opensslconf.h"},
-    {"op": "run", "argv": ["perl", "-I.", "-Mconfigdata", "util/dofile.pl", "-omakefile", "crypto/include/internal/bn_conf.h.in"], "stdout_to": "crypto/include/internal/bn_conf.h"},
-    {"op": "run", "argv": ["perl", "-I.", "-Mconfigdata", "util/dofile.pl", "-omakefile", "crypto/include/internal/dso_conf.h.in"], "stdout_to": "crypto/include/internal/dso_conf.h"},
+    {"op": "run", "if_file": "crypto/include/internal/bn_conf.h.in", "argv": ["perl", "-I.", "-Mconfigdata", "util/dofile.pl", "-omakefile", "crypto/include/internal/bn_conf.h.in"], "stdout_to": "crypto/include/internal/bn_conf.h"},
+    {"op": "run", "if_file": "include/crypto/bn_conf.h.in", "argv": ["perl", "-I.", "-Mconfigdata", "util/dofile.pl", "-omakefile", "include/crypto/bn_conf.h.in"], "stdout_to": "include/crypto/bn_conf.h"},
+    {"op": "run", "if_file": "crypto/include/internal/dso_conf.h.in", "argv": ["perl", "-I.", "-Mconfigdata", "util/dofile.pl", "-omakefile", "crypto/include/internal/dso_conf.h.in"], "stdout_to": "crypto/include/internal/dso_conf.h"},
+    {"op": "run", "if_file": "include/crypto/dso_conf.h.in", "argv": ["perl", "-I.", "-Mconfigdata", "util/dofile.pl", "-omakefile", "include/crypto/dso_conf.h.in"], "stdout_to": "include/crypto/dso_conf.h"},
     {"op": "run", "argv": ["perl", "util/mkbuildinf.pl", "cl /O2", "VC-WIN64A"], "stdout_to": "crypto/buildinf.h"},
     {"op": "run", "argv": ["perl", "-I.", "-Mconfigdata", "-e", "for my $l (qw(libcrypto libssl)) { for my $o (@{$unified_info{sources}{$l}}) { print $unified_info{sources}{$o}[0], \"\\n\" } }"], "stdout_to": "rm_sources.list"}
   ],

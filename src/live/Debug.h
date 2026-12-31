@@ -55,8 +55,6 @@ struct Bp {
                                    // 4 LdrLoadDll, 5 LdrLoadDll's return, 6 the program's entry point
 };
 
-struct ThreadView { int tid = 0; std::string name; uint64_t rip = 0; bool stopped = false; };
-
 using ReadFn = std::function<size_t(uint64_t, void*, size_t)>;
 using WriteFn = std::function<bool(uint64_t, const void*, size_t)>;
 using NameFn = std::function<bool(const std::string&, uint64_t&)>;

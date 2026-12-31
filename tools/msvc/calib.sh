@@ -1,12 +1,11 @@
 #!/bin/bash
-# Flag calibration: build every 6th src file with each flag set, compare with bytecmp.py.
-# usage: [RM_MSVC_VER=14.16] [EMIT=dir PE=dll PY=python] tools/msvc/calib.sh <work root>   (every file as C++; the toolset is cl.sh's, default 14.29;
+# Flag calibration: build every 6th src file with each flag set, compare with `bytecmp`.
+# usage: [RM_MSVC_VER=14.16] [EMIT=dir MOD=module RM=reverseme] tools/msvc/calib.sh <work root>   (every file as C++; the toolset is cl.sh's, default 14.29;
 #        one <work root>/<tag>/ per flag set; summary on stdout)
 set -u
 R="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"; W="$1"
 EMIT="${EMIT:-$R/.reverseme/emit/haloreach}"   # an `emit --target msvc` tree
-PE="${PE:-/path/to/SteamLibrary/steamapps/common/Halo The Master Chief Collection/haloreach/haloreach.dll}"
-PY="${PY:-$R/tools/.uvenv/bin/python}"          # Python 3 with capstone + pefile
+MOD="${MOD:-haloreach.dll}"; RM="${RM:-$R/build/reverseme}"
 FILES=$(ls "$EMIT/src" | awk 'NR % 6 == 1' | paste -sd,)
 B="/O2 /Gy /Oi /fp:precise /GF"
 declare -A SETS=(
@@ -20,7 +19,7 @@ declare -A SETS=(
 )
 for t in "${!SETS[@]}"; do
   [ -f "$W/$t/sum.txt" ] && continue
-  python3 -I "$R/tools/msvc/build.py" "$EMIT" "$W/$t" --jobs 12 --lang "${LANG_MODE:-cpp}" --files "$FILES" --flags "${SETS[$t]}" >"$W/$t.log" 2>&1
-  "$PY" -I "$R/tools/emit/bytecmp.py" "$EMIT" "$W/$t/obj" "$PE" >"$W/$t/sum.txt"
+  "$RM" msvcbuild "$EMIT" "$W/$t" --jobs 12 --lang "${LANG_MODE:-cpp}" --files "$FILES" --flags "${SETS[$t]}" >"$W/$t.log" 2>&1
+  "$RM" bytecmp "$MOD" "$EMIT" "$W/$t/obj" >"$W/$t/sum.txt"
 done
 for t in "${!SETS[@]}"; do echo "== $t: ${SETS[$t]}"; grep -E "identical|median sim|weighted|ratio|compared" "$W/$t/sum.txt"; done

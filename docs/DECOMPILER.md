@@ -161,7 +161,7 @@ What the printer does:
   `_mm_cvtss_f32(v)` / `_mm_cvtsd_f64(v)`; an xmm variable that is only ever read through lane 0
   is just a `float`. Folds: `(float)(int)x` (movd + cvtdq2ps), `-x` (xorps with a -0.0 mask),
   `_mm_set1_ps(s)` (shufps s, s, 0). No `_mm_<mnemonic>` is left unmapped on haloreach.dll;
-  256-bit AVX runs on a low-half model (see "Fixed printer issues").
+  a 256-bit AVX operation is printed as two 128-bit ones, one per half.
 - **Pointers in integer contexts.** dc's values are integers, but `&g`, `"str"`, `&v3`, a stack
   array and a function name are C pointers. Where C needs an integer (assignment to a variable, a
   store, a return, bitwise/multiplicative operands, the integer parameters of an indirect call's
@@ -441,6 +441,22 @@ semantic gate (it interprets IR) cannot see; `clang -Wtautological-constant-out-
 | escaped stack parameter not counted (`lea rdx,[rsp+1C0h]` of the 5th param) | 1+ | `sub_1808C7D50` (caller's 5th-argument stores dead) | an escaped slot >= 0x28 is a parameter and prints as `aN` |
 | pure import thunk summarised as 0 parameters | 1 | `sub_180549EC0` (vsscanf lost 6 args) | a thunk forwarding its own registers takes the import's summary/arity, else is unknown (prototype unprototyped) |
 | return kind: leftover eax outvoted the float | 1 | `sub_1804CE260` | with no write in the returning block, the later definition through phis decides |
+| return kind: a scratch float outvoted flags in eax | ~10 | `sub_180903270` (Havok closest points; its callers' loop never ended) | direct callers that read rax in the straight code after the call, none reading xmm0 there, decide (RetUse.h `onlyIntAtOnce`) |
+| a float loaded for a virtual call passed as the leftover integer register | ~75 | `sub_18087CEA0`, `sub_1805BBA70` | a register set since the previous call that nothing else reads is that call's argument, also through a merge of two paths |
+| `mul rdx`: the low half computed from the high half | 1 (+1 in webrtc's sizes) | `sub_18010B500` (network library: `realloc` of 0 bytes) | the operand is copied before rdx is written (`Lift.cpp`) |
+| an unsigned range check on `p - q - 8` printed signed | 3 | `sub_180012780` (network library) | a difference with a pointer prints `(__int64)(..)`, so it is signed in C: `(unsigned __int64)` (`CmpExact`) |
+| a constant put into a vector lane cut to 8 bits | 2 | `sub_180917F50`, `sub_180918810` (Intel's `sinf4` / `cosf4`, large angles) | only an immediate is a byte; a value keeps its width (`sseCall`) |
+| a parameter and its own stack slot printed as one variable while the slot was reused | 3+ | `sub_18024BE50` (its loop over the input ended after one round: `a3 = 0; n = f(&a3); a3 -= n`) | one name only while no path can read them apart, else the slot is a local of its own (`HomeSlotIsParam`, `EmitVars.cpp`; test `tests/home_slot.sh`) |
+| a variadic function with four named parameters taken as five fixed ones | 1 | `sub_180102920` (network library: its callers passed 5 of 24 and 34 values) | the fifth slot's address escapes and callers pass more: `...` starts there (`Calls.cpp`; test `tests/variadic.sh`) |
+| calls cut to 16 arguments | 4 | `sub_1800F7A40`, `sub_180103920` (network library) | up to 64, counted from the stack slots the call site writes (`outSlots`, `Lift.cpp`) |
+| a float passed to an imported C++ function as an integer | 2 | `sub_180167050` (network library: `out << float`) | the types come from the mangled name (`MangledProto.cpp`); an import taking a float is declared with real parameters |
+| a float passed through a `double` (C converts it) | ~20 | `sub_180622450`, `sub_1808C4A90` | the argument's width is the width of the values that reach it |
+| a jump table with unused entries lost some of its cases | 1 | `sub_1802D6F48` | a table entry that lies between valid ones does not end the table (`Lift.cpp`; test `tests/switch_gap.sh`) |
+| a `float` parameter declared `double`, so C converted the value | 20 | `sub_1802329C0` | double only where something uses all eight bytes as one (`DoubleEvidence`, `Calls.cpp`; test `tests/float_width.sh`) |
+| a float or vector result dropped, the callers used what was left in xmm0 | 3 | `sub_180546138`, `sub_180917F40` | callers that read xmm0 right after the call decide (`fltAtOnce`, `RetUse.h`); the prologue's `mov rax, rsp` is no result |
+| the float result of a virtual call replaced by 0 | 1 | `sub_180476580` | `mov al, dil` after the call keeps the upper bytes of rax: that is no read of the call's integer result |
+| a function with three parameters and a fourth it only hands on taken as variadic | 1 | `sub_180269570` (the partition step of a sort: its compare function was never set) | an argument register is only a leftover where no call can have run before (test `tests/variadic.sh`) |
+| xmm0 untouched on one path read as `return a1;` of a float function | ~40 | `sub_1803AFE48` | nothing else reads the incoming xmm0 and no caller reads the result: `void` (`ReturnsUntouchedXmm0`) |
 | vector constant printed as an integer (`_mm_set_ss(0x3F000000)` = 1056964608.0f) | cascade | `sub_180184B68` | 16-byte constants print their bits: `_mm_set1_ps(0.5)` |
 | `*(_DWORD *)p << 0x20` (undefined), `x * 0x10` wrapping at 32 bits | clang | `sub_180680060` | 8-byte arithmetic on narrower C operands casts: `(unsigned __int64)x << 0x20` |
 | legitimate: the compiler folds what dc spelled out (empty constructors inlined, vectorised xor-select) | 8 | `InitializeFiveScriptActionRecords`, `sub_18080A470` | none needed |
@@ -706,6 +722,8 @@ see the gaps below and the section above.
 The cast excess against IDA (12.8 per function against 10.1) was integer-width casts on call results of imports whose
 width dc did not know, pointer arguments cast to `__int64`, and `*(_DWORD *)&v[28]` on stack blobs. What changed:
 
+- **C++ imports** (`src/dc/MangledProto.cpp`): parameter classes and result width from the MSVC-mangled name; constructors are left to
+  the call site (one with a virtual base takes an argument its name does not tell). Test: `tests/cpp_imports.sh`.
 - **Import prototype table** (`src/dc/ImportProtos.cpp`, a compact text table, about 450 lines: UCRT/msvcrt strings,
   stdio, conversion, ctype, math, memory; kernel32, user32, ntdll basics; vcruntime and the decorated msvcp140 `new`,
   `_Xlength_error`, ...). Per name: return class and width (`i u l z h k c b p s w f d v`), parameter classes, `!`
@@ -1034,14 +1052,28 @@ several ranges: the optimiser interleaves the inlined body with the caller's cod
 Scored against the PDB records (`tools/inlines/run.sh O2`; correct = overlaps a true site of the same function by half and names the
 same inlinee; recall counts true sites of 5 or more instructions whose inlinee exists out of line, `--any-template`):
 
-| build | confidence | detected | correct | recall of the 1,774 (O2) / 671 (O1) |
+| build | confidence | detected | correct | recall of the 1,774 (O2) / 671 (O1) / 1,545 (LTCG) |
 |---|---|---|---|---|
 | /O2 | 0, 1, 2 | 792 | 66.9% | 30.3% |
-| /O2 | 1, 2 | 640 | 74.5% | 26.9% |
-| /O2 | 2 | 355 | 80.0% | 15.6% |
+| /O2 | 1, 2 | 609 | 76.7% | 26.3% |
+| /O2 | 2 | 340 | 82.9% | 15.4% |
 | /O1 | 0, 1, 2 | 420 | 60.2% | 38.6% |
-| /O1 | 1, 2 | 334 | 68.0% | 34.1% |
-| /O1 | 2 | 185 | 73.5% | 19.2% |
+| /O1 | 1, 2 | 310 | 72.6% | 33.8% |
+| /O1 | 2 | 171 | 79.5% | 19.2% |
+| LTCG | 0, 1, 2 | 384 | 77.9% | 20.5% |
+| LTCG | 1, 2 | 258 | 91.9% | 16.3% |
+| LTCG | 2 | 111 | 94.6% | 6.9% |
+
+LTCG is link-time code (`/GL` + `/LTCG /OPT:REF`: `tools/truthbench/build.sh --opt LTCG`, `tools/inlines/run.sh LTCG`), where the linker inlines across
+source files and drops functions nothing calls any more: 3,789 true sites have 5 or more instructions, so for most of them there is no function left to name.
+
+A match in which one of the helper's constants has another value is confidence 0 (2026-12-30): over the three builds 18 of 78 such matches were right.
+On haloreach.dll that took `sub_180058EC8` (a 6-instruction thread-local read) from 453 copies to 90; the others read another offset of the same block.
+The price is a copy whose constant the optimiser folded (`pick(b) * 5` with `return 4` inside).
+
+`callers` and `callees` list confidence 1 as `[inlined?]` and 2 as `[inlined]`. A function with no caller left is searched for without the rule that a
+template needs one. Tried and dropped: accepting a match that makes up 75% or more of its function when the function has code of its own around it
+(17 more sites in `/O2`, 3 of them correct).
 
 Recall by size, /O2 all confidences: 5-8 instructions 25%, 9-20 35%, 21-60 30%, over 60 12%. What is missed was rewritten beyond recognition (constants
 folded into the caller's immediates, values shared with the surrounding code, branches threaded) or is too short to tell from its neighbours.
@@ -1269,8 +1301,9 @@ Found by the piece-by-piece recompile loop (`tools/edit_model/localfix.py`) on R
 - The in-memory summary map isn't thread-safe, so dc runs single-threaded in a process
   (`compare --semantic --jobs` forks workers instead). The corpus takes about 18 s cold, 2.5 s with
   a warm summary cache.
-- 256-bit AVX code: 17 haloreach functions keep `__asm` lines for ymm stores and high-half shuffles
-  (a two-half register model would lift them).
+- 256-bit AVX code is right but long: each `ymm` operation is a pair of 128-bit ones (`_mm_add_ps` twice), so a compiler
+  makes SSE code of it, not the original's AVX. `func --check` and `behavecmp` cannot run AVX (the emulator has none) and
+  report such a function as not checkable.
 - One global prints under several names by access size (`dword_X` / `qword_X`); the emit layer merges them.
 
 ## Measuring a change
@@ -1295,3 +1328,27 @@ finds each tagged sub-expression of a statement inside the printed line (searche
 unclaimed match) and records `LineMapLine::spans` = (first column, end column, instruction), the outermost one per
 instruction; the statement's own instruction gets the whole statement. `func --linemap` prints them as `"sp"`.
 reverseme-live uses them to show which piece of a C line runs (docs/release/LIVE_APP.md).
+
+## C++ try / catch (`src/dc/TryCatch.cpp`)
+
+MSVC turns a `catch` block into a function of its own (a funclet) that the EH runtime calls with the parent's frame in `rdx`; it
+returns the address at which the parent goes on, or does not return (`throw;`). The try block itself leaves no instruction: only the
+EH tables (`FuncInfo`, version 3) say which calls are in it.
+
+With `--compilable` / `decompile-all` output:
+
+* The catch blocks are lifted as part of their function. Each try block gets one opaque branch at its start, "an exception came";
+  the structurer turns it into `try { } catch (...) { }`. Frame slots written in a try block and read outside it stay in memory.
+* `catch (class ns::type &)` is printed for a typed catch. The runtime matches classes by name, so `emit` declares an empty class of
+  that name. `catch (T &__rm_exc)` with `__rm_exception()` stands for the object where the block uses it; a thrown pointer or number is
+  caught by value (`__rm_exception_value()`).
+* A few statements the try block and its catch blocks all end with (`v = 0;`) are printed in each of them. Cold code of the try block
+  that the compiler moved behind the function's `ret` (a guarded static's initialisation) is put back into it.
+* A call that cannot throw (a leaf, `memmove`, `free`, a lock) may stand on either side of the edge of a try block. This is used only
+  where the tables say the module was built with `/EHs`. A try block with no other call is left out, with a comment.
+* The finished tree is checked against the tables, call by call (`CheckTries`). Where they disagree the function is printed without its
+  try blocks and says `its try/catch is not in this C (why)`: it then behaves the same only while nothing throws.
+
+`emit` leaves the merged catch blocks out (`a catch block: part of the C of sub_X`), and gives the file `/EHs` or `/EHa` as the tables say.
+Not handled: version 4 tables (`__CxxFrameHandler4`), SEH `__try`, a class caught by value. `behavecmp` runs no exceptions, so it does
+not test the catch blocks. `REVERSEME_DC_NO_TRY=1` turns the recovery off; `tests/try_catch.sh` is the regression test.

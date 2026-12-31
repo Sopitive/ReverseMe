@@ -118,7 +118,6 @@ void Js::detachAll() {
     p->hooked.clear();
 }
 
-bool Js::exitRequested() const { return p->exit; }
 int Js::hookErrors() const { return p->errors; }
 
 static void RunJobs(Js::Impl& im) {

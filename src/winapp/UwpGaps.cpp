@@ -54,7 +54,6 @@ FileHits ScanFile(const std::string& path) {
     static const char* pre[] = { "Windows.", "Microsoft." };
     const size_t kChunk = 16u << 20, kOver = 1024;
     std::vector<uint8_t> b;
-    uint64_t base = 0;
     std::vector<uint8_t> carry;
     for (;;) {
         b = carry; size_t old = b.size();
@@ -95,7 +94,6 @@ FileHits ScanFile(const std::string& path) {
             if (std::search(b.begin(), b.end(), a, a + strlen(a)) != b.end()) h.activates = true;
         if (got < kChunk) break;
         carry.assign(b.end() - (ptrdiff_t)std::min(kOver, b.size()), b.end());
-        base += got;
     }
     return h;
 }

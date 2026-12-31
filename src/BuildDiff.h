@@ -143,11 +143,11 @@ inline Result Diff(const Build& A, const Build& B, const std::map<uint32_t, std:
         {
             std::unordered_map<uint64_t, std::vector<size_t>> keyA, keyB;
             auto keyOf = [&](const Fn& f, const std::vector<long>& mine, const Build& other, bool sideA, bool& ok) {
-                uint64_t h = 0x51; int matched = 0; ok = f.callees.size() >= 2;
+                uint64_t h = 0x51; ok = f.callees.size() >= 2;
                 for (uint32_t c : f.callees) { auto it = (sideA ? A : B).byRva.find(c); if (it == (sideA ? A : B).byRva.end()) { ok = false; break; }
                     long peer = mine[it->second]; if (peer == -1) { ok = false; break; }
                     // the key is expressed in B's address space on both sides
-                    uint32_t bRva = sideA ? other.fns[(size_t)peer].rva : c; h = H(h, bRva); ++matched; }
+                    uint32_t bRva = sideA ? other.fns[(size_t)peer].rva : c; h = H(h, bRva); }
                 h = H(h, f.nCalls); h = H(h, f.indirect); return h; };
             for (size_t i = 0; i < A.fns.size(); ++i) if (mA[i] == -1) { bool ok; uint64_t k = keyOf(A.fns[i], mA, B, true, ok); if (ok) keyA[k].push_back(i); }
             for (size_t i = 0; i < B.fns.size(); ++i) if (mB[i] == -1) { bool ok; uint64_t k = keyOf(B.fns[i], mB, A, false, ok); if (ok) keyB[k].push_back(i); }

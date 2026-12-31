@@ -255,10 +255,6 @@ impl Core {
         self.settings_dirty = true;
     }
 
-    pub fn is_bookmarked(&self, module: &str, rva: u64) -> bool {
-        self.settings.bookmarks.iter().any(|b| b.module == module && b.rva == rva)
-    }
-
     pub fn save_settings_now(&mut self) {
         if let Err(e) = self.settings.save(&self.cfg_dir) {
             self.log.push(format!("settings not saved: {e}"));

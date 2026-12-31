@@ -19,7 +19,6 @@ public:
     TypeOut pointerTo(uint32_t at, int depth);                // a pointer description (kind, flags, ...) located at typeFmt + at
     std::string corr(uint32_t pos, size_t& len, bool& ok, size_t forceLen = 0);   // forceLen 0: guess from the flags   // a correlation descriptor at absolute RVA pos
     void begin(bool newCorr) { nc_ = newCorr; paramStack.clear(); }
-    void setCorrLen(size_t n) { corrLen_ = n; }
     int undecoded = 0;
 private:
     const Img& m_; uint32_t tf_; bool nc_; size_t corrLen_ = 16; std::vector<TypeDef>* defs_;

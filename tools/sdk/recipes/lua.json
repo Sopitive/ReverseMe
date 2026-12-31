@@ -1,6 +1,12 @@
 {
   "name": "lua",
   "profile": "lua",
+  "title": "Lua",
+  "present": "attempt to %s a %s value",
+  "try": ["5.1.4", "5.1.5", "5.2.4", "5.3.4", "5.3.6", "5.4.4", "5.4.6"],
+  "absent": "LuaJIT",
+  "detect": "\\$Lua(?:Version)?: Lua (5\\.[0-9](?:\\.[0-9]+)?) +Copyright",
+  "url_template": "https://www.lua.org/ftp/lua-{version}.tar.gz",
   "versions": {
     "5.4.6": {"url": "https://www.lua.org/ftp/lua-5.4.6.tar.gz", "file": "lua-5.4.6.tar.gz", "strip": 1},
     "5.3.6": {"url": "https://www.lua.org/ftp/lua-5.3.6.tar.gz", "file": "lua-5.3.6.tar.gz", "strip": 1},
@@ -11,5 +17,6 @@
   "includes": ["src"],
   "defines": ["_CRT_SECURE_NO_DEPRECATE", "NDEBUG"],
   "cflags": ["/Gy"],
+  "match_flags": ["/O2", "/O2 /MD", "/O2 /GS-", "/O1", "/O2 /MD /TP /EHsc", "/O2 /TP /EHsc"],
   "link_libs": ["libvcruntime.lib", "kernel32.lib"]
 }

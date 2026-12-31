@@ -19,27 +19,6 @@ const Type* Db::typeByName(const std::string& n) const { auto it = byName_.find(
 const Signature* Db::signature(uint32_t rva) const { auto it = sigIdx_.find(rva); return it == sigIdx_.end() ? nullptr : &sigs_[it->second]; }
 const GlobalVar* Db::global(uint32_t rva) const { auto it = globIdx_.find(rva); return it == globIdx_.end() ? nullptr : &globals_[it->second]; }
 
-const Field* Db::fieldAt(int typeId, int32_t off) const {
-    const Type* T = type(typeId); if (!T) return nullptr;
-    // fields are sorted by offset: binary search, then walk back over the few that can cover `off`
-    auto it = std::upper_bound(T->fields.begin(), T->fields.end(), off, [](int32_t o, const Field& f) { return o < f.off; });
-    const Field* best = nullptr; int steps = 0;
-    while (it != T->fields.begin() && steps++ < 256) {
-        const Field& f = *--it;
-        uint32_t ext = f.size * std::max<uint32_t>(1, f.count);
-        if (off < f.off + (int64_t)ext && (!best || ext < best->size * std::max<uint32_t>(1, best->count))) best = &f;
-        if (f.off < off - 0x10000) break;
-    }
-    return best;
-}
-
-int Db::paramPointee(uint32_t fn, int idx, int32_t* delta) const {
-    const Signature* s = signature(fn);
-    if (!s || idx < 0 || idx >= (int)s->params.size() || s->params[idx].kind != K_PTR) return -1;
-    if (delta) *delta = s->params[idx].delta;
-    return s->params[idx].pointee;
-}
-
 std::string Db::cName(int id) const { const Type* T = type(id); return T ? T->name : "void"; }
 
 static const char* IntName(uint32_t size) {

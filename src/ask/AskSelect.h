@@ -20,8 +20,6 @@ struct Selection {
 
 struct FnInfo { uint32_t rva = 0; uint32_t size = 0; std::string name; };
 
-inline std::string SqlQuote(const std::string& s) { std::string o = "'"; for (char c : s) { if (c == '\'') o += '\''; o += c; } return o + "'"; }
-
 // `SELECT ...` / `WITH ...` runs as written (its first column is the rva); anything else is a
 // WHERE expression over the functions table.
 inline std::string WhereToSql(const std::string& w) {

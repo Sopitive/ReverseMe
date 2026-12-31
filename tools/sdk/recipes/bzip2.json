@@ -1,0 +1,13 @@
+{
+  "name": "bzip2",
+  "profile": "bzip2",
+  "title": "bzip2",
+  "detect": "\\x00(1\\.0\\.[0-9]), [0-9]{1,2}-[A-Z][a-z]{2}-[0-9]{4}\\x00",
+  "url_template": "https://sourceware.org/pub/bzip2/bzip2-{version}.tar.gz",
+  "versions": {},
+  "sources": ["blocksort.c", "huffman.c", "crctable.c", "randtable.c", "compress.c", "decompress.c", "bzlib.c"],
+  "includes": ["."],
+  "defines": ["_CRT_SECURE_NO_DEPRECATE", "_CRT_NONSTDC_NO_DEPRECATE", "NDEBUG"],
+  "cflags": ["/Gy"],
+  "link_libs": ["libvcruntime.lib", "kernel32.lib"]
+}

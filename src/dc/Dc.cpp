@@ -5,6 +5,7 @@
 #include "dc/RetUse.h"
 #include "dc/Prof.h"
 #include "dc/VtFacts.h"
+#include "dc/GoAbi.h"
 #include "../ReAnalysis.h"
 #include "capstone/capstone.h"
 #include <chrono>
@@ -70,14 +71,21 @@ static void LibParamPtr(ParamInfo& p, char c) {
 bool AnalyzePpc(Decompiler& d, const Image& im, uint32_t rva, Function& fn, std::string& err, int depth);
 static std::string ImportThunkTarget(const Function& fn);   // below: the import a pure `jmp [__imp_X]` thunk forwards to   // src/ppc/lift/PpcDcHook.cpp
 
+Decompiler::Decompiler(std::shared_ptr<Image> im) : im_(std::move(im)) { if (im_) go = GoModule::Open(*im_); }
+
 bool Decompiler::analyze(uint32_t rva, Function& fn, std::string& err, int depth, bool top, const Inspection* inspect, std::string* snapshot, LineMap* map) {
     if (im_->be) return AnalyzePpc(*this, *im_, rva, fn, err, depth);   // Xbox 360 (PowerPC) image
+    if (go) return AnalyzeGo(*this, *im_, *go, rva, fn, err, [&](const char* name) {
+        if (!inspect) return;
+        for (const auto& activity : inspect->workflow) if (activity.stage == name) activity.visit(fn);
+        if (snapshot && inspect->stage == name && inspect->stage != "final") *snapshot = FormatIr(fn, map);
+    });
     LiftEnv env;
     env.im = im_.get();
     SetSimplifyImage(im_.get());
     env.noReturn = [&](uint32_t t) { const Summary* s = summary(t, depth - 1); return s && s->noReturn; };
     env.clobbers = [&](uint32_t t) { const Summary* s = summary(t, depth - 1); return s ? s->clobbers : 0xFFFFFFFFu; };
-    env.stackArgs = [&](uint32_t t) { const Summary* s = summary(t, depth - 1); return s && s->known ? (int)s->params.size() - 4 : 0; };
+    env.stackArgs = [&](uint32_t t) { const Summary* s = summary(t, depth - 1); return s && s->known && !s->variadic ? (int)s->params.size() - 4 : -1; };
     std::unordered_map<uint64_t, InlineSite> collapseMap;
     if (CollapseInlines()) {   // opt-in: inlined regions lifted as calls of their templates (Inline.h)
         if (const std::vector<InlineSite>* v = inlineSites(rva))
@@ -97,6 +105,8 @@ bool Decompiler::analyze(uint32_t rva, Function& fn, std::string& err, int depth
     // a __vectorcall HVA result: the rows callers read (RetUse; the same module scan the void rule uses)
     { static bool off = getenv("REVERSEME_DC_NO_RETUSE") != nullptr; if (!off) env.retRows = HvaRowsRead(*im_, rva); }
     env.keepCookie = showCookie_ && top;      // keep /GS visible only for the top (displayed) function
+    static const bool noTry = getenv("REVERSEME_DC_NO_TRY") != nullptr;   // (ablation)
+    env.tries = VoidUnreadReturns() && !noTry && !withoutTries_.count(rva);
     if (!Lift(env, rva, fn, err)) return false;
     // REVERSEME_DC_DUMP=<rva hex>: print the IR after every stage of that function
     static const uint32_t dumpRva = getenv("REVERSEME_DC_DUMP") ? (uint32_t)strtoul(getenv("REVERSEME_DC_DUMP"), nullptr, 16) : 0;
@@ -145,6 +155,8 @@ bool Decompiler::analyze(uint32_t rva, Function& fn, std::string& err, int depth
         // find and correct dc's faulting return-expr for those initializers; until then, keep the original rule.
         fn.retIntUnread = !ru.intRead; fn.retFltUnread = !ru.fltRead;
         fn.retDirectRead = !off && ReturnUse(*im_, rva).directRead;
+        fn.retIntByCallers = !off && ReturnUse(*im_, rva).onlyIntAtOnce;
+        fn.retFltAtOnce = !off && ReturnUse(*im_, rva).fltAtOnce;
         fn.retIntNarrow = ru.intRead && !ru.intWide;
         // Int-vs-float return disambiguation, independent of the void-gating above: when callers read
         // xmm0 but never rax, the result is a float even in readable mode (where RetUse is otherwise
@@ -321,6 +333,7 @@ const Summary* Decompiler::summary(uint32_t rva, int depth) {
 }
 
 const Summary* Decompiler::summaryRaw(uint32_t rva, int depth) {
+    if (go) { auto g = sums_.find(rva); if (g == sums_.end()) g = sums_.emplace(rva, GoSummary(go->sig(rva))).first; return &g->second; }
     if (dfs_.empty() && open_.empty()) syncMode();   // top level only: never under an analysis in progress
     auto it = sums_.find(rva);
     if (it != sums_.end()) {
@@ -693,6 +706,14 @@ bool Decompiler::decompileImpl(uint32_t rva, std::string& out, std::string& err,
         }
     }
     out = EmitC(*this, fn, o);
+    if (out.empty() && !fn.tries.empty()) {   // the text would not say what its exception tables say: without its try blocks
+        std::string why = fn.tryWhy;
+        withoutTries_.insert(rva);
+        fn = Function();
+        if (!analyze(rva, fn, err, envDepth > 0 ? envDepth : maxDepth, true, inspect, &out, o.lineMap)) return false;
+        fn.tryWhy = why;
+        out = EmitC(*this, fn, o);
+    }
     prof::Flush();
     if (IsChkstk(image(), rva)) {   // the stack probe: its input is rax, which no C prototype can say
         char va[32];

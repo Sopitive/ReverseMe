@@ -1,0 +1,42 @@
+{
+ "name": "glfw",
+ "title": "GLFW",
+ "profile": "imgui",
+ "detect": "\\x00(3\\.[0-9]\\.[0-9]{1,2}) Win32 ",
+ "url_template": "https://github.com/glfw/glfw/archive/refs/tags/{version}.tar.gz",
+ "versions": {},
+ "sources": [
+  "src/*.c"
+ ],
+ "exclude": [
+  "src/x11_*",
+  "src/wl_*",
+  "src/cocoa_*",
+  "src/posix_*",
+  "src/linux_*",
+  "src/glx_*",
+  "src/xkb_*",
+  "src/null_*",
+  "src/mir_*",
+  "src/nsgl_*"
+ ],
+ "includes": [
+  "include",
+  "src"
+ ],
+ "defines": [
+  "_CRT_SECURE_NO_WARNINGS",
+  "_CRT_NONSTDC_NO_WARNINGS",
+  "NDEBUG",
+  "_GLFW_WIN32",
+  "UNICODE",
+  "_UNICODE"
+ ],
+ "cflags": [
+  "/Gy"
+ ],
+ "link_libs": [
+  "libvcruntime.lib",
+  "kernel32.lib"
+ ]
+}

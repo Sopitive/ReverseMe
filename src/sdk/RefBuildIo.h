@@ -11,7 +11,7 @@ namespace refbuild {
 bool Download(const std::string& url, const std::string& dest, std::string& err);
 
 // Extract a .tar / .tar.gz into root: the first `strip` path components dropped; links, members whose
-// path has a '..' component, and members left with no path are skipped (tools/sdk/rb_fetch.py's rules).
+// path has a '..' component, and members left with no path are skipped.
 bool ExtractTar(const std::string& archive, const std::string& root, int strip, std::string& err);
 // Extract every member of a .zip into root (zipfile.extractall: '', '.', '..' components dropped).
 bool ExtractZip(const std::string& archive, const std::string& root, std::string& err);

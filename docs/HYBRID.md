@@ -9,9 +9,8 @@ patching / code caving / detouring, aimed at a decompile-project's own workflow 
 
 **Status: `reverseme hybrid <module> <function>... --src <file.c>` is a real, working verb** (`src/HybridVerb.h`,
 help in `docs/release/HYBRID.md` / `reverseme help hybrid`). The real work (classify/plan/build/verify,
-docs above) runs natively in `src/hybrid/` -- a port of the Python toolkit `tools/hybrid/rmh/` +
-`tools/hybrid/takeover.py`, which stays in the tree as the tests' oracle; the binary needs no Python. Exercised end to end by `tests/hybrid.sh` -- both directly (`tools/hybrid/fixture_test.py`,
-which also proves equivalence by loading the result under wine) and through the real CLI verb -- against
+docs above) runs natively in `src/hybrid/` (no Python). Exercised end to end by `tests/hybrid.sh`, whose checker (`tests/_hybrid_check.py`) reads the result independently
+and proves equivalence by loading it under wine -- against
 `tests/hybrid_target/ht.c`: a small, self-contained (`-nostdlib`) fixture with one function built for each
 case (a leaf, a loop, a dense switch, an import call, a global read/write, a big multi-branch function, a
 still-bigger multi-chunk one, an edited one, and a `__try/__except` one that must be refused). There is no
@@ -38,36 +37,36 @@ Tried in this order, automatically, per function:
    (`span-too-small`, below `MIN_SPAN` = 5 bytes) -- that one genuinely can't be taken over by code-patching
    alone.
 
-A function first goes through `classify.classify()`; any refusal there (`span-too-small`, `needs-eh`,
+A function first goes through `Classify()`; any refusal there (`span-too-small`, `needs-eh`,
 `multi-piece`, `chained-pieces`, `indirect-unwind`, `machframe`, `interior-entry`, `custom-convention`,
-`primitive`) means a placement strategy is never tried for it. `classify.Facts` can also be given a
+`primitive`) means a placement strategy is never tried for it. Its facts can also come from a
 `manifest.jsonl` (an `emit` tree's) and a `bytes.json` census (an `emit --bytes none --bytes-eh all --link`
 run) to add `needs-eh` / `primitive` reasons from real analysis; the fixture proof runs with neither (nothing
 in it needs them).
 
-## The pieces (`tools/hybrid/rmh/`)
+## The pieces (`src/hybrid/`)
 
 | file | job |
 |---|---|
-| `peimg.py` | a small, exact PE32+ model: read, patch, byte-for-byte |
-| `pewrite.py` | append a section, recompute the checksum, strip an Authenticode signature a patched copy can't keep |
-| `pdata.py` | the x64 exception directory: `RUNTIME_FUNCTION` + `UNWIND_INFO` decode/encode |
-| `coff.py` | a COFF object reader (sections, symbols, relocations) |
-| `asmparse.py` | `clang -S` output (AT&T, `x86_64-pc-windows-msvc`) -> basic blocks, SEH directives kept as recoverable labels |
-| `emitasm.py` | re-emit chosen chunks of parsed functions as assembly; probe real sizes by assembling |
-| `chunker.py` | partition a function's blocks into spans that fit given byte budgets, proven by assembling |
-| `caves.py` | decode free executable ranges in `.text` (not wired into the allocator yet -- see below) |
-| `areas.py` | the two sections hybrid appends (`.rmx` code, `.rmd` data): allocate now, resolve to an RVA once a base exists |
-| `classify.py` | can a function be taken over at all; every refusal carries a reason |
-| `link.py` | a one-purpose linker: apply an object's relocations against RVAs this run decided |
-| `unwind.py` | build `UNWIND_INFO` bytes from clang's `.seh_*` directives; chained info for a continuation/hook's extra pieces |
-| `unit.py` | the per-function record: strategy, chunks, status, refusal reasons |
-| `plan.py` | choose a strategy per function (classify already allowed) |
-| `build.py` | relink every chunk at its final address, rebuild unwind data and the exception table, patch the image |
-| `symbols.py` | names -> addresses (a module's own function list, `__chkstk`/`memcpy`-family libcalls) |
-| `toolchain.py` | the clang invocation (same target flags as `emit`'s Makefile) |
+| `Pe.h` | a small, exact PE32+ model: read, patch, byte-for-byte |
+| `PeWrite.h` | append a section, recompute the checksum, strip an Authenticode signature a patched copy can't keep |
+| `Pdata.h` | the x64 exception directory: `RUNTIME_FUNCTION` + `UNWIND_INFO` decode/encode |
+| `Coff.h` | a COFF object reader (sections, symbols, relocations) |
+| `AsmParse.h` | `clang -S` output (AT&T, `x86_64-pc-windows-msvc`) -> basic blocks, SEH directives kept as recoverable labels |
+| `EmitAsm.h` | re-emit chosen chunks of parsed functions as assembly; probe real sizes by assembling |
+| `Chunker.h` | partition a function's blocks into spans that fit given byte budgets, proven by assembling |
+| `Caves.h` | decode free executable ranges in `.text` (not wired into the allocator yet -- see below) |
+| `Unit.h` | the two sections hybrid appends (`.rmx` code, `.rmd` data): allocate now, resolve to an RVA once a base exists |
+| `Classify.h` | can a function be taken over at all; every refusal carries a reason |
+| `Link.h` | a one-purpose linker: apply an object's relocations against RVAs this run decided |
+| `Unwind.h` | build `UNWIND_INFO` bytes from clang's `.seh_*` directives; chained info for a continuation/hook's extra pieces |
+| `Unit.h` | the per-function record: strategy, chunks, status, refusal reasons |
+| `Plan.h` | choose a strategy per function (classify already allowed) |
+| `Build.h` | relink every chunk at its final address, rebuild unwind data and the exception table, patch the image |
+| `Symbols.h` | names -> addresses (a module's own function list, `__chkstk`/`memcpy`-family libcalls) |
+| `Toolchain.h` | the clang invocation (same target flags as `emit`'s Makefile) |
 
-`tools/hybrid/fixture_test.py` drives all of it: classify every candidate, compile the (optionally edited)
+`Hybrid.h` drives all of it: classify every candidate, compile the (optionally edited)
 source once, probe sizes, plan, build onto a copy, then verify (byte-diff, exception-table sanity, reload).
 
 ## Why render() always emits every function, and what that costs
@@ -93,8 +92,7 @@ tables in one `.rdata`, each at its own offset). Two fixes came out of that, in 
 ## Project layout: many functions, grouped into classes, built in one pass
 
 Everything above takes one `--src` file and a function list, fresh, every call -- fine for one or two
-functions, not for working on dozens over many sessions. `tools/hybrid/rmh/project.py` +
-`tools/hybrid/project_cli.py` add a persistent project on top, with one rule enforced throughout: **a
+functions, not for working on dozens over many sessions. `Project.h` adds a persistent project on top, with one rule enforced throughout: **a
 function must belong to a class, and the class must already exist.** There is no way to add a loose function
 with no class. A "class" here is just a name you choose -- a real C++ class/struct name if the function is a
 method and you know it, or any name that groups them sensibly otherwise (a subsystem, a file the original
@@ -128,11 +126,9 @@ reverseme hybrid project status    <project-dir> [--json]
 reverseme hybrid project build     <project-dir> --out <path> [--apply] [--json]  # every class, one output
 ```
 
-`src/HybridVerb.h`'s `RunProject()` runs the native project engine (`src/hybrid/Project.h`, the port of
-`project_cli.py`), same shape as the single-shot verb: `init` resolves the module via `AnnotTarget` (the same way every other verb does) before handing off;
+`src/HybridVerb.h`'s `RunProject()` runs the native project engine (`src/hybrid/Project.h`), same shape as the single-shot verb: `init` resolves the module via `AnnotTarget` (the same way every other verb does) before handing off;
 `build --out` gets the same `UnsafeOutPath` refusal (the module itself, or a path that looks like a game
-install) unless `--apply` says otherwise. `python3 -I tools/hybrid/project_cli.py ...` still works directly
-(the tests compare the two), same as `takeover.py` for the single-shot verb.
+install) unless `--apply` says otherwise.
 
 `build` compiles each class's `src.c` **separately** (its own clang invocation, its own COFF symbol
 numbering -- the multi-class reason `unit.py` now carries its own `.funcs`/`.rest` instead of one shared

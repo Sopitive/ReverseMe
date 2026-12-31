@@ -13,6 +13,7 @@
 #include "dc/Lift.h"
 #include "dc/RetUse.h"
 #include "dc/Passes.h"
+#include "dc/GoAbi.h"
 #include "capstone/capstone.h"
 #include <optional>
 #include <array>
@@ -125,6 +126,12 @@ static void InitRegs() {
     g_regInit = true;
 }
 static inline RegInfo RI(unsigned r) { return r < X86_REG_ENDING ? g_reg[r] : RegInfo{}; }
+} // namespace
+bool RegIndex(unsigned r, int& kind, int& idx, int& size) {
+    static const bool once = (InitRegs(), true); (void)once;
+    RegInfo i = RI(r); kind = i.kind; idx = i.idx; size = i.size; return kind == 1 || kind == 2;
+}
+namespace {
 
 struct Insn {
     uint64_t addr = 0; uint16_t size = 0; unsigned id = 0;
@@ -141,6 +148,7 @@ struct FState {
     int dynT = -1; uint64_t dynSite = 0;
     std::optional<int64_t> fr[16];
     std::optional<uint64_t> rax;
+    uint64_t cont = 0;   // in a catch block: the address in the parent last put in rax
 };
 
 static CondCode CcOf(unsigned id, bool& ok) {
@@ -176,7 +184,7 @@ static bool IsJcc(unsigned id) {
 struct JumpTable {
     bool ok = false;
     unsigned idxReg = 0;            // capstone reg read as the switch index at the jmp
-    std::vector<uint64_t> targets;  // per index value
+    std::vector<uint64_t> targets;  // per index value (0: a value that never comes)
     uint64_t defaultVa = 0;
     uint64_t count = 0;
     uint64_t idxAt = 0;             // instruction before which the index register is read (0 = at the jmp)
@@ -189,6 +197,11 @@ public:
     uint32_t root = 0;
     std::vector<std::pair<uint32_t, uint32_t>> frags;
     uint32_t leafEnd = 0;
+    int64_t est = 0;                          // the frame a catch block gets in rdx
+    const TryRegion::Catch* catchAt(uint32_t rva) const {   // the catch block (a funclet) this address is in
+        for (auto& T : fn.tries) for (auto& C : T.catches) if (rva >= C.funclet && rva < C.end) return &C;
+        return nullptr;
+    }
     std::map<uint64_t, Insn> insns;
     std::set<uint64_t> leaders;
     std::map<uint64_t, JumpTable> tables;     // jmp insn addr -> table
@@ -208,6 +221,7 @@ public:
     bool inFn(uint64_t va) const {
         uint32_t rva = im.vaToRva(va); if (rva == 0xFFFFFFFFu) return false;
         if (!im.isExec(rva)) return false;
+        if (!fn.tries.empty() && catchAt(rva)) return true;
         if (rva != root && im.isFunctionStart(rva)) return false;
         if (!frags.empty()) { for (auto& f : frags) if (rva >= f.first && rva < f.second) return true; return false; }
         return rva >= root && rva < leafEnd;
@@ -216,16 +230,21 @@ public:
     // A leaf (no .pdata) spans up to the next .pdata function, which can hold other leaf functions: a forward jmp whose
     // target lies past int3 padding to an aligned start is a tail call into another function, not more of this one (the
     // thunk sub_14117AD70 `add rcx, 20h; jmp sub_14117ADD0` printed its target's body as its own)
-    bool pastPadding(uint64_t from, uint64_t to) const {
+    bool pastPadding(uint64_t from, uint64_t to) {
         if (!frags.empty() || to <= from) return false;
         uint32_t a = im.vaToRva(from), b = im.vaToRva(to);
         if (a == 0xFFFFFFFFu || b == 0xFFFFFFFFu || b - a > 0x10000 || !im.valid(a, b - a)) return false;
-        for (uint32_t r = a; r + 1 < b; ++r)
+        bool sync = true;   // (0xCC is also an operand byte -- `movss xmm1, xmm4` -- so int3 counts where an instruction starts)
+        for (uint32_t r = a; r + 1 < b;) {
             if (im.img[r] == 0xCC) {   // a run of int3 up to an aligned boundary, then code
                 uint32_t e = r; while (e < b && im.img[e] == 0xCC) ++e;
                 if ((e & 0xF) == 0 && e <= b) return true;
-                r = e;
+                r = e; continue;
             }
+            Insn in;
+            if (sync && !decodeOne(base + r, in)) sync = false;   // data in the code (a jump table): byte by byte from here
+            r += sync ? in.size : 1;
+        }
         return false;
     }
 
@@ -383,11 +402,17 @@ public:
             else { tgt = im.u64(tableRva + (uint32_t)ti * 8); }
             return inFn(tgt);
         };
-        if (!count) {   // unbounded: read while entries look like code inside the function
-            for (uint64_t i = 0; i < 512; ++i) { uint64_t t; if (!entry(i, t)) break; count = i + 1; }
+        // a zero entry: a value the source rules out (`default: __assume(0)`), jumped to by nobody
+        auto gap = [&](uint64_t i) { return !mapRva && (entKind == 1 ? im.valid(tableRva + (uint32_t)i * 4, 4) && !im.u32(tableRva + (uint32_t)i * 4)
+                                                                     : im.valid(tableRva + (uint32_t)i * 8, 8) && !im.u64(tableRva + (uint32_t)i * 8)); };
+        if (!count) {   // unbounded: read while entries look like code inside the function (past a gap when more follow it: sub_1802D6F48's
+            for (uint64_t i = 0; i < 512; ++i) {   // 30 cases, 12 zeros, 9 cases -- its last nine were lost)
+                uint64_t t; if (entry(i, t)) { count = i + 1; continue; }
+                if (!count || !gap(i)) break;
+            }
             if (!count) return jt;
         }
-        for (uint64_t i = 0; i < count; ++i) { uint64_t t = 0; if (!entry(i, t)) return jt; jt.targets.push_back(t); }
+        for (uint64_t i = 0; i < count; ++i) { uint64_t t = 0; if (!entry(i, t)) { if (!gap(i)) return jt; t = 0; } jt.targets.push_back(t); }
         // the switch index register as read at the jmp
         static const x86_reg r64[16] = { X86_REG_RAX, X86_REG_RCX, X86_REG_RDX, X86_REG_RBX, X86_REG_RSP, X86_REG_RBP, X86_REG_RSI, X86_REG_RDI,
                                          X86_REG_R8, X86_REG_R9, X86_REG_R10, X86_REG_R11, X86_REG_R12, X86_REG_R13, X86_REG_R14, X86_REG_R15 };
@@ -403,6 +428,10 @@ public:
     // ---- decoding ----------------------------------------------------------
     bool decode(std::string& err) {
         std::deque<uint64_t> work; work.push_back(base + root); leaders.insert(base + root);
+        for (auto& T : fn.tries) {
+            for (auto& C : T.catches) { work.push_back(base + C.funclet); leaders.insert(base + C.funclet); }
+            for (auto& r : T.ranges) { leaders.insert(base + r.first); leaders.insert(base + r.second); }
+        }
         size_t budget = env.maxInsns;
         for (int pass = 0; pass < 8; ++pass) {
         if (pass > 0) {   // jump tables whose base register was set up in code decoded later
@@ -414,7 +443,7 @@ public:
                 JumpTable jt = recoverTable(in);
                 if (!jt.ok) continue;
                 tables[kv.first] = jt;
-                for (auto t : jt.targets) { leaders.insert(t); work.push_back(t); }
+                for (auto t : jt.targets) if (t) { leaders.insert(t); work.push_back(t); }
                 if (jt.defaultVa && inFn(jt.defaultVa)) { leaders.insert(jt.defaultVa); work.push_back(jt.defaultVa); }
             }
             if (work.empty()) break;
@@ -429,6 +458,7 @@ public:
                 insns[va] = in;
                 uint64_t next = va + in.size;
                 unsigned id = in.id;
+                if (id == X86_INS_LEA && !fn.tries.empty()) if (uint64_t t = contOf(in)) { leaders.insert(t); work.push_back(t); }
                 if (id == X86_INS_RET || id == X86_INS_RETF || id == X86_INS_INT3 || id == X86_INS_UD2 || id == X86_INS_HLT) { leaders.insert(next); break; }
                 if (id == X86_INS_INT && in.x.op_count == 1 && in.x.operands[0].imm == 0x29) { leaders.insert(next); break; }
                 if (id == X86_INS_JMP) {
@@ -437,7 +467,7 @@ public:
                     if (o.type == X86_OP_IMM) { uint64_t t = (uint64_t)o.imm; if (inFn(t) && !pastPadding(next, t)) { leaders.insert(t); work.push_back(t); } }
                     else if (o.type == X86_OP_REG || (o.type == X86_OP_MEM && o.mem.base != X86_REG_RIP)) {
                         JumpTable jt = recoverTable(in);
-                        if (jt.ok) { tables[va] = jt; for (auto t : jt.targets) { leaders.insert(t); work.push_back(t); }
+                        if (jt.ok) { tables[va] = jt; for (auto t : jt.targets) if (t) { leaders.insert(t); work.push_back(t); }
                                      if (jt.defaultVa && inFn(jt.defaultVa)) { leaders.insert(jt.defaultVa); work.push_back(jt.defaultVa); } }
                     }
                     break;
@@ -487,6 +517,14 @@ public:
         }
         if (insns.empty()) { err = "no instructions decoded"; return false; }
         return true;
+    }
+
+    // `lea rax, [parent code]` in a catch block: where the parent goes on once it returns
+    uint64_t contOf(const Insn& in) const {
+        if (in.id != X86_INS_LEA || in.x.op_count != 2 || in.x.operands[0].reg != X86_REG_RAX || in.x.operands[1].mem.base != X86_REG_RIP) return 0;
+        if (!catchAt(im.vaToRva(in.addr))) return 0;
+        uint64_t t = in.addr + in.size + (uint64_t)in.x.operands[1].mem.disp;
+        return inFn(t) && !catchAt(im.vaToRva(t)) ? t : 0;
     }
 
     static bool IsNoReturnImport(const std::string& n) { return IsNoReturnImportName(n); }
@@ -745,7 +783,73 @@ public:
 
     void liftRows(Term& t) { for (int k = 1; k < env.retRows && k <= 3; ++k) t.retRows[k - 1] = VarE(xmmPh(k), 16); }
 
+    // Outgoing stack argument slots ([rsp+20h] up) the function writes, counted without a gap. Also through a copy of the stack
+    // pointer the prologue made (`mov r11, rsp; ...; mov [r11-180h], rax`, sub_180101180). Too many only costs dead candidates.
+    int outSlotCount = -1;
+    int outSlots() {
+        if (outSlotCount >= 0) return outSlotCount;
+        std::map<unsigned, int64_t> at;   // frame registers: offset from the entry's rsp
+        at[X86_REG_RSP] = 0;
+        std::vector<int64_t> stores;
+        bool prologue = true; int64_t eaxImm = 0;
+        for (auto& [va, in] : insns) {
+            const int n = in.x.op_count; const cs_x86_op* o = in.x.operands;
+            if (n && o[0].type == X86_OP_MEM && (o[0].access & CS_AC_WRITE) && o[0].mem.index == X86_REG_INVALID) {
+                auto it = at.find(o[0].mem.base);
+                if (it != at.end()) stores.push_back(it->second + o[0].mem.disp);
+            }
+            if (in.id == X86_INS_CALL || in.mnem[0] == 'j') { if (!(in.id == X86_INS_CALL && eaxImm)) prologue = false; at.erase(X86_REG_RAX); at.erase(X86_REG_R11); continue; }
+            if (prologue && in.id == X86_INS_PUSH) { at[X86_REG_RSP] -= 8; continue; }
+            if (n != 2 || o[0].type != X86_OP_REG) continue;
+            if (in.id == X86_INS_MOV && o[0].reg == X86_REG_EAX && o[1].type == X86_OP_IMM) eaxImm = o[1].imm;
+            if (o[0].reg == X86_REG_RSP) {
+                if (prologue && in.id == X86_INS_SUB) at[X86_REG_RSP] -= o[1].type == X86_OP_IMM ? o[1].imm : eaxImm;
+                continue;
+            }
+            if (prologue && in.id == X86_INS_MOV && o[1].type == X86_OP_REG && at.count(o[1].reg)) { at[o[0].reg] = at[o[1].reg]; continue; }
+            if (prologue && in.id == X86_INS_LEA && o[1].mem.index == X86_REG_INVALID && at.count(o[1].mem.base)) { at[o[0].reg] = at[o[1].mem.base] + o[1].mem.disp; continue; }
+            if (o[0].access & CS_AC_WRITE) { at.erase(o[0].reg); if (o[0].reg == X86_REG_EAX) at.erase(X86_REG_RAX); if (o[0].reg == X86_REG_R11D) at.erase(X86_REG_R11); }
+        }
+        std::set<int64_t> w;
+        for (int64_t s : stores) w.insert(s - at[X86_REG_RSP] - 0x20);
+        outSlotCount = 0;
+        while (outSlotCount < kMaxStackParams && w.count(8 * (int64_t)outSlotCount)) ++outSlotCount;
+        return outSlotCount;
+    }
+
+    // Go: arguments in its own registers, everything volatile (resolved after SSA: GoAbi.cpp ResolveGoCalls)
+    void emitGoCall(EP target, uint32_t targetRva, const std::string& importName, bool tail, bool noRet) {
+        const GoSig* g = targetRva ? &env.go->sig(targetRva) : nullptr;
+        int disp = 0, bytes = 0;
+        if (g && (g->kind == GoSig::DuffZero || g->kind == GoSig::DuffCopy) && env.go->duff(targetRva, disp, bytes)) {   // clear / copy a block, entered part way in
+            const bool zero = g->kind == GoSig::DuffZero;
+            int t = ph(LocKind::Tmp, (int64_t)(cur ? cur->addr : 0) * 4 + 2, 8);
+            EP to = disp ? Mk(Op::Add, 8, { regRead64(RDI), Cst((uint64_t)disp, 8) }) : regRead64(RDI);
+            assign(t, zero ? IntrinE("!memset", 8, { to, Cst(0, 4), Cst((uint64_t)bytes, 8) }) : IntrinE("!memcpy", 8, { to, regRead64(RSI), Cst((uint64_t)bytes, 8) }));
+            for (int r : { RDI, RSI }) if (r == RDI || !zero) { st.fr[r].reset(); assign(gprPh(r), UndefE(8)); }
+            clobberFlags(); return;
+        }
+        auto ci = std::make_shared<CallInfo>();
+        ci->target = target; ci->targetRva = targetRva; ci->importName = importName; ci->tail = tail; ci->noReturn = noRet; ci->spAtCall = tail ? st.sp + 8 : st.sp;
+        for (int r : kGoInt) ci->candArgs.push_back(regRead64(r));
+        for (int x = 0; x < 15; ++x) ci->candArgs.push_back(VarE(xmmPh(x), 16));
+        int stack = 0;
+        if (g) { for (auto& p : g->params) if (p.reg < 0) stack = std::max(stack, p.off / 8 + 1); if (g->kind == GoSig::StackAbi) stack = std::clamp((g->argBytes + 7) / 8, 0, kMaxStackParams); }
+        auto width = [&](int k) { const int left = g && g->kind == GoSig::StackAbi ? g->argBytes - 8 * k : 8; return (uint8_t)(left == 1 || left == 2 || left == 4 ? left : 8); };   // (a last result can be an int32)
+        for (int k = 0; k < stack; ++k) ci->candArgs.push_back(Mk(Op::Load, width(k), { StackAddrE(ci->spAtCall + 8 * k) }));
+        Stmt s; s.k = SK::Call; s.call = ci;
+        for (int r : kGoInt) s.defs.push_back(gprPh(r));
+        for (int x = 0; x < 15; ++x) s.defs.push_back(xmmPh(x));
+        for (int r : { RDX, R12, R13, R15 }) s.defs.push_back(gprPh(r));
+        s.defs.push_back(flagsPh());
+        emit(std::move(s));
+        for (int r = 0; r < 16; ++r) if (r != RSP && r != RBP && r != R14) st.fr[r].reset();
+        st.rax.reset();
+        if (g && g->kind == GoSig::StackAbi) for (int k = 0; k < stack; ++k) store(StackAddrE(ci->spAtCall + 8 * k), IntrinE("__stack_result", width(k), { Cst((uint64_t)k * 8, 4), Cst((uint64_t)(cur ? cur->addr : 0), 8) }), width(k));
+    }
+
     void emitCall(EP target, uint32_t targetRva, const std::string& importName, bool tail, bool noRet) {
+        if (env.go) return emitGoCall(target, targetRva, importName, tail, noRet);
         auto ci = std::make_shared<CallInfo>();
         ci->target = target; ci->targetRva = targetRva; ci->importName = importName; ci->tail = tail; ci->noReturn = noRet;
         ci->spAtCall = tail ? st.sp + 8 : st.sp;
@@ -754,8 +858,10 @@ public:
         for (int k = 0; k < 4; ++k) ci->candArgs.push_back(regRead64(argRegs[k]));
         for (int k = 0; k < 4; ++k) ci->candArgs.push_back(VarE(xmmPh(k), 16));
         // 12 stack candidates (16 arguments), more when the callee's summary takes more (up to kMaxStackParams + 4)
-        int nStack = 12;
-        if (targetRva && env.stackArgs) nStack = std::clamp(env.stackArgs(targetRva), 12, kMaxStackParams);
+        // ... or when this function writes more outgoing slots in a row and the callee does not say how many it takes: 16 arguments
+        // were passed at most, and pn_string_addf lost the last two bytes of a UUID (sub_1800F7A40)
+        int nStack = targetRva && env.stackArgs ? env.stackArgs(targetRva) : -1;
+        nStack = std::clamp(nStack < 0 ? outSlots() : nStack, 12, kMaxStackParams);
         for (int k = 0; k < nStack; ++k) ci->candArgs.push_back(Mk(Op::Load, 8, { StackAddrE(ci->spAtCall + 0x20 + 8 * k) }));
         Stmt s; s.k = SK::Call; s.call = ci;
         uint32_t m = (targetRva && env.clobbers) ? env.clobbers(targetRva) : 0xFFFFFFFFu;
@@ -957,6 +1063,9 @@ public:
                 int t = ph(LocKind::Tmp, (int64_t)in.addr, s0);
                 assign(t, a);
                 EP av = VarE(t, s0);
+                if (s0 != 1) {   // `mul rdx`: the high half overwrites the operand before the low half (and the flags) read it
+                    int tb = ph(LocKind::Tmp, (int64_t)in.addr + 1, s0); assign(tb, b); b = VarE(tb, s0);
+                }
                 if (s0 == 1) { regWrite(X86_REG_AX, Mk(Op::Mul, 2, { Mk(sgn ? Op::SExt : Op::ZExt, 2, { av }), Mk(sgn ? Op::SExt : Op::ZExt, 2, { b }) })); clobberFlags(); return; }
                 unsigned lo = s0 == 8 ? X86_REG_RAX : s0 == 4 ? X86_REG_EAX : X86_REG_AX, hi = s0 == 8 ? X86_REG_RDX : s0 == 4 ? X86_REG_EDX : X86_REG_DX;
                 regWrite(hi, Mk(sgn ? Op::SMulHi : Op::UMulHi, s0, { av, b }));
@@ -1137,11 +1246,19 @@ public:
             const unsigned rr[4] = { X86_REG_EAX, X86_REG_EBX, X86_REG_ECX, X86_REG_EDX };
             for (int k = 0; k < 4; ++k) regWrite(rr[k], VarE(t[k], 4));
             return; }
-        case X86_INS_VZEROUPPER: return;   // only clears the upper ymm halves, which the 128-bit model does not hold
+        case X86_INS_VZEROUPPER: for (int k = 0; k < 16; ++k) upperWrite(k, Cst(0, 16)); return;
+        case X86_INS_LDMXCSR: case X86_INS_VLDMXCSR: { Stmt s; s.k = SK::Asm; s.text = in.mnem; s.val = IntrinE("!_mm_setcsr", 0, { Mk(Op::Load, 4, { memAddr(O(0)) }) }); emit(s); return; }
+        case X86_INS_STMXCSR: case X86_INS_VSTMXCSR: { int v = ph(LocKind::Tmp, (int64_t)in.addr, 4); assign(v, IntrinE("!_mm_getcsr", 4, {})); store(memAddr(O(0)), VarE(v, 4), 4); return; }
+        case X86_INS_FXSAVE: case X86_INS_FXSAVE64: case X86_INS_FXRSTOR: case X86_INS_FXRSTOR64: {
+            Stmt s; s.k = SK::Asm; s.text = in.mnem; s.val = IntrinE("!_" + in.mnem, 0, { memAddr(O(0)) }); emit(s); return; }
         case X86_INS_XGETBV: { regWrite(X86_REG_EAX, IntrinE("_xgetbv_lo", 4, { regRead(X86_REG_ECX) })); regWrite(X86_REG_EDX, IntrinE("_xgetbv_hi", 4, { regRead(X86_REG_ECX) })); return; }
         default: break;
         }
-        if (liftSse(in)) return;
+        if (liftSse(in)) {   // a VEX instruction that writes an xmm register clears the upper half
+            if (ymmFn && in.mnem[0] == 'v' && x.op_count && x.operands[0].type == X86_OP_REG && RI(x.operands[0].reg).kind == 2 && RI(x.operands[0].reg).size == 16
+                && !std::any_of(x.operands, x.operands + x.op_count, [](const cs_x86_op& o) { return o.size == 32; })) upperWrite(RI(x.operands[0].reg).idx, Cst(0, 16));
+            return;
+        }
         unsupported();
     }
 
@@ -1149,61 +1266,124 @@ public:
     static bool SseSetsFlags(const std::string& m) {
         return m.rfind("ptest", 0) == 0 || m.rfind("test", 0) == 0 || m.rfind("pcmpestr", 0) == 0 || m.rfind("pcmpistr", 0) == 0;
     }
-    // SSE / AVX scalar + common packed forms. Returns false when not handled.
-    // 256-bit AVX on the 128-bit register model: a ymm register holds its low half only. An
-    // operation is lifted when the low half of its result depends only on the low halves of its
-    // sources (lane-wise arithmetic and in-lane shuffles, broadcasts, vinsertf128, the low-half
-    // selections of vextractf128 / vperm2f128); anything that needs a high half, and every
-    // 32-byte store, is printed as __asm (its outputs are opaque), never approximated.
+    // 256-bit AVX as pairs of 128-bit operations: ymm k is xmm k plus its upper half, a register of its own (Xmm 16 + k) that
+    // only functions with ymm operands have. A lane-wise instruction is the same operation on each half, a 32-byte access two
+    // 16-byte ones, and the lane-crossing ones pick halves. What is not listed prints as __asm (its outputs are opaque).
+    bool ymmFn = false;   // the function has a ymm operand
+    EP upperOf(unsigned r) { return VarE(ph(LocKind::Xmm, 16 + RI(r).idx, 16), 16); }
+    void upperWrite(int idx, EP v) { if (ymmFn) assign(ph(LocKind::Xmm, 16 + idx, 16), std::move(v)); }
     bool liftYmm(const Insn& in, const std::string& m) {
         const cs_x86& x = in.x;
         auto O = [&](int i) -> const cs_x86_op& { return x.operands[i]; };
-        auto low = [&](int i) -> EP {   // the low 128 bits of operand i
-            const cs_x86_op& o = O(i);
-            if (o.type == X86_OP_MEM) return tagLoad(Mk(Op::Load, std::min<uint8_t>(o.size ? o.size : 16, 16), { memAddr(o) }));
-            if (o.type == X86_OP_IMM) return Cst((uint64_t)o.imm, 1);
-            return regRead(o.reg);
+        const int n = x.op_count;
+        const uint64_t imm = O(n - 1).type == X86_OP_IMM ? (uint64_t)O(n - 1).imm : 0;
+        auto isMem = [&](int i) { return O(i).type == X86_OP_MEM; };
+        auto isVec = [&](int i) { return O(i).type == X86_OP_REG && RI(O(i).reg).kind == 2; };
+        auto wide = [&](int i) { return O(i).size == 32; };
+        auto at = [&](int i, int off) { EP a = memAddr(O(i)); return off ? Mk(Op::Add, 8, { a, Cst(off, 8) }) : a; };
+        auto low = [&](int i) -> EP {   // the low 128 bits of operand i (all of a 16-byte one)
+            if (isMem(i)) return tagLoad(Mk(Op::Load, std::min<uint8_t>(O(i).size ? O(i).size : 16, 16), { at(i, 0) }));
+            if (O(i).type == X86_OP_IMM) return Cst((uint64_t)O(i).imm, 1);
+            return regRead(O(i).reg);
         };
-        auto regDst = [&] { return O(0).type == X86_OP_REG && RI(O(0).reg).kind == 2; };
-        int n = x.op_count;
-        uint64_t imm = O(n - 1).type == X86_OP_IMM ? (uint64_t)O(n - 1).imm : 0;
-        if (!regDst()) {   // stores: only the low half of vextractf128 is known
-            if (m == "extractf128" && imm == 0 && O(0).type == X86_OP_MEM) { store(memAddr(O(0)), low(1), 16); return true; }
-            unsupported(); return true;
+        auto high = [&](int i) -> EP {
+            if (O(i).type == X86_OP_IMM || !wide(i)) return low(i);   // a shift count or control both halves share
+            return isMem(i) ? tagLoad(Mk(Op::Load, 16, { at(i, 16) })) : upperOf(O(i).reg);
+        };
+        auto vec = [&](const char* op, std::vector<EP> a) { return IntrinE(std::string("_mm_") + op, 16, std::move(a), Ty::Vec); };
+        auto put = [&](EP lo, EP hi) {   // both halves are computed before either is written
+            if (isMem(0)) { store(at(0, 0), lo, 16); store(at(0, 16), hi, 16); return true; }
+            const int k = RI(O(0).reg).idx;
+            if (hi->op == Op::Const) { regWrite(O(0).reg, lo); upperWrite(k, hi); return true; }
+            int t = ph(LocKind::Tmp, (int64_t)in.addr * 4 + 1, 16);
+            assign(t, hi); regWrite(O(0).reg, lo); upperWrite(k, VarE(t, 16)); return true;
+        };
+        auto put128 = [&](EP v) {   // a 128-bit result; VEX clears the upper half
+            if (isMem(0)) { store(at(0, 0), v, 16); return true; }
+            regWrite(O(0).reg, v); upperWrite(RI(O(0).reg).idx, Cst(0, 16)); return true;
+        };
+        auto starts = [&](const char* const* l) { for (; *l; ++l) if (m.rfind(*l, 0) == 0) return true; return false; };
+
+        static const char* moves[] = { "movaps", "movups", "movapd", "movupd", "movdqa", "movdqu", "lddqu", "movntps", "movntpd", "movntdq", nullptr };
+        if (starts(moves) && n == 2) return put(low(1), high(1));
+        if (m == "broadcastf128" || m == "broadcasti128") return put(low(1), low(1));
+        if (m == "broadcastss" || m == "pbroadcastd" || m == "broadcastsd" || m == "pbroadcastq") {
+            const bool d = m == "broadcastss" || m == "pbroadcastd"; const uint8_t w = d ? 4 : 8;
+            EP v = Mk(Op::ZExt, 16, { isMem(1) ? Mk(Op::Load, w, { at(1, 0) }) : Mk(Op::Low, w, { regRead(O(1).reg) }) });
+            v = d ? vec("shufps", { v, v, Cst(0, 1) }) : vec("unpcklpd", { v, v });
+            return wide(0) ? put(v, v) : put128(v);
         }
-        if (m == "movaps" || m == "movups" || m == "movapd" || m == "movupd" || m == "movdqa" || m == "movdqu" || m == "broadcastf128") { opWrite(0, low(1)); return true; }
-        if (m == "broadcastss") { EP v = Mk(Op::ZExt, 16, { O(1).type == X86_OP_MEM ? Mk(Op::Load, 4, { memAddr(O(1)) }) : Mk(Op::Low, 4, { regRead(O(1).reg) }) });
-                                  opWrite(0, IntrinE("_mm_shufps", 16, { v, v, Cst(0, 1) }, Ty::Vec)); return true; }
-        if (m == "broadcastsd") { EP v = Mk(Op::ZExt, 16, { O(1).type == X86_OP_MEM ? Mk(Op::Load, 8, { memAddr(O(1)) }) : Mk(Op::Low, 8, { regRead(O(1).reg) }) });
-                                  opWrite(0, IntrinE("_mm_unpcklpd", 16, { v, v }, Ty::Vec)); return true; }
-        if (m == "insertf128" && n == 4) { opWrite(0, (imm & 1) ? low(1) : low(2)); return true; }
-        if (m == "extractf128" && imm == 0) { opWrite(0, low(1)); return true; }
-        if (m == "perm2f128" && n == 4) {
-            if (imm & 8) { opWrite(0, Cst(0, 16)); return true; }
-            if ((imm & 3) == 0) { opWrite(0, low(1)); return true; }
-            if ((imm & 3) == 2) { opWrite(0, low(2)); return true; }
-            unsupported(); return true;
+        if ((m == "insertf128" || m == "inserti128") && n == 4) return (imm & 1) ? put(low(1), low(2)) : put(low(2), high(1));
+        if (m == "extractf128" || m == "extracti128") return put128((imm & 1) ? high(1) : low(1));
+        if ((m == "perm2f128" || m == "perm2i128") && n == 4) {
+            auto pick = [&](unsigned c) { return c & 8 ? Cst(0, 16) : (c & 1) ? high(c & 2 ? 2 : 1) : low(c & 2 ? 2 : 1); };
+            return put(pick(imm & 15), pick((imm >> 4) & 15));
         }
+        if ((m == "permq" || m == "permpd") && n == 3 && O(2).type == X86_OP_IMM) {   // each half: two of the four qwords
+            auto pair = [&](unsigned a, unsigned b) {
+                EP p = a & 2 ? high(1) : low(1);
+                if ((a & 2) == (b & 2) && (a & 1) == 0 && (b & 1) == 1) return p;
+                return vec("shufpd", { p, b & 2 ? high(1) : low(1), Cst((a & 1) | ((b & 1) << 1), 1) });
+            };
+            return put(pair(imm & 3, (imm >> 2) & 3), pair((imm >> 4) & 3, (imm >> 6) & 3));
+        }
+        if ((m == "maskmovps" || m == "maskmovpd" || m == "pmaskmovd" || m == "pmaskmovq") && n == 3) {   // only the lanes the mask selects are touched
+            const std::string sfx = m == "maskmovps" ? "ps" : m == "maskmovpd" ? "pd" : m == "pmaskmovd" ? "epi32" : "epi64";
+            const bool two = isMem(0) ? wide(2) : wide(0);
+            if (isMem(0)) {
+                EP mh = two ? upperOf(O(1).reg) : nullptr, vh = two ? upperOf(O(2).reg) : nullptr;
+                for (int h = 0; h < (two ? 2 : 1); ++h) {
+                    Stmt s; s.k = SK::Asm; s.text = m;
+                    s.val = IntrinE("!__rm_maskstore_" + sfx, 0, { at(0, 16 * h), h ? mh : regRead(O(1).reg), h ? vh : regRead(O(2).reg) });
+                    emit(s);
+                }
+                return true;
+            }
+            auto part = [&](int h, EP mask) { int t = ph(LocKind::Tmp, (int64_t)in.addr * 4 + 2 + h, 16);
+                                              assign(t, IntrinE("!__rm_maskload_" + sfx, 16, { at(2, 16 * h), mask }, Ty::Vec)); return VarE(t, 16); };
+            EP lo = part(0, regRead(O(1).reg));
+            return two ? put(lo, part(1, upperOf(O(1).reg))) : put128(lo);
+        }
+        if ((m == "cvtps2pd" || m == "cvtdq2pd") && wide(0) && isVec(1)) { EP s = low(1); return put(vec(m.c_str(), { s }), vec(m.c_str(), { vec("pshufd", { s, Cst(0xEE, 1) }) })); }
+        if ((m == "cvtpd2ps" || m == "cvtpd2dq" || m == "cvttpd2dq") && wide(1)) return put128(vec("movlhps", { vec(m.c_str(), { low(1) }), vec(m.c_str(), { high(1) }) }));
+        if ((m.rfind("pmovzx", 0) == 0 || m.rfind("pmovsx", 0) == 0) && wide(0) && isVec(1)) {   // the upper half widens the source's next elements
+            const char from = m[6], to = m[7]; auto sz = [](char c) { return c == 'b' ? 1 : c == 'w' ? 2 : c == 'd' ? 4 : 8; };
+            EP s = low(1); return put(vec(m.c_str(), { s }), vec(m.c_str(), { vec("psrldq", { s, Cst(16 * sz(from) / sz(to), 1) }) }));
+        }
+        if ((m == "movmskps" || m == "movmskpd" || m == "pmovmskb") && O(0).type == X86_OP_REG && RI(O(0).reg).kind == 1) {
+            EP lo = IntrinE("_mm_" + m, 4, { low(1) }), hi = IntrinE("_mm_" + m, 4, { high(1) });
+            regWrite(O(0).reg, Sized(Mk(Op::Or, 4, { lo, Mk(Op::Shl, 4, { hi, Cst(m == "movmskps" ? 4 : m == "movmskpd" ? 2 : 16, 1) }) }), RI(O(0).reg).size)); return true;
+        }
+
+        // the same operation on each half
         static const char* laneWise[] = { "addp", "subp", "mulp", "divp", "minp", "maxp", "andp", "andnp", "orp", "xorp", "unpcklp", "unpckhp",
-                                          "shufp", "blendp", "dpps", "cmp", "sqrtp", "rsqrtps", "rcpps", "haddp", "hsubp", "addsubp",
-                                          "cvtdq2ps", "cvtps2dq", "cvttps2dq", "roundp", "movshdup", "movsldup", "movddup", "permilp", nullptr };
-        bool ok = false;
-        for (int k = 0; laneWise[k] && !ok; ++k) ok = m.rfind(laneWise[k], 0) == 0;
-        if (!ok || (m.rfind("cmp", 0) == 0 && m.back() != 's' && m.back() != 'd')) { unsupported(); return true; }
-        std::vector<EP> args;
-        for (int i = 1; i < n; ++i) args.push_back(low(i));
-        std::string nm = m;
-        if (m.rfind("permilp", 0) == 0) {   // vpermilps x, y, imm == shufps(y, y, imm); the variable-control form stays opaque
-            if (O(n - 1).type != X86_OP_IMM) { unsupported(); return true; }
-            nm = m == "permilps" ? "shufps" : "shufpd"; args = { args[0], args[0], m == "permilps" ? args[1] : Cst(imm & 3, 1) };
+                                          "shufp", "blendps", "blendpd", "dpps", "cmp", "sqrtp", "rsqrtps", "rcpps", "haddp", "hsubp", "addsubp",
+                                          "cvtdq2ps", "cvtps2dq", "cvttps2dq", "roundp", "movshdup", "movsldup", "movddup", "permilp",
+                                          "padd", "psub", "pmul", "pmadd", "pand", "por", "pxor", "pcmpeq", "pcmpgt", "pmin", "pmax", "pavg", "pabs", "psadbw",
+                                          "pshufd", "pshufb", "pshuflw", "pshufhw", "punpck", "pack", "psllw", "pslld", "psllq", "psrlw", "psrld", "psrlq", "psraw", "psrad",
+                                          "palignr", "pblendw", "pblendd", nullptr };
+        if (!isVec(0) || !wide(0) || !starts(laneWise) || (m.rfind("cmp", 0) == 0 && m.back() != 's' && m.back() != 'd')) { unsupported(); return true; }
+        if (m == "xorps" || m == "xorpd" || m == "pxor" || m.rfind("pcmpeq", 0) == 0) if (isVec(1) && isVec(2) && O(1).reg == O(2).reg) {   // zero / all ones, whatever the register held
+            EP v = m[0] == 'x' || m == "pxor" ? Cst(0, 16) : vec("pcmpeqd", { Cst(0, 16), Cst(0, 16) });
+            return put(v, v);
         }
-        if (m == "blendps" || m == "blendpd") args.back() = Cst(imm & (m == "blendps" ? 0xF : 3), 1);   // the low lane's selector bits
-        opWrite(0, IntrinE("_mm_" + nm, 16, args, Ty::Vec));
-        return true;
+        std::vector<EP> lo, hi;
+        for (int i = 1; i < n; ++i) { lo.push_back(low(i)); hi.push_back(high(i)); }
+        std::string nm = m;
+        // an immediate with a field per element: the upper half's fields are the next ones
+        const int fields = m == "blendps" || m == "pblendd" ? 4 : m == "blendpd" || m == "shufpd" || m == "permilpd" ? 2 : 0;
+        if (fields && O(n - 1).type == X86_OP_IMM) { lo.back() = Cst(imm & ((1u << fields) - 1), 1); hi.back() = Cst((imm >> fields) & ((1u << fields) - 1), 1); }
+        if (m == "pblendd") nm = "blendps";
+        if (m == "permilps" || m == "permilpd") {
+            if (O(n - 1).type != X86_OP_IMM) { unsupported(); return true; }
+            nm = m == "permilps" ? "shufps" : "shufpd"; lo.insert(lo.begin(), lo[0]); hi.insert(hi.begin(), hi[0]);
+        }
+        return put(vec(nm.c_str(), lo), vec(nm.c_str(), hi));
     }
 
+    // SSE / AVX scalar + common packed forms. Returns false when not handled.
     bool liftSse(const Insn& in) {
-        const cs_x86& x = in.x; unsigned id = in.id;
+        const cs_x86& x = in.x;
         auto O = [&](int i) -> const cs_x86_op& { return x.operands[i]; };
         if (x.op_count < 2) return false;
         bool avx3 = x.op_count == 3 && in.mnem.size() > 1 && in.mnem[0] == 'v';
@@ -1340,6 +1520,7 @@ public:
 
     // ---- block construction --------------------------------------------------
     bool build(std::string& err) {
+        for (auto& kv : insns) for (int i = 0; i < kv.second.x.op_count; ++i) if (kv.second.x.operands[i].type == X86_OP_REG && RI(kv.second.x.operands[i].reg).size == 32) ymmFn = true;
         // leaders -> blocks
         std::vector<uint64_t> starts;
         {
@@ -1395,15 +1576,30 @@ public:
             // a block still waiting in the worklist just loses the fact; one already
             // lifted with it forces another pass
             for (int r = 0; r < 16; ++r) if (entryState[b].fr[r] != s.fr[r]) { kill[b][r] = true; entryState[b].fr[r].reset(); if (done[b]) newKill = true; }
+            if (entryState[b].cont != s.cont && !fn.tries.empty() && catchAt(im.vaToRva(fn.b[b].start))) fn.tryWhy = "a catch block that goes on at two places from one return";
             if (entryState[b].rax != s.rax) { kill[b][16] = true; entryState[b].rax.reset(); if (done[b]) newKill = true; }
         };
-        while (!work.empty()) {
+        bool seeded = fn.tries.empty();
+        std::map<int, std::pair<int64_t, bool>> excObj;   // catch block -> the frame slot the runtime puts the exception object's address (or its value) in
+        for (;;) {
+            if (work.empty()) {   // the function itself is through: its catch blocks, which get its frame in rdx
+                if (seeded) break;
+                seeded = true; int k = 0;
+                for (auto& T : fn.tries) for (auto& C : T.catches) {
+                    C.block = blockOf(base + C.funclet); if (C.block < 0) continue;
+                    FState s; s.valid = true; s.sp = est - 0x10000 * ++k; s.fr[RDX] = est;
+                    if (C.obj) excObj[C.block] = { est + C.obj, C.byValue };
+                    ensureEntry(C.block, s);
+                }
+                continue;
+            }
             int bi = work.front(); work.pop_front();
             if (done[bi]) continue; done[bi] = true;
             Block& B = fn.b[bi];
             st = entryState[bi];
             lastRaxIp = lastXmm0Ip = 0;
             std::vector<Stmt> stmts; out = &stmts;
+            if (auto xo = excObj.find(bi); xo != excObj.end()) store(StackAddrE(xo->second.first), IntrinE(xo->second.second ? "!__rm_exception_value" : "!__rm_exception", 8, {}), 8);
             if (stubAt.count(B.start) && stubAt[B.start] == bi) {
                 // conditional tail call stub
                 cur = nullptr;
@@ -1438,6 +1634,21 @@ public:
                     }
                 }
                 unsigned id = in.id;
+                const TryRegion::Catch* inCatch = fn.tries.empty() ? nullptr : catchAt(im.vaToRva(in.addr));
+                if (inCatch && id == X86_INS_RET) {   // the EH runtime goes on in the parent, with the parent's frame and saved registers
+                    int nb = st.cont ? blockOf(st.cont) : -1;
+                    if (nb < 0) { fn.tryWhy = "a catch block that does not say where it goes on"; return false; }
+                    FState s; s.valid = true; s.sp = est;
+                    for (auto& T : fn.tries) for (auto& C : T.catches) if (&C == inCatch) {
+                        int tb = blockOf(base + T.ranges[0].first);
+                        if (tb >= 0 && entryState[tb].valid) for (int r : { (int)RBX, (int)RBP, (int)RSI, (int)RDI, (int)R12, (int)R13, (int)R14, (int)R15 }) s.fr[r] = entryState[tb].fr[r];
+                    }
+                    regWrite(X86_REG_RAX, Cst(0, 8));   // it held the address to go on at: the runtime's, no value of the program
+                    B.t.k = TK::Jmp; B.t.ip = in.addr; B.succ.push_back(nb); ensureEntry(nb, s);
+                    ++it; break;
+                }
+                if (inCatch && id == X86_INS_MOV && in.x.op_count == 2 && in.x.operands[0].type == X86_OP_MEM && in.x.operands[0].mem.base == X86_REG_RSP &&
+                    in.x.operands[1].type == X86_OP_REG && in.x.operands[1].reg == X86_REG_RDX && st.fr[RDX] == est) continue;   // rdx into its home slot
                 if (id == X86_INS_RET || id == X86_INS_RETF) {
                     if (in.x.op_count == 1 && in.x.operands[0].type == X86_OP_IMM) st.sp += in.x.operands[0].imm;
                     B.t.k = TK::Ret; B.t.retVal = VarE(gprPh(RAX), 8); B.t.retXmm = VarE(xmmPh(0), 16); liftRows(B.t); B.t.raxIp = lastRaxIp; B.t.xmm0Ip = lastXmm0Ip; B.t.ip = in.addr; ++it; break;
@@ -1504,7 +1715,7 @@ public:
                         if (jt.defaultVa && inFn(jt.defaultVa) && blockOf(jt.defaultVa) >= 0) { defK = addSucc(jt.defaultVa); }
                         std::map<int, std::vector<int64_t>> byK;
                         for (size_t k = 0; k < jt.targets.size(); ++k) {
-                            if (jt.targets[k] == jt.defaultVa) continue;
+                            if (!jt.targets[k] || jt.targets[k] == jt.defaultVa) continue;
                             if (blockOf(jt.targets[k]) < 0) continue;
                             byK[addSucc(jt.targets[k])].push_back((int64_t)k);
                         }
@@ -1555,6 +1766,7 @@ public:
                     switchIdx[tk.first] = t;
                 }
                 liftInsn(in);
+                if (inCatch && id == X86_INS_LEA) if (uint64_t t = contOf(in)) st.cont = t;
             }
             if (last) B.end = last->addr + last->size;
             if (B.t.k == TK::None) {
@@ -1589,7 +1801,19 @@ public:
 
 } // namespace
 
+static bool LiftOnce(const LiftEnv& env, uint32_t rva, Function& fn, std::string& err);
 bool Lift(const LiftEnv& env, uint32_t rva, Function& fn, std::string& err) {
+    if (!env.tries) return LiftOnce(env, rva, fn, err);
+    Function t = fn;
+    bool ok = LiftOnce(env, rva, t, err);
+    if (ok && t.tryWhy.empty()) { fn = std::move(t); return true; }
+    LiftEnv plain = env; plain.tries = false;   // its try blocks are not understood: without them
+    err.clear();
+    ok = LiftOnce(plain, rva, fn, err);
+    fn.tryWhy = t.tryWhy;
+    return ok;
+}
+static bool LiftOnce(const LiftEnv& env, uint32_t rva, Function& fn, std::string& err) {
     InitRegs();
     Lifter L(env, fn);
     const Image& im = *env.im;
@@ -1602,9 +1826,14 @@ bool Lift(const LiftEnv& env, uint32_t rva, Function& fn, std::string& err) {
         uint32_t nb = im.nextPdataBegin(L.root);
         L.leafEnd = (nb == 0xFFFFFFFFu || nb <= L.root) ? L.root + 0x10000 : nb;
     }
+    if (env.go) { uint32_t b, e; if (env.go->bounds(rva, b, e)) { L.root = b; L.frags = { { b, e } }; } }   // (its own function table)
     fn.rva = L.root; fn.base = im.base;
+    if (env.tries && !L.frags.empty() && HasTries(im, L.root) && !ReadTries(im, L.root, fn.tries, L.est, fn.tryWhy)) return false;
     if (!L.decode(err)) return false;
     if (!L.build(err)) return false;
+    if (!fn.tries.empty() && SyncEh(im, L.root))
+        for (auto& B : fn.b) for (auto& s : B.st) if (s.k == SK::Call && s.ip && !CallMayThrow(im, im.vaToRva(s.ip))) fn.quiet.insert(s.ip);
+    if (!fn.tries.empty() && (!fn.tryWhy.empty() || !InsertTries(fn, fn.tryWhy))) return false;
     fn.ndecoded = L.insns.size();
     for (auto& b : fn.b) if (!b.dead && b.end > b.start) fn.liftRanges.push_back({ b.start, b.end });
     std::sort(fn.liftRanges.begin(), fn.liftRanges.end());

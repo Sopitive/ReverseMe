@@ -1,12 +1,10 @@
 // sdk/RefBuild.cpp -- `sdk refbuild <lib> ...`: build a REFERENCE image of a public-source library with function
-// names and boundaries. Native port of tools/sdk/refbuild.py (+ rb_fetch / rb_build / rb_map): fetch the source
+// names and boundaries. Fetch the source
 // archive (cached, sha256-checked), extract it, run the recipe's prep steps, compile with clang-cl or MSVC
 // (tools/msvc/cl_wine.sh) in parallel batches, link with lld-link, and turn the lld map into ref.json /
 // ref.names.tsv / ref.meta (read back by sdk/RefLoad.h). Recipes: tools/sdk/recipes/*.json (docs/release/SDK.md).
 #include "sdk/RefBuildCmd.h"
-#include "sdk/RefBuildIo.h"
-#include <cstring>     // rm_json.h uses strlen
-#include "rm_json.h"
+#include "sdk/RefBuildInt.h"
 #include "sha256.h"
 #include <algorithm>
 #include <atomic>
@@ -30,9 +28,8 @@
 
 namespace fs = std::filesystem;
 
-namespace {
+namespace refbuild {
 
-struct Fail { std::string msg; };                         // SystemExit(msg) of the Python original: message, exit 1
 [[noreturn]] void Die(const std::string& m) { throw Fail{ m }; }
 void Log(const std::string& m) { std::cerr << "[refbuild] " << m << "\n"; }
 
@@ -60,7 +57,7 @@ void WriteText(const std::string& p, const std::string& t) {
 }
 std::string Basename(const std::string& p) { size_t s = p.find_last_of('/'); return s == std::string::npos ? p : p.substr(s + 1); }
 
-// tools/ next to the binary (the dir holding sdk/recipes), as `sdk refbuild` looked for refbuild.py before.
+// tools/ next to the binary (the dir holding sdk/recipes).
 std::string ToolsDir(const char* argv0) {
     std::vector<fs::path> roots; std::error_code ec;
     if (const char* e = getenv("REVERSEME_TOOLS")) roots.push_back(e);
@@ -79,8 +76,6 @@ std::string ToolsDir(const char* argv0) {
 }
 
 // --- the recipe ------------------------------------------------------------------------------------
-
-struct Recipe { rmjson::Value v; std::string path, firstVersion; std::string name() const { return v["name"].str(); } };
 
 // The first key of the top-level "versions" object, in file order (rmjson objects are sorted maps; the
 // Python original's default version is the recipe's first one).
@@ -132,8 +127,9 @@ std::string FetchSource(const Recipe& rec, const std::string& ver, const std::st
     std::string arc = Join(CacheRoot(), "dl/" + file);
     if (!IsFile(arc)) {
         std::cerr << "[refbuild] fetching " << url << "\n";
-        std::string err;
-        if (!refbuild::Download(url, arc, err)) Die("refbuild: cannot fetch " + url + " (" + err + "); download it yourself and pass --src DIR");
+        std::string err; bool got = refbuild::Download(url, arc, err);
+        for (auto& u : StrList(v["or"])) { if (got) break; std::string e; got = refbuild::Download(u, arc, e); }   // (projects change how they name their tags)
+        if (!got) Die("refbuild: cannot fetch " + url + " (" + err + "); download it yourself and pass --src DIR");
     }
     std::string want = v["sha256"].str();
     if (!want.empty()) { std::string got = rm_sha256_hex_file(arc.c_str()); if (got != want) Die("refbuild: sha256 mismatch for " + arc + " (got " + got + ")"); }
@@ -147,6 +143,11 @@ std::string FetchSource(const Recipe& rec, const std::string& ver, const std::st
     return root;
 }
 
+std::string Replace(std::string s, const std::string& a, const std::string& b) {
+    for (size_t p = 0; (p = s.find(a, p)) != std::string::npos; p += b.size()) s.replace(p, a.size(), b);
+    return s;
+}
+
 std::string PyListRepr(const std::vector<std::string>& v) {
     std::string s = "[";
     for (size_t i = 0; i < v.size(); ++i) { if (i) s += ", "; s += "'"; for (char c : v[i]) { if (c == '\\' || c == '\'') s += '\\'; s += c; } s += "'"; }
@@ -158,18 +159,21 @@ void RunPrep(const Recipe& rec, const std::string& ver, const std::string& root,
     if (marker && IsFile(mark)) return;
     for (auto& st : rec.v["prep"].a) {
         if (st.has("versions")) { auto vs = StrList(st["versions"]); if (!vs.empty() && std::find(vs.begin(), vs.end(), ver) == vs.end()) continue; }
+        if (st.has("if_file") && !IsFile(Join(root, st["if_file"].str()))) continue;            // (a file that moved between releases)
+        if (st.has("unless_file") && IsFile(Join(root, st["unless_file"].str()))) continue;     // (a second way, for releases the first does not suit)
         std::string op = st["op"].str();
         if (op == "write") {
             std::string p = Join(root, st["path"].str()); std::error_code ec; fs::create_directories(fs::path(p).parent_path(), ec);
-            WriteText(p, st["content"].str());
+            WriteText(p, Replace(st["content"].str(), "{version}", ver));
         } else if (op == "copy") {
+            if (st["ignore_fail"].boolean() && !IsFile(Join(root, st["from"].str()))) continue;  // (older releases lack it)
             std::error_code ec; fs::copy_file(Join(root, st["from"].str()), Join(root, st["to"].str()), fs::copy_options::overwrite_existing, ec);
             if (ec) Die("refbuild: prep copy " + st["from"].str() + " -> " + st["to"].str() + " failed: " + ec.message());
         } else if (op == "run") {
             std::vector<std::pair<std::string, std::string>> env; for (auto& kv : st["env"].o) env.push_back({ kv.first, kv.second.str() });
             auto argv = StrList(st["argv"]); std::string out, err;
             int rc = refbuild::RunCapture(argv, root, env, out, err);
-            if (rc == -1) Die("refbuild: prep step failed: " + PyListRepr(argv) + "\n" + err);
+            if (rc == -1) Die("its source needs `" + (argv.empty() ? "" : argv[0]) + "` to be prepared, which could not be started (" + err + ")");
             if (st.has("stdout_to")) WriteText(Join(root, st["stdout_to"].str()), out);
             if (rc && !st["ignore_fail"].boolean()) Die("refbuild: prep step failed: " + PyListRepr(argv) + "\n" + (err.size() > 800 ? err.substr(err.size() - 800) : err));
         } else Die("refbuild: unknown prep op " + op);
@@ -206,16 +210,20 @@ std::vector<std::string> ClCommand(const std::string& toolset, const std::string
         for (auto& i : { T + "/14.29/include", T + "/sdk/Include/ucrt", T + "/sdk/Include/um", T + "/sdk/Include/shared" }) c.push_back("/imsvc" + i);
         return c;
     }
+#ifdef _WIN32
+    (void)tools;                                                  // the toolset's own cl, else the one of the developer prompt this runs in
+    std::string own = MsvcRoot() + "/" + toolset + "/bin/x64/cl.exe";
+    return { IsFile(own) ? own : "cl.exe" };
+#else
     std::string sh = tools.empty() ? "" : tools + "/msvc/cl_wine.sh";
     if (sh.empty() || !IsFile(sh)) Die("refbuild: tools/msvc/cl_wine.sh not found (needed for --toolset " + toolset + "; or use --toolset clang)");
     return { "bash", sh };
+#endif
 }
-
-struct Compiled { std::map<std::string, std::string> objs; std::vector<std::string> failed; };
 
 Compiled CompileAll(const Recipe& rec, const std::string& root, const std::vector<std::string>& srcs, const std::string& outdir,
                     const std::string& toolset, const std::string& opt, const std::vector<std::string>& extra, int jobs,
-                    const std::vector<std::pair<std::string, std::vector<std::string>>>& deps, const std::string& tools) {
+                    const Deps& deps, const std::string& tools, bool quiet) {
     std::string objdir = Join(outdir, "obj"); std::error_code ec; fs::create_directories(objdir, ec);
     std::vector<std::string> flags = { "/nologo", "/c", "/" + opt };
     for (auto& f : StrList(rec.v["cflags"])) flags.push_back(f);
@@ -241,6 +249,10 @@ Compiled CompileAll(const Recipe& rec, const std::string& root, const std::vecto
     if (toolset != "clang") env = { { "RM_MSVC_VER", toolset }, { "RM_MSVC_DIR", MsvcRoot() } };
 #ifdef _WIN32
     const bool backslash = true;
+    if (toolset != "clang" && IsFile(MsvcRoot() + "/" + toolset + "/bin/x64/cl.exe")) {
+        std::string T = MsvcRoot();
+        env.push_back({ "INCLUDE", T + "/" + toolset + "/include;" + T + "/sdk/Include/ucrt;" + T + "/sdk/Include/um;" + T + "/sdk/Include/shared" });
+    }
 #else
     const bool backslash = toolset != "clang";
 #endif
@@ -270,7 +282,8 @@ Compiled CompileAll(const Recipe& rec, const std::string& root, const std::vecto
             while (std::getline(in, l) && tail.size() < 4) { if (!l.empty() && l.back() == '\r') l.pop_back(); std::string lo = l; for (auto& ch : lo) ch = (char)tolower((unsigned char)ch); if (lo.find("error") != std::string::npos) tail.push_back(l); }
             std::string fl; for (size_t i = 0; i < j.fs.size() && i < 3; ++i) fl += (i ? "," : "") + j.fs[i];
             std::string t; for (size_t i = 0; i < tail.size(); ++i) t += (i ? " | " : "") + tail[i];
-            Log("compile errors in " + fl + ": " + t);
+            c.errors.push_back("compile errors in " + fl + ": " + t);
+            if (!quiet) Log(c.errors.back());
         }
     }
     return c;
@@ -471,11 +484,13 @@ const char* kHelp =
     "ref.names.tsv (the same as a table), ref.meta. `reverseme sdk names M SDK --ref DIR` consumes it. docs/release/SDK.md\n"
     "(SDKNAMES) has the format. Cache: $RM_SDKNAMES_CACHE (default ~/.cache/reverseme-sdknames); MSVC tree: $RM_MSVC_DIR.\n";
 
-int Usage(const std::string& msg) { std::cerr << kUsage << "sdk refbuild: error: " << msg << "\n"; return 2; }
+static int Usage(const std::string& msg) { std::cerr << kUsage << "sdk refbuild: error: " << msg << "\n"; return 2; }
 
 } // namespace
 
 namespace sdkverb {
+
+using namespace refbuild;
 
 int CmdRefBuild(int argc, char** argv) {
     struct A { std::string lib, version, toolset = "14.29", opt = "O2", out, src, recipe, flags, order = "recipe", subset; bool ltcg = false, list = false; int jobs = 3; } a;
@@ -521,7 +536,7 @@ int CmdRefBuild(int argc, char** argv) {
         std::string root = FetchSource(rec, ver, a.src);
         std::string out = Abs(!a.out.empty() ? a.out : Join(CacheRoot(), "refs/" + rec.name() + "-" + ver + "-" + a.toolset + "-" + a.opt + (a.ltcg ? "-ltcg" : "")));
         std::error_code ec; fs::create_directories(out, ec);
-        std::vector<std::pair<std::string, std::vector<std::string>>> deps;
+        Deps deps;
         for (auto& d : rec.v["deps"].a) {            // other libraries whose headers are needed: fetched (cached) but not linked
             Recipe drec = LoadRecipe(tools, d["lib"].str(), ""); std::string dv = d["version"].str();
             std::string droot = FetchSource(drec, dv, ""); RunPrep(drec, dv, droot, true);
@@ -538,7 +553,7 @@ int CmdRefBuild(int argc, char** argv) {
         Log(rec.name() + " " + ver + ": " + std::to_string(srcs.size()) + " translation units, toolset " + a.toolset + " /" + a.opt + (a.ltcg ? " /GL" : ""));
         std::vector<std::string> extra; { std::istringstream fl(a.flags); std::string w; while (fl >> w) extra.push_back(w); } if (a.ltcg) extra.push_back("/GL");
         auto t0 = std::chrono::steady_clock::now();
-        Compiled cc = CompileAll(rec, root, srcs, out, a.toolset, a.opt, extra, a.jobs, deps, tools);
+        Compiled cc = CompileAll(rec, root, srcs, out, a.toolset, a.opt, extra, a.jobs, deps, tools, false);
         char tbuf[64]; snprintf(tbuf, sizeof tbuf, "%.0fs", std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
         Log("compiled " + std::to_string(cc.objs.size()) + ", failed " + std::to_string(cc.failed.size()) + " (" + tbuf + ")");
         std::vector<std::string> seq; for (auto& s : srcs) if (cc.objs.count(s)) seq.push_back(s);

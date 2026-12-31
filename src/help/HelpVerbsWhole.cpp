@@ -66,7 +66,7 @@ void AddVerbsWhole(std::vector<VerbDoc>& v) {
         "                cl, imports/*.def by lib.exe (RM_MSVC_LIB), link.exe @link.rsp (RM_MSVC_LINK; the wine wrapper with\n"
         "                RM_MSVC_TOOL when cl is one); __vectorcall names get their name@@N aliases from the objects\n"
         "--files a,b     only these source files\n",
-        "The native replacement for tools/msvc/build.py's compile loop (no Python). Each round compiles the source\n"
+        "Each round compiles the source\n"
         "files in parallel, maps every `src/<file>(<line>): error C....` to the function around that line, adds those\n"
         "functions to excluded.txt (their bodies go inside #if 0) and compiles the failed files again, up to 12 rounds.\n"
         "A changed file starts with nothing dropped (excluded.txt is made again; --files keeps it). Objects of sources the tree no\n"
@@ -234,7 +234,7 @@ void AddVerbsWhole(std::vector<VerbDoc>& v) {
         "<emit dir>   the emit tree (its src/*.c name each function by the `/* 0x18... */` comment)\n"
         "<obj dir>    the compiled objects, one section per function (cl /Gy, clang -ffunction-sections)\n",
         "--rows F     where rows.json goes (default: next to <obj dir>)\n",
-        "The native replacement for tools/emit/bytecmp.py (no Python; capstone built in). Per function: exact (byte-\n"
+        "Per function: exact (byte-\n"
         "identical), exact_reloc (identical once the fields the object's relocations patch are zeroed), regs_only (the\n"
         "same instructions operand for operand once registers are reduced to their size class and branch targets /\n"
         "RIP-relative displacements masked), sim (2*LCS/(n+m) of the mnemonic sequences). The GUI's Recompile tab counts\n"
@@ -258,7 +258,7 @@ void AddVerbsWhole(std::vector<VerbDoc>& v) {
         "DLL (the data object that holds it, by name, at the same offset, else its section block from globals.S),\n"
         "reads the pointer there and checks it points at the symbol the original's target corresponds to (the same\n"
         "function / data object, same offset). Then compares the bytes of every data object that holds no pointer,\n"
-        "and prints the two section tables side by side. The native replacement for tools/emit/relocverify.py.\n",
+        "and prints the two section tables side by side. \n",
         "`pointer sites in data: N (+M ... skipped)`, `match / mismatch / holder not found / ...` counts, up to 40\n"
         "MISMATCH lines, up to 10 `BYTES differ` lines, the pointer-free object count, the section tables.\n"
         "Exit 0 when nothing mismatched, 1 otherwise, 2 on a usage or read error.\n",
@@ -281,7 +281,7 @@ void AddVerbsWhole(std::vector<VerbDoc>& v) {
         "the original's bytes after attach with the rebuilt object's. Objects the original's start-up CHANGED (they\n"
         "differ from the file's initial bytes): how many the rebuilt DLL changed the same way; objects nothing\n"
         "changed: how many are still equal. 8-byte cells holding an address in both runs are counted apart\n"
-        "(`address`). The native replacement for tools/emit/initcmp.py.\n",
+        "(`address`). \n",
         "three summary lines and up to 30 DIFF lines (orig / rebuilt / initial, first 16 bytes). Exit 0 (2 on a\n"
         "usage or read error).\n",
         "reverseme initcmp mylib.dll work/ml work/ml/rebuilt/mylib.dll.map orig.dump rebuilt.dump\n",
@@ -308,7 +308,7 @@ void AddVerbsWhole(std::vector<VerbDoc>& v) {
         "same import); (3) the piece has a RUNTIME_FUNCTION with the same extent whose UNWIND_INFO is identical\n"
         "outside its fixups, and the table is sorted; (4) every 64-bit absolute fixup has a base relocation. A\n"
         "linear decode of the original's code pieces must find no RIP-relative field or rel32 branch leaving the\n"
-        "piece without a fixup. The native replacement for tools/emit/bytesverify.py (capstone built in).\n",
+        "piece without a fixup. \n",
         "`blobs N  code+data pieces N  fixed fields N  (abs64 N, imports N)  pdata entries N  sorted True`, then\n"
         "PASS or `FAIL: N problems` and the problems. Exit 0 on PASS, 1 on FAIL, 2 on a usage or read error.\n",
         "reverseme bytesverify work/m mylib.dll work/m/rebuilt/mylib.dll work/m/link.map --map work/m/pieces.tsv\n",
@@ -351,6 +351,9 @@ void AddVerbsWhole(std::vector<VerbDoc>& v) {
         "                     __declspec(thread) rm_tls_* variables; /GS references resolve to the\n"
         "                     tree's own cookie and check; /EHa files are flagged.\n"
         "                     --compile/--fix are clang only\n"
+        "--no-share-inlined   leave the copies of a helper the original's compiler or linker pasted into its callers as they\n"
+        "                     are, only labelled. By default a copy that is provably the helper's own statements\n"
+        "                     becomes a call of <helper>__inl, one always-inlined definition in externs.h\n"
         "--flags-map <csv>    start,end,flags[,lang[,tag]] per address region (RVAs or VAs, end\n"
         "                     exclusive; the smallest region wins): manifest.jsonl \"opt\" and the msvc\n"
         "                     Makefile's per-file flags. lang = c | c++ (msvc: a file holds one\n"
@@ -395,6 +398,10 @@ void AddVerbsWhole(std::vector<VerbDoc>& v) {
         "an edit auto-fix made that cannot be merged gives way to it (kept in edits/<RVA>.old.c), one of yours is kept and\n"
         "listed as STALE (edits/stale.txt).\n"
         "Delete edits/<RVA>.c (and .base.c) to go back to dc's version.\n"
+        "Inlined helpers: where the original's compiler or linker (LTCG) pasted a small function into another, the source says\n"
+        "`/* RM:inlined <helper> (13 of 14 instructions) */` above the block (RM:inlined? = less certain), and the helper\n"
+        "lists its copies (RM:pasted-into). Many copies are written as a call, `<helper>__inl(...)`: edit the helper, run\n"
+        "emit again, and these follow. A labelled copy has to be edited by hand.\n"
         "Run decompile-all first. Exit: 0 ok, 1 bad options, 2 no fn/ in <dir>, 3 externs.h\n"
         "does not compile (typed text, `unknown type name 't_..'`: pass --types to emit; a folder\n"
         "made by `decompile-all --types` is recognised from its meta.json and needs no flag).\n",

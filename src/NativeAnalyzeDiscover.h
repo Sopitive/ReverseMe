@@ -127,7 +127,7 @@ inline bool DescentJumpTable(const Img& img, const std::vector<RecInsn>& run, co
     const RecInsn& j = run.back();
     if (j.x.op_count != 1 || j.x.operands[0].type != X86_OP_REG) return false;
     int R = GprIdx(j.x.operands[0].reg); if (R < 0) return false;
-    int k = (int)run.size() - 2, I = -1, J = -1; uint32_t T = 0, M = 0; int64_t bound = -1;
+    int k = (int)run.size() - 2, I = -1; uint32_t T = 0, M = 0; int64_t bound = -1;
     bool add = false;
     for (; k >= 0; --k) { const cs_x86& x = run[k].x;
         if (run[k].id == X86_INS_ADD && x.op_count == 2 && x.operands[0].type == X86_OP_REG && x.operands[1].type == X86_OP_REG &&
@@ -145,7 +145,7 @@ inline bool DescentJumpTable(const Img& img, const std::vector<RecInsn>& run, co
         if (!M && run[q].id == X86_INS_MOVZX && x.op_count == 2 && x.operands[0].type == X86_OP_REG && GprIdx(x.operands[0].reg) == I &&
             x.operands[1].type == X86_OP_MEM && x.operands[1].size == 1 && x.operands[1].mem.scale == 1) {
             const x86_op_mem& m = x.operands[1].mem;
-            if (m.base != X86_REG_INVALID && baseRegs.count(GprIdx(m.base))) J = GprIdx(m.index); else J = GprIdx(m.base);
+            
             M = (uint32_t)m.disp; continue; }
         if (run[q].id == X86_INS_JA && q > 0 && run[q - 1].id == X86_INS_CMP && run[q - 1].x.operands[1].type == X86_OP_IMM) {
             bound = run[q - 1].x.operands[1].imm; break; } }

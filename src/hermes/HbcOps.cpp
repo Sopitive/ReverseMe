@@ -12,7 +12,6 @@ unsigned OperandSize(char t) {
     switch (t) { case 'R': case 'b': case 'a': return 1; case 'h': return 2; case 'r': case 'w': case 'A': case 'i': return 4; case 'd': return 8; }
     return 0;
 }
-int OpByName(const char* name) { for (unsigned i = 0; i < kOpCount; ++i) if (!strcmp(kOps[i].name, name)) return (int)i; return -1; }
 
 } // namespace hbc
 

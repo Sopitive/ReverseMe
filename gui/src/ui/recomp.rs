@@ -135,6 +135,13 @@ fn page(ui: &mut Ui, view_h: f32, l: &mut Loaded, has_src: bool, build: &mut cra
                 acts.push(Action::Recomp(RecompAct::LibrarySource));
             }
             ui.menu_button("Auto-fix\u{2026}", |ui| {
+                if ui.button("Super quick: review queue only")
+                    .on_hover_text("Only the functions in the review queue; everything already right is skipped. Each one is searched until a version behaves the same as the original, not until its bytes match.")
+                    .clicked()
+                {
+                    acts.push(Action::Recomp(RecompAct::AutoFixReview));
+                    ui.close_menu();
+                }
                 if ui.button("Quick auto-fix")
                     .on_hover_text("Search every function that is not byte-exact, likely wins first. Each fix goes into the source as soon as it is found, once it is byte-exact or closer and still behaves the same.")
                     .clicked()
@@ -159,7 +166,7 @@ fn page(ui: &mut Ui, view_h: f32, l: &mut Loaded, has_src: bool, build: &mut cra
             None => if ui.button("Make project").on_hover_text("Write a Visual Studio solution for this folder (and compile_commands.json for clangd editors), then open it").clicked() { acts.push(Action::Recomp(RecompAct::MakeProject)); },
         }
         if ui.button("Open folder").on_hover_text(format!("Open {} in the file manager", d.dir.display())).clicked() { acts.push(Action::Recomp(RecompAct::Open(d.dir.clone()))); }
-        if d.rows_path.is_none() && ui.button("Byte comparison\u{2026}").on_hover_text("Choose the rows.json tools/emit/bytecmp.py wrote").clicked() {
+        if d.rows_path.is_none() && ui.button("Byte comparison\u{2026}").on_hover_text("Choose the rows.json `reverseme bytecmp` wrote").clicked() {
             acts.push(Action::Recomp(RecompAct::ChooseRows));
         }
     });
@@ -197,7 +204,7 @@ fn page(ui: &mut Ui, view_h: f32, l: &mut Loaded, has_src: bool, build: &mut cra
     ui.horizontal_top(|ui| {
         let list_w = ui.available_width() - detail_w - 10.0 - 4.0 * ui.spacing().item_spacing.x;
         ui.allocate_ui_with_layout(Vec2::new(list_w, body_h), egui::Layout::top_down(egui::Align::Min), |ui| {
-            list(ui, &p, l.md.image_base, st, &mut open);
+            list(ui, &p, st, &mut open);
         });
         ui.add_space(10.0);
         ui.allocate_ui_with_layout(Vec2::new(detail_w, body_h), egui::Layout::top_down(egui::Align::Min), |ui| {
@@ -397,6 +404,7 @@ fn auto_panel(ui: &mut Ui, st: &RecompState, acts: &mut Vec<Action>) {
                 None if a.library => ("Matching library source\u{2026}", p.text_strong),
                 Some(Ok(())) if a.library => ("Library source matched", p.good),
                 Some(Err(e)) if a.library && !e.contains("cancelled") => ("Library source could not be matched", p.bad),
+                None if a.review => ("Searching the review queue\u{2026}", p.text_strong),
                 None if a.quick => ("Quick auto-fix searching\u{2026}", p.text_strong),
                 None => ("Auto-fix (autovar) searching\u{2026}", p.text_strong),
                 Some(Ok(())) => ("Auto-fix finished", p.good),
@@ -424,6 +432,7 @@ fn auto_panel(ui: &mut Ui, st: &RecompState, acts: &mut Vec<Action>) {
         }
         if g.done > 0 {
             ui.horizontal_wrapped(|ui| {
+                if a.review { ui.label(RichText::new(format!("{} left the review queue", g.settled)).family(medium()).color(p.good)).on_hover_text("They now behave the same as the original (or are byte-exact)"); }
                 ui.label(RichText::new(format!("+{} byte-exact", g.matches)).family(medium()).color(p.good)).on_hover_text(format!("{} bytes of the original's code now come out identical", g.exact_bytes));
                 ui.label(RichText::new(format!("+{} closer", g.improved)).family(medium()).color(p.accent)).on_hover_text("More of the original's bytes match, and it still behaves the same. In the source.");
                 if g.unsafe_ > 0 { ui.label(RichText::new(format!("{} turned down", g.unsafe_)).color(p.muted)).on_hover_text("More bytes matched, but the function did something else than the original: your C was kept"); }
@@ -455,7 +464,7 @@ fn can_autofix(a: Auto) -> bool {
     !matches!(a, Auto::Exact | Auto::KeptBytes | Auto::LeftOut)
 }
 
-fn list(ui: &mut Ui, p: &Pal, base: u64, st: &mut RecompState, open: &mut Option<u64>) {
+fn list(ui: &mut Ui, p: &Pal, st: &mut RecompState, open: &mut Option<u64>) {
     let Slot::Ready(d) = &st.data else { return };
     let row_h = ui.spacing().interact_size.y + 2.0;
     // column header

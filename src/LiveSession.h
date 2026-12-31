@@ -58,7 +58,6 @@ struct CallResult {
     uint64_t rax = 0, xmm0 = 0;                    // integer / floating return (low 64 bits)
     std::string error;                             // !ok: why
     double asDouble() const { return BitsDouble(xmm0); }
-    float asFloat() const { return BitsFloat(xmm0); }
 };
 
 // A breakpoint hit, valid only during the callback. Register changes are applied when the

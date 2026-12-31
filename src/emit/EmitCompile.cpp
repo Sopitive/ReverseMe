@@ -106,7 +106,6 @@ std::string FirstQuoted(const std::string& m, size_t from = 0) {
 }
 
 bool IsVector(const std::string& t) { return t == "__m128" || t == "__m128i" || t == "__m128d" || t.find("vector of") != std::string::npos; }
-bool IsFloatTy(const std::string& t) { return t == "float" || t == "double"; }
 
 // The wrapper a conversion diagnostic asks for: {prefix, suffix}; empty prefix = no fix.
 std::pair<std::string, std::string> FixFor(const std::string& msg) {

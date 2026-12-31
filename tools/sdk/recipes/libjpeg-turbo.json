@@ -1,0 +1,60 @@
+{
+ "name": "libjpeg-turbo",
+ "title": "libjpeg-turbo",
+ "profile": "libjpeg",
+ "detect": "libjpeg-turbo version ([0-9.]*[0-9])",
+ "url_template": "https://github.com/libjpeg-turbo/libjpeg-turbo/archive/refs/tags/{version}.tar.gz",
+ "versions": {},
+ "prep": [
+  {
+   "op": "write",
+   "path": "jconfig.h",
+   "content": "#define JPEG_LIB_VERSION 62\n#define LIBJPEG_TURBO_VERSION {version}\n#define LIBJPEG_TURBO_VERSION_NUMBER 2000000\n#define C_ARITH_CODING_SUPPORTED 1\n#define D_ARITH_CODING_SUPPORTED 1\n#define MEM_SRCDST_SUPPORTED 1\n#ifndef BITS_IN_JSAMPLE\n#define BITS_IN_JSAMPLE 8\n#endif\n#define HAVE_UNSIGNED_CHAR 1\n#define HAVE_UNSIGNED_SHORT 1\n#define HAVE_STDDEF_H 1\n#define HAVE_STDLIB_H 1\n#undef RIGHT_SHIFT_IS_UNSIGNED\n#undef INCOMPLETE_TYPES_BROKEN\n#ifndef __RPCNDR_H__\ntypedef unsigned char boolean;\n#endif\n#define HAVE_BOOLEAN\n#if !(defined(_BASETSD_H_) || defined(_BASETSD_H))\ntypedef short INT16;\ntypedef signed int INT32;\n#endif\n#define XMD_H\n"
+  },
+  {
+   "op": "write",
+   "path": "jconfigint.h",
+   "content": "#define BUILD \"19700101\"\n#define HIDDEN\n#define INLINE __forceinline\n#define THREAD_LOCAL __declspec(thread)\n#define PACKAGE_NAME \"libjpeg-turbo\"\n#define VERSION \"{version}\"\n#define SIZEOF_SIZE_T 8\n#define HAVE_INTRIN_H\n#if defined(_MSC_VER) && defined(HAVE_INTRIN_H)\n#pragma intrinsic(_BitScanForward64)\n#define HAVE_BITSCANFORWARD64\n#endif\n#define FALLTHROUGH\n#ifndef BITS_IN_JSAMPLE\n#define BITS_IN_JSAMPLE 8\n#endif\n"
+  },
+  {
+   "op": "write",
+   "path": "jversion_dummy.txt",
+   "content": ""
+  }
+ ],
+ "sources": [
+  "j[acdqfimuv]*.c",
+  "src/j[acdqfimuv]*.c"
+ ],
+ "exclude": [
+  "*jpegtran.c",
+  "*jpegyuv.c",
+  "*jdmrg*.c",
+  "*jccolext.c",
+  "*jdcolext.c",
+  "*jdcol565.c",
+  "*jdmrgext.c",
+  "*jdmrg565.c",
+  "*jstdhuff.c",
+  "*jdatadst-tj.c",
+  "*jdatasrc-tj.c",
+  "*jcstest.c",
+  "*jdcoefct_.c"
+ ],
+ "includes": [
+  ".",
+  "src"
+ ],
+ "defines": [
+  "_CRT_SECURE_NO_WARNINGS",
+  "_CRT_NONSTDC_NO_WARNINGS",
+  "NDEBUG"
+ ],
+ "cflags": [
+  "/Gy"
+ ],
+ "link_libs": [
+  "libvcruntime.lib",
+  "kernel32.lib"
+ ]
+}

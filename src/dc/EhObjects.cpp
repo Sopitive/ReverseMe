@@ -29,15 +29,17 @@ namespace {
 
 struct EhState { int toState = -1; uint32_t action = 0; int64_t objX = 0; bool simple = false; uint32_t dtor = 0; };
 
+} // namespace
+
 // The FuncInfo of a function's own (primary) unwind info, and the rsp the prologue sets up relative to the entry rsp.
-bool ReadFuncInfo(const Image& im, uint32_t rva, uint32_t& fi, int64_t& alloc) {
+bool ReadFuncInfo(const Image& im, uint32_t rva, uint32_t& fi, int64_t& alloc, bool frameReg) {
     const RuntimeFn* rf = im.pdataAt(rva);
     if (!rf || rf->begin != rva) return false;
     uint32_t u = rf->unwind;
     if (!im.valid(u, 4)) return false;
     uint8_t vf = im.u8(u), flags = vf >> 3, nc = im.u8(u + 2), frame = im.u8(u + 3);
     if ((vf & 7) != 1 || !(flags & 3) || (flags & 4)) return false;   // a language handler, not chained
-    if (frame & 0x0F) return false;                                    // a frame register: the establisher is not rsp (not handled yet)
+    if ((frame & 0x0F) && !frameReg) return false;                                    // a frame register: the establisher is not rsp (not handled yet)
     alloc = 0;
     for (int i = 0; i < nc;) {
         uint8_t op = im.u8(u + 4 + 2 * i + 1) & 0x0F, info = im.u8(u + 4 + 2 * i + 1) >> 4;
@@ -45,7 +47,7 @@ bool ReadFuncInfo(const Image& im, uint32_t rva, uint32_t& fi, int64_t& alloc) {
         case 0: alloc += 8; i += 1; break;                                                     // PUSH_NONVOL
         case 1: if (info == 0) { alloc += 8ll * im.u16(u + 4 + 2 * (i + 1)); i += 2; } else { alloc += im.u32(u + 4 + 2 * (i + 1)); i += 3; } break;   // ALLOC_LARGE
         case 2: alloc += 8ll * info + 8; i += 1; break;                                        // ALLOC_SMALL
-        case 3: i += 1; break;                                                                 // SET_FPREG
+        case 3: alloc = 0; i += 1; break;                                                      // SET_FPREG: the establisher is rsp as it was here (the codes run backwards)
         case 4: case 8: i += 2; break;                                                         // SAVE_NONVOL, SAVE_XMM128
         case 5: case 9: i += 3; break;                                                         // ..._FAR
         default: return false;                                                                 // PUSH_MACHFRAME etc.
@@ -58,6 +60,8 @@ bool ReadFuncInfo(const Image& im, uint32_t rva, uint32_t& fi, int64_t& alloc) {
     uint32_t m = im.u32(fi) & 0x1FFFFFFF;
     return m >= 0x19930520 && m <= 0x19930522;
 }
+
+namespace {
 
 // `lea rcx, [rdx+X]; jmp/call D` (or the framed form `push rbp; sub rsp, 20h; mov rbp, rdx; lea rcx, [rbp+X]; call D; ..`)
 bool DecodeFunclet(const Image& im, uint32_t a, int64_t& x, uint32_t& d) {

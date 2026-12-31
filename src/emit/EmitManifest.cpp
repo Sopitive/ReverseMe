@@ -115,6 +115,8 @@ private:
     csh h_ = 0;
     std::unordered_map<uint32_t, Sum> sums_;
     std::unordered_set<uint32_t> busy_;
+    std::unordered_map<uint32_t, uint32_t> xmmW_;
+    uint32_t xmmWrites(uint32_t root);
 };
 
 bool Analyzer::decode(uint32_t entry, Body& b) {
@@ -267,6 +269,29 @@ const Analyzer::Sum& Analyzer::summary(uint32_t rva) {
     return sums_[rva] = s;
 }
 
+// The volatile xmm registers a function can write, its callees included: a function met again on the way (recursion) adds
+// nothing, so what is left is what some instruction of the cycle really writes -- which is what MSVC's /GL counts with.
+uint32_t Analyzer::xmmWrites(uint32_t root) {
+    auto it = xmmW_.find(root); if (it != xmmW_.end()) return it->second;
+    uint32_t w = 0;
+    std::vector<uint32_t> todo{ root }; std::unordered_set<uint32_t> seen{ root };
+    while (!todo.empty() && (w & kVolXmm) != kVolXmm) {
+        uint32_t f = todo.back(); todo.pop_back();
+        Body b;
+        if (!decode(f, b) || seen.size() > 4000) { w |= kVolXmm; break; }
+        for (auto& in : b.insns) {
+            uint32_t t = 0;
+            if (in.kind == CallDirect) t = in.target;
+            else if (in.kind == JmpDirect && !b.at.count(in.target)) t = in.target;
+            else if (in.kind == CallIndirect || in.kind == JmpMem || in.kind == JmpReg) w |= kVolXmm;
+            else w |= in.def & kVolXmm;
+            if (t && dc::IsCookieCheck(im_, t)) continue;   // (preserves every register; only its failure path does not)
+            if (t && seen.insert(t).second) todo.push_back(t);
+        }
+    }
+    return xmmW_[root] = w;
+}
+
 FnFacts Analyzer::facts(uint32_t rva) {
     FnFacts f;
     Body b;
@@ -348,7 +373,7 @@ FnFacts Analyzer::facts(uint32_t rva) {
         // __security_check_cookie, which touches only rcx -- a contract like any other kept register)
         // xmm1-xmm3 read after the call and written by the callee: its result is wider than xmm0 (a __vectorcall HVA,
         // XMMatrixMultiply's four rows), which no C return type the model writes can carry
-        if (uint32_t wide = b.liveIn[it->second] & s.writes & (0x7u << 17)) f.xmmRet.push_back({ in.rva, in.target, wide });
+        if (uint32_t wide = b.liveIn[it->second] & s.writes & xmmWrites(in.target) & (0x7u << 17)) f.xmmRet.push_back({ in.rva, in.target, wide });
         if (b.liveIn[it->second] & 1u) {   // the result is read: how wide (0xFF = handed on through this function's `ret`)
             // per path: `cov` = low bytes of rax written since the call (`mov al, dil` before a `ret`): a read of w bytes
             // takes only what lies above cov from the callee -- so it counts when w > cov
@@ -644,6 +669,11 @@ std::map<uint32_t, std::string> HvaFunctions(Model& m, const Ctx& c) {
     // machine interface (clang passes / returns the rows in the same xmm registers), so such a function and its C callers
     // stay C. What is left is what C cannot say: a /GL convention returning a float in xmm1 BESIDE rax (PropagateActionToChildren)
     auto cHva = [&](uint32_t r) { auto it = m.fns.find(r); return it != m.fns.end() && it->second.proto.find("__rm_hva") != std::string::npos; };
+    // copied on entry (`movaps xmm8, xmm3`) but only ever handed to a parameter nothing reads: dc's summary says so
+    auto unread = [&](uint32_t f, int k) {
+        const dc::Summary* sm = m.dec ? m.dec->summary(f, m.dec->maxDepth) : nullptr;
+        return sm && sm->known && k < (int)sm->params.size() && sm->params[k].unread;
+    };
     dc::OnBigStack([&] {
         Analyzer a(*m.im, starts);
         std::map<uint32_t, std::vector<uint32_t>> callersOf;
@@ -660,9 +690,11 @@ std::map<uint32_t, std::string> HvaFunctions(Model& m, const Ctx& c) {
             std::vector<std::string> pt;
             if (!x.xmmIn || !ParamTypes(f.proto, pt)) continue;
             bool variadic = !pt.empty() && pt.back() == "...";
+            // as many float / vector parameters as xmm registers read: the list only leaves out one nothing reads (its callers do too)
+            if (!variadic && std::count_if(pt.begin(), pt.end(), isVec) >= __builtin_popcount(x.xmmIn)) continue;
             uint32_t bad = 0;
             for (int k = 0; k < 6; ++k)
-                if (x.xmmIn & (1u << (16 + k)) && !(variadic && k >= (int)pt.size() - 1) && (k >= (int)pt.size() || !isVec(pt[k]))) bad |= 1u << (16 + k);
+                if (x.xmmIn & (1u << (16 + k)) && !unread(r, k) && !(variadic && k >= (int)pt.size() - 1) && (k >= (int)pt.size() || !isVec(pt[k]))) bad |= 1u << (16 + k);
             // an HVA argument is consecutive xmm registers right after a vector parameter (XMMatrixMultiply: `__m128 a1`
             // then xmm1-xmm3); a lone mismatch is not one (manifest xmm_in keeps it for the record)
             uint32_t hv = 0;

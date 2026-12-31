@@ -316,26 +316,6 @@ inline std::vector<const Group*> Chain(const Model& M, const Group& g) {
     std::reverse(chain.begin(), chain.end()); return chain;
 }
 
-inline void LinkRuntimeRoots(const Reader& R, Model& M) {
-    std::vector<uint32_t> all;
-    for (auto& s : R.secs) {
-        if (s.ch & 0x20000000u) continue;
-        for (uint32_t off = 0; off + 0x48 <= s.rs; off += 8) {
-            uint32_t rva = s.va + off; std::string so; uint32_t fields;
-            if (!R.strp(rva + 0x40, so) || so.compare(0, 7, "sizeof(") != 0) continue;
-            if (!R.ptr(rva + 0x30, fields) || !LooksLikeFieldSet(R, rva)) continue;
-            all.push_back(rva);
-        }
-    }
-    for (auto& g : M.groups) {
-        const FieldSet& root = M.fieldSets[M.blocks[g.blockDef].fieldSet];
-        if (root.fields) continue;
-        std::string want1 = "sizeof(struct _" + g.name + "_definition)", want2 = "sizeof(struct " + g.name + "_definition)";
-        for (uint32_t fsRva : all) { std::string so; R.strp(fsRva + 0x40, so);
-            if (so == want1 || so == want2) { M.rootLink[g.blockDef] = fsRva; LoadFieldSet(R, M, fsRva); break; } }
-    }
-}
-
 // Walk every field set reachable from the groups (blocks, structs, arrays) so
 // the solver sees the whole corpus, not only top-level blocks.
 inline void LoadReachable(const Reader& R, Model& M) {

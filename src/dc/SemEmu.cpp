@@ -160,12 +160,13 @@ struct InsnInfo {
     uint8_t rd = 0, wr = 0;   // volatile gprs read / written (bit 0 rcx, 1 rdx, 2 r8, 3 r9, 4 r10, 5 r11)
     bool wrRax = false;       // writes rax / eax / ax / al / ah
     uint8_t aw[4] = {};       // bytes it writes of rcx rdx r8 r9 (1 / 2 = a partial write that keeps the rest, 8 = all of it; 0 = none)
+    uint8_t xRd = 0, xWr[4] = {};   // xmm0..3 read / the bytes of the scalar written (4 or 8)
     uint8_t cmp = 0;          // a compare that decides a jump: 1 a - b, 2 a & b
     struct Opd { int reg = -1, base = -1, index = -1, scale = 1; int64_t disp = 0; uint8_t size = 0, shift = 0; bool mem = false; } ca, cb;   // its operands (reg -1, mem false: the immediate disp)
-    bool stop = false;        // ends a straight run: jmp, ret, call, jcc, int3
     uint64_t jump = 0;        // where a direct jump goes
     uint8_t flow = 0;         // 1 a jump that does not fall through, 2 an indirect one, 4 through a register (a switch), 3 the end of a path (ret, int3)
     uint32_t run = 0;         // the run that last executed it (SemRun::pcs gets it once per run)
+    uint32_t keepAny = 0;     // the same as keep, without asking the callee's summary (rebuilt code: cl saw the callee itself)
     uint32_t keep = 0;        // a call: volatile gprs the code after it reads before writing (the compiler knew the callee leaves them)
     // indirect call operand: register (reg) or memory [base + index*scale + disp] (uc register ids, -1 = none)
     bool mem = false; int reg = -1, base = -1, index = -1, scale = 1; int64_t disp = 0; bool ripRel = false;
@@ -190,6 +191,15 @@ void Access(csh cs, cs_insn* ci, InsnInfo& ii) {
     const bool zero = (ci->id == X86_INS_XOR || ci->id == X86_INS_SUB) && ci->detail->x86.op_count == 2 && ci->detail->x86.operands[0].type == X86_OP_REG &&
                       ci->detail->x86.operands[1].type == X86_OP_REG && ci->detail->x86.operands[0].reg == ci->detail->x86.operands[1].reg && ci->detail->x86.operands[0].size >= 4;
     if (!zero) for (uint8_t k = 0; k < nr; ++k) { int b = VolBit(rr[k]); if (b >= 0) ii.rd |= (uint8_t)(1 << b); }
+    {   // (`xorps xmm2, xmm2` is a zero, not a read)
+        const cs_x86& x = ci->detail->x86;
+        const bool xzero = (ci->id == X86_INS_XORPS || ci->id == X86_INS_XORPD || ci->id == X86_INS_PXOR) && x.op_count == 2 &&
+                           x.operands[0].type == X86_OP_REG && x.operands[1].type == X86_OP_REG && x.operands[0].reg == x.operands[1].reg;
+        const bool dbl = ci->id == X86_INS_MOVSD || ci->id == X86_INS_CVTSS2SD || ci->id == X86_INS_CVTSI2SD || ci->id == X86_INS_ADDSD ||
+                         ci->id == X86_INS_SUBSD || ci->id == X86_INS_MULSD || ci->id == X86_INS_DIVSD;
+        if (!xzero) for (uint8_t k = 0; k < nr; ++k) if (rr[k] >= X86_REG_XMM0 && rr[k] <= X86_REG_XMM3) ii.xRd |= (uint8_t)(1 << (rr[k] - X86_REG_XMM0));
+        for (uint8_t k = 0; k < nw; ++k) if (ww[k] >= X86_REG_XMM0 && ww[k] <= X86_REG_XMM3) ii.xWr[ww[k] - X86_REG_XMM0] = dbl ? 8 : 4;
+    }
     for (uint8_t k = 0; k < nw; ++k) {
         if (ww[k] == X86_REG_RAX || ww[k] == X86_REG_EAX || ww[k] == X86_REG_AX || ww[k] == X86_REG_AL || ww[k] == X86_REG_AH) ii.wrRax = true;
         int b = VolBit(ww[k]); if (b < 0) continue;
@@ -204,7 +214,6 @@ void Access(csh cs, cs_insn* ci, InsnInfo& ii) {
             if (width > ii.aw[b]) ii.aw[b] = width;
         }
     }
-    ii.stop = ci->id == X86_INS_JMP || ci->id == X86_INS_RET || ci->id == X86_INS_CALL || ci->id == X86_INS_INT3;   // a jcc goes on (its fall-through)
 }
 
 int UcGpr(unsigned csReg) {
@@ -290,6 +299,7 @@ struct Emu {
     uint8_t argW[4] = { 8, 8, 8, 8 };   // bytes of rcx rdx r8 r9 the code last wrote (entry values and callee clobbers: all)
     bool raxSinceCall = true;   // an instruction wrote rax since the last call (SemRun::raxAfterLastCall)
     std::string faultWhy;
+    bool unsupported = false;   // stopped at an instruction the emulator does not have
     // probe call-following: the (return address, caller rsp) of each direct in-image call we stepped into instead of stubbing.
     // Its depth gates further following; a callee's `ret` lands back on the return address with rsp restored, and we pop it.
     struct FollowFrame { uint64_t ret, sp, callIp, target; };   // the return address slot is [sp - 8, sp)
@@ -523,10 +533,6 @@ struct Emu {
     void xr(int x, uint64_t v[2]) { U.reg_read(uc, R_XMM0 + x, v); }
     void xw(int x, uint64_t lo, uint64_t hi) { uint64_t v[2] = { lo, hi }; U.reg_write(uc, R_XMM0 + x, v); }
     uint64_t rdq(uint64_t a) { uint64_t v = 0; mapPage(a); mapPage(a + 7); U.mem_read(uc, a, &v, 8); return v; }
-    // the C library's memset / memcpy / memmove done on the emulated memory (false: not modelled -- a null-ish or huge range)
-    // strict mode: is byte `a` within a reachable region? A declared guard granule is NOT (it is outside
-    // every declared range), so a memcpy that runs into it reports oob here.
-    bool strictReachable(uint64_t a) const { return strictMappable(a); }
     // End of the contiguous reachable interval containing `a` (image / stack / TEB / a declared buffer run), or `a`
     // itself when `a` is not reachable. Lets strictFirstBad jump interval-to-interval instead of byte-by-byte.
     uint64_t reachableEnd(uint64_t a) const {
@@ -598,6 +604,7 @@ struct Emu {
             const int gi[5] = { RDX, R8, R9, R10, R11 };
             for (int r : gi) rw(kGpr[r], W.clob(k, r));
             rw(R_RCX, W.clob(k, RCX));
+            gOnly = 0; memset(xOnly, 0, 4);
             for (int b = 0; b < 4; ++b) argW[b] = 8;   // (a full write, as fakeReturn records a callee clobber)
         }
         if (len <= 0x10000 || compareFill)
@@ -661,6 +668,11 @@ struct Emu {
         }
         if (e->o.cmplog && it->second.cmp) e->noteCmp(addr, it->second);
         for (int b = 0; b < 4; ++b) if (it->second.aw[b]) { e->argW[b] = it->second.aw[b]; e->fresh |= 1u << b; }   // the last write of each argument register
+        {   // what only the next call can still read: written, and not read since
+            const InsnInfo& in = it->second;
+            e->gOnly = (uint8_t)((e->gOnly & ~in.rd) | (in.wr & 0xF));
+            for (int x = 0; x < 4; ++x) { if (in.xRd >> x & 1) e->xOnly[x] = 0; if (in.xWr[x]) e->xOnly[x] = in.xWr[x]; }
+        }
         if (it->second.wrRax) e->raxSinceCall = true;
         if (it->second.call) { e->ev = Ev::Call; e->evAddr = addr; e->U.emu_stop(e->uc); return; }
         e->prevIp = addr;
@@ -725,6 +737,7 @@ struct Emu {
             if (size > 8) for (uint64_t q = sl + 8; q < addr + size; q += 8) e->slotW[q] = 8;
         }
     }
+    uint8_t gOnly = 0, xOnly[4] = {};   // SemCall::gOnly / xOnly so far
     uint32_t fresh = 0; std::unordered_set<uint64_t> slotFresh;   // argument registers / stack slots written since the last call
     std::unordered_map<uint64_t, uint64_t> weakFill;   // frame bytes past the modelled part of an object handed to a callee -> that object
     std::unordered_map<uint64_t, uint8_t> slotW;   // stack slot -> bytes its last store wrote
@@ -745,7 +758,13 @@ struct Emu {
         if (e->o.strictMem && no == 0) e->noteFault(e->rr(R_RIP), 0, 0, false);   // #DE: the div instruction
         e->U.emu_stop(e->uc);
     }
-    static bool OnInvalid(uc_engine*, void* ud) { Emu* e = ((SemEngine*)ud)->cur; e->ev = Ev::Trap; e->faultWhy = "invalid instruction"; return false; }
+    static bool OnInvalid(uc_engine*, void* ud) {
+        Emu* e = ((SemEngine*)ud)->cur; e->ev = Ev::Trap; e->faultWhy = "invalid instruction";
+        // a VEX / EVEX prefix (C4, C5, 62): a valid instruction this emulator has no code for, which says nothing about the function
+        uint8_t op = 0;
+        if (e->U.mem_read(e->uc, e->rr(R_RIP), &op, 1) == 0 && (op == 0xC4 || op == 0xC5 || op == 0x62)) e->unsupported = true;
+        return false;
+    }
 
     bool prepare();
     // is the whole granule file-backed image (nothing in it depends on the world's seed)?
@@ -858,21 +877,43 @@ bool Emu::decode() {
         E.reach.clear();
         if (!table) E.reach = std::move(live);
     }
-    // each call: the volatile registers the straight code after it reads before writing them
+    // each call: the volatile registers the code after it reads before writing them, on any path up to the next call -- and those
+    // that call takes as arguments without anyone setting them again (only where this callee is known to leave them alone: else
+    // they hold garbage there, which our C passes as 0)
     for (auto& [cva, ii] : insns) {
         if (!ii.call) continue;
-        uint8_t written = 0, keep = 0;
-        uint64_t a = cva + ii.size;
-        for (int k = 0; k < 40; ++k) {
-            auto it = insns.find(a);
-            if (it == insns.end()) break;
-            keep |= (uint8_t)(it->second.rd & ~written);
-            written |= it->second.wr;
-            if (it->second.stop) break;
-            a += it->second.size;
+        uint8_t keep = 0, keepAny = 0, leaves = 0;
+        if (const uint32_t t = ii.direct ? im.vaToRva(ii.direct) : 0xFFFFFFFFu; t != 0xFFFFFFFFu)
+            if (const Summary* cs = d.summary(t, d.maxDepth); cs && cs->known)
+                for (int b = 0; b < 4; ++b) { static const int arg[4] = { RCX, RDX, R8, R9 }; if (!(cs->clobbers >> arg[b] & 1)) leaves |= (uint8_t)(1 << b); }
+        std::vector<std::pair<uint64_t, uint8_t>> todo{ { cva + ii.size, 0 } };   // (address, registers written on the way)
+        std::unordered_map<uint64_t, uint8_t> seen;
+        for (int left = 400; !todo.empty() && left > 0;) {
+            auto [a, written] = todo.back(); todo.pop_back();
+            for (; left > 0; --left) {
+                auto it = insns.find(a);
+                if (it == insns.end()) break;
+                const InsnInfo& n = it->second;
+                auto [sit, fresh] = seen.emplace(a, written);
+                if (!fresh) { if ((sit->second & ~written) == 0) break; written &= sit->second; sit->second = written; }
+                keep |= (uint8_t)(n.rd & ~written);
+                written |= n.wr;
+                if (n.call) {
+                    const uint32_t t = n.direct ? im.vaToRva(n.direct) : 0xFFFFFFFFu;
+                    if (const Summary* cs = t != 0xFFFFFFFFu ? d.summary(t, d.maxDepth) : nullptr; cs && cs->known)
+                        for (size_t j = 0; j < cs->params.size(); ++j) {
+                            const int slot = cs->params[j].slot >= 0 ? cs->params[j].slot : (int)j;
+                            if (slot < 4 && !cs->params[j].isFloat && !cs->params[j].unread) { keepAny |= (uint8_t)((1 << slot) & ~written); keep |= (uint8_t)((1 << slot) & leaves & ~written); }
+                        }
+                    break;
+                }
+                if (n.jump) todo.push_back({ n.jump, written });
+                if (n.flow) break;
+                a += n.size;
+            }
         }
         static const int vol[6] = { RCX, RDX, R8, R9, R10, R11 };
-        for (int b = 0; b < 6; ++b) if (keep & (1 << b)) ii.keep |= 1u << vol[b];
+        for (int b = 0; b < 6; ++b) { if (keep & (1 << b)) ii.keep |= 1u << vol[b]; if ((keep | keepAny) & (1 << b)) ii.keepAny |= 1u << vol[b]; }
     }
     return !insns.empty();
 }
@@ -892,21 +933,22 @@ void Emu::recordCall(uint64_t ip, uint64_t target, uint64_t argRsp, bool tail) {
         }
     }
     for (int r : { R_RCX, R_RDX, R_R8, R_R9 }) c.a.push_back(rr(r));
-    for (int k = 0; k < 20; ++k) c.a.push_back(rdq(argRsp + 0x20 + 8 * k));
+    for (int k = 0; k < 60; ++k) c.a.push_back(rdq(argRsp + 0x20 + 8 * k));
     for (int x = 0; x < 4; ++x) { uint64_t v[2]; xr(x, v); c.x.push_back(v[0]); }
     raxSinceCall = false;
     c.aw.assign(argW, argW + 4);
-    for (int k = 0; k < 20; ++k) { auto f = slotW.find(argRsp + 0x20 + 8 * k); c.aw.push_back(f != slotW.end() ? f->second : 8); }
+    for (int k = 0; k < 60; ++k) { auto f = slotW.find(argRsp + 0x20 + 8 * k); c.aw.push_back(f != slotW.end() ? f->second : 8); }
     c.fresh = fresh & 0xF;
+    c.gOnly = gOnly; memcpy(c.xOnly, xOnly, 4); gOnly = 0; memset(xOnly, 0, 4);
     uint64_t lowLocal = ~0ull;   // the first object of the frame an argument points to: the argument area ends below it
-    for (int k = 0; k < 20; ++k) {
+    for (int k = 0; k < 60; ++k) {
         const uint64_t v = c.a[k];
         if (W.inFrame(v) && v > argRsp + 0x20) lowLocal = std::min(lowLocal, v);
     }
     // (a slot this function reads back itself is a variable of its own, not an argument)
-    for (int k = 0; k < 20; ++k) {
+    for (int k = 0; k < 60; ++k) {
         const uint64_t at = argRsp + 0x20 + 8 * k;
-        if (at < lowLocal && slotFresh.count(at) && !E.rspReads.count(0x20 + 8 * k)) c.fresh |= 1u << (4 + k);
+        if (at < lowLocal && slotFresh.count(at) && !E.rspReads.count(0x20 + 8 * k)) c.fresh |= 1ull << (4 + k);
     }
     fresh = 0; slotFresh.clear();
     if (o.noRetBySummary) {
@@ -996,6 +1038,7 @@ void Emu::run() {
         if (faulted) { R.end = SemEnd::Fault; R.why = faultWhy; break; }
         if (ev == Ev::Return) { R.end = SemEnd::Return; break; }
         if (ev == Ev::Timeout) { R.end = SemEnd::Timeout; R.why = "step budget"; break; }
+        if (unsupported) { R.end = SemEnd::Unsupported; R.why = "AVX instructions, which the emulator does not have"; break; }
         if (ev == Ev::Trap) {
             R.end = SemEnd::Halt; R.why = faultWhy;
             // `call X; int3`: the original's compiler knew X does not come back
@@ -1103,7 +1146,7 @@ void Emu::run() {
                 uint32_t keep = o.keepByCall ? (k < o.keepByCall->size() ? (*o.keepByCall)[k] : 0u) : ci.keep;
                 // ...except a callee cl compiled in the same object: it saw that callee's code and may keep a volatile register
                 // across it (`lea r12, [rdx+18h]` after the call) -- that is the compiler's own verified contract
-                if (o.keepByCall && o.sameObjCallees && o.sameObjCallees->count(target)) keep |= ci.keep;
+                if (o.keepByCall && o.sameObjCallees && o.sameObjCallees->count(target)) keep |= ci.keepAny;
                 m &= ~keep;
                 if (W.clobberAll) m |= 0xFC6u & ~keep;   // rcx rdx r8-r11 (Gpr order: bits 1, 2, 8-11)
             }
@@ -1113,7 +1156,14 @@ void Emu::run() {
             if (o.noRetBySummary && ci.direct) {
                 const uint64_t g = R.calls.back().a[0], nx = ip + isz; const uint32_t nr = im.vaToRva(nx);
                 if (nr != 0xFFFFFFFFu && im.valid(nr, 71)) for (uint32_t k = 0; k < 64; ++k) {   // (right after the call, or behind what the source sets up there)
-                    if (im.u8(nr + k) != 0x83 || im.u8(nr + k + 1) != 0x3D || im.u8(nr + k + 6) != 0xFF || nx + k + 7 + (int64_t)(int32_t)im.u32(nr + k + 2) != g || !mapPage(g)) continue;
+                    const uint8_t op = im.u8(nr + k), rm = im.u8(nr + k + 1);
+                    const int64_t disp = (int32_t)im.u32(nr + k + 2);
+                    bool minus1 = op == 0x83 && rm == 0x3D && im.u8(nr + k + 6) == 0xFF && nx + k + 7 + disp == g;
+                    if (!minus1 && op == 0x39 && (rm & 0xC7) == 0x05 && nx + k + 6 + disp == g) {   // `cmp [guard], edi` with -1 kept in edi
+                        const uint8_t rex = k ? im.u8(nr + k - 1) : 0;
+                        minus1 = (uint32_t)rr(kGpr[(rm >> 3 & 7) + ((rex & 0xFC) == 0x44 ? 8 : 0)]) == 0xFFFFFFFFu;
+                    }
+                    if (!minus1 || !mapPage(g)) continue;
                     const uint32_t v = 0xFFFFFFFFu; touch(g, 4); U.mem_write(uc, g, &v, 4); break;
                 }
             }

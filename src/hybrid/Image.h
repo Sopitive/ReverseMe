@@ -1,6 +1,6 @@
 #pragma once
 // hybrid/Image.h -- the original module as the placer sees it: function extents, .pdata, chained pieces,
-// trailing padding. Port of tools/hybrid/rmh/image.py.
+// trailing padding.
 #include "Caves.h"
 #include "Pdata.h"
 #include "Pe.h"

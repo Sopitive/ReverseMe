@@ -77,6 +77,7 @@ const Proto* KnownProto(const std::string& n) {
         { "__movsw", { "", { "unsigned short *", "const unsigned short *", "" } } },
         { "__movsd", { "", { "unsigned long *", "const unsigned long *", "" } } },
         { "__movsq", { "", { "unsigned __int64 *", "const unsigned __int64 *", "" } } },
+        { "_fxsave", { "", { "void *" } } }, { "_fxsave64", { "", { "void *" } } }, { "_fxrstor", { "", { "const void *" } } }, { "_fxrstor64", { "", { "const void *" } } },
     };
     auto it = t.find(n);
     if (it != t.end()) return &it->second;
@@ -488,6 +489,7 @@ static int CmpExact(CPrinter& P, const EP& x, uint8_t W) {
     case Op::Add: case Op::Sub: case Op::Mul: case Op::Shl: case Op::Neg: case Op::Not:
     case Op::And: case Op::Or: case Op::Xor: {
         if (x->size != W) return CX_UNKNOWN;
+        if (P.isPtr(x)) return CX_SIGNED;   // `a2 - v1` with a pointer a2 is a pointer in C and prints as (__int64)(a2 - v1), whatever v1's sign
         if (W == 8) {   // C's usual arithmetic conversions: one unsigned 64-bit operand (a `*(_QWORD *)p` load, an
             // unsigned variable, a hex literal above INT64_MAX) makes the whole expression unsigned
             for (auto& k : x->a) {
@@ -653,7 +655,7 @@ std::string CPrinter::exprP(const EP& e, int& prec, bool fl) {
     case Op::Global: {
         uint32_t r = (uint32_t)e->k; std::string str;
         if (dec.image().isExec(r)) return fnName(r);
-        if (dec.image().isReadOnlyData(r) && !noStrLit) {
+        if (dec.image().isReadOnlyData(r) && !noStrLit && !dec.go) {   // (Go text has no terminators: GoAbi.cpp NameStrings)
             // Compilable output names the original object, never a literal: a literal is a COPY (another address,
             // another size), and bytes that merely read as text are often a table -- sub_18024F7C0 walked a table of
             // four dwords whose first bytes are `30 00`, emitted as `(_DWORD *)"0"`: the rebuild read past a 2-byte
@@ -727,7 +729,8 @@ std::string CPrinter::exprP(const EP& e, int& prec, bool fl) {
           if (callee.empty()) {
             // Hex-Rays style function-pointer cast: (*(RET (__fastcall **)(ARGS))addr)(...)
             ownProto = true;
-            std::string proto = std::string(dropped ? "void" : e->ty == Ty::Float ? (e->size == 4 ? "float" : "double") : typeName(e->size, false)) + (dec.image().be ? " (*" : " (__fastcall *");
+            std::string proto = std::string(dropped ? "void" : e->ty == Ty::Float ? (e->size == 4 ? "float" : "double")
+                              : e->size == 16 ? (e->ty == Ty::Vec ? "__m128" : "__int64") : typeName(e->size, false)) + (dec.image().be ? " (*" : " (__fastcall *");
             std::string at;
             for (size_t i = 1; i < A.size(); ++i) {
                 if (i > 1) at += ", ";
@@ -839,6 +842,9 @@ std::string CPrinter::exprP(const EP& e, int& prec, bool fl) {
                 }
                 s += b; continue;
             }
+            // a variadic argument is never a float (C passes a double): 4 bytes out of an xmm register are an int's
+            // (`movd [rsp+50h], xmm0` of an int[4] copied whole, then printed with %3d)
+            if (castArgs && !pi && sm && sm->variadic && A[i]->size == 4 && IsFloatish(*this, A[i])) { s += bitsExpr(A[i]); continue; }
             bool f = IsFloatish(*this, A[i]) || (pi && pi->isFloat && A[i]->size == pi->size);
             if (tableImp && pi && !f && !pi->isFloat) {
                 // a known import: a pointer parameter takes the pointer as it is, an integer one the value without the
@@ -893,6 +899,7 @@ std::string CPrinter::exprP(const EP& e, int& prec, bool fl) {
     }
     case Op::Intrin: {
         std::string n = e->name; if (!n.empty() && n[0] == '!') n = n.substr(1);
+        if (n[0] == '"') { prec = P_POST; return n; }   // a Go string constant (GoAbi.cpp NameStrings)
         // The bit-scan helpers accept 64 bits. Keep a word or dword operand
         // unsigned at its machine width before the helper widens it.
         if ((n == "__bsr" || n == "__bsf") && A.size() == 1 && (e->size == 2 || e->size == 4)) {
@@ -917,7 +924,8 @@ std::string CPrinter::exprP(const EP& e, int& prec, bool fl) {
         }
         { std::string k = knownCall(n, e, prec); if (!k.empty()) return k; }
         std::string s = n + "(";
-        for (size_t i = 0; i < A.size(); ++i) { if (i) s += ", "; s += expr(A[i], P_ASSIGN + 1, IsFloatish(*this, A[i])); }
+        const bool masked = n.rfind("__rm_mask", 0) == 0;   // (pointer, mask, value): the last two are whole vectors
+        for (size_t i = 0; i < A.size(); ++i) { if (i) s += ", "; s += masked && i ? vecExpr(A[i], 'p') : expr(A[i], P_ASSIGN + 1, IsFloatish(*this, A[i])); }
         prec = P_POST; return s + ")";
     }
     case Op::ZExt: case Op::SExt: {
@@ -1521,7 +1529,7 @@ const char* CPrinter::sseArgDomains(const EP& e) {
 
 char CPrinter::vecDom(const EP& e) const {
     if (auto op = SseLookup(e)) return op->res == 'n' ? 0 : op->res;
-    if (e->op == Op::Intrin && e->name.rfind("_mm_", 0) == 0 && e->size == 16) return 'p';
+    if (e->op == Op::Intrin && (e->name.rfind("_mm_", 0) == 0 || e->name.rfind("!__rm_maskload", 0) == 0) && e->size == 16) return 'p';
     if (isWideVar(e)) return web((int)e->k)->vdom;
     if ((e->op == Op::Load || e->op == Op::Const) && e->size == 16) return 'x';
     return 0;
@@ -1610,7 +1618,7 @@ std::string CPrinter::sseCall(const EP& e, int& prec) {
         uint64_t k;
         if (d != 'n') s += vecExpr(x, d);
         else if (IsConst(x, &k)) {
-            k &= 0xFF;
+            k &= shuf ? 0xFF : MaskOf(x->size);   // an imm8 is a byte; a value (`mov eax, 4338h; pinsrw xmm4, eax, 3`) keeps its width
             char b[48];
             if (shuf) snprintf(b, sizeof b, "_MM_SHUFFLE(%d, %d, %d, %d)", (int)(k >> 6) & 3, (int)(k >> 4) & 3, (int)(k >> 2) & 3, (int)k & 3);
             else snprintf(b, sizeof b, k < 10 ? "%llu" : "0x%llX", (unsigned long long)k);

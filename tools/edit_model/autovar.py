@@ -1118,6 +1118,20 @@ def fix_one_(a, va, behaved=None):
         return (result['verdict'] not in lf.DONE, -result['matching_bytes'] if quick else result['edits'], result['edits'])
 
     t0 = time.time(); skipped = set(); moved_since = False
+    # a review search is after one thing: C that does what the original does. The first version shown to is the result,
+    # however far its bytes are, and a function that already does (the check has improved since) needs no search at all
+    review = getattr(a, 'review', False); seen = {}; probes = [24]
+    def behaves(t):
+        if t not in seen: seen[t] = lf.behave(a.module, a.tree, va, t)[0]
+        return seen[t]
+    def settled():
+        return review and (base['verdict'] == 'regs_only' or behaves(text) == 'ok')
+    if review:
+        rec['review'] = rec['quick'] = True
+        behaved = rec['start']['behavior'] = 'ok' if base['verdict'] == 'regs_only' else behaves(text)
+        if behaved == 'ok':
+            rec['best'] = dict(rec['start']); rec['seconds'] = round(time.time() - t0); say('  it already behaves the same')
+            return rec
     trail = [(text, base, 0)]   # every state the search moved to, for the behaviour check at the end of a quick search
     # loops cl would count first: a wrong optimisation goal can look better than such a loop does
     t2 = text
@@ -1164,8 +1178,8 @@ def fix_one_(a, va, behaved=None):
     for _ in range(6):
         text, base, moved = global_pass(text, base)
         if moved: trail.append((text, base, len(rec['steps'])))
-        if not moved or base['verdict'] in lf.DONE: break
-    while base['verdict'] not in lf.DONE:
+        if not moved or base['verdict'] in lf.DONE or settled(): break
+    while base['verdict'] not in lf.DONE and not settled():
         if time.time() - t0 > a.budget_s: say('  budget of %ds spent' % a.budget_s); rec['budget'] = True; break
         hs = [h for h in base.get('hunks', []) if h['listing'] not in skipped]
         if not hs and skipped and moved_since and base['edits'] <= 6:   # nearly there: what could not be helped before may be now
@@ -1182,6 +1196,12 @@ def fix_one_(a, va, behaved=None):
         cands = [(d, f, t, j) for (d, f, t), j in zip(singles, res) if j and j['verdict'] != 'compile-error']
         best = pick(cands, base, text, acceptable, rank, better_bytes if quick else None)
         tried = len(singles)
+        if review and not best:   # nothing brings the bytes closer: does one of the nearest ones do the right thing all the same?
+            same = lambda j: (j['matching_bytes'], j['edits'], j.get('hunks')) == (base['matching_bytes'], base['edits'], base.get('hunks'))
+            for c in sorted((c for c in cands if c[0][0] not in HARMLESS and not same(c[3])), key=lambda c: rank(c[3]))[:6]:
+                if probes[0] <= 0: break
+                probes[0] -= 1
+                if behaves(c[2]) == 'ok': best = c; break
         if not best and a.pairs:
             # pairs of variants that compiled without making anything worse
             neutral = sorted(
@@ -1204,7 +1224,7 @@ def fix_one_(a, va, behaved=None):
             say('  piece L%s-%s: %s -> %d edits (%d tried)' % (h['lo'], h['hi'], d[1], j['edits'], tried))
             text, base = t2, j
             trail.append((text, base, len(rec['steps']))); moved_since = True
-            if base['verdict'] not in lf.DONE:
+            if base['verdict'] not in lf.DONE and not settled():
                 text, base, moved = global_pass(text, base)
                 if moved: trail.append((text, base, len(rec['steps'])))
         else:
@@ -1213,10 +1233,10 @@ def fix_one_(a, va, behaved=None):
     # a quick search only looks at bytes, a full one lets a step of an untestable function through. Before the result may replace the C, it must behave at least as well as the C it
     # replaces: step back to the last state that does (a byte-exact one needs no check)
     if a.behave and text != original and base['verdict'] not in lf.DONE:
-        if behaved not in BEHAVES: behaved, _ = lf.behave(a.module, a.tree, va, original)
+        if behaved not in BEHAVES: behaved = behaves(original)
         text, base = original, trail[0][1]
         for t2, j, done in reversed(trail[1:]):
-            verdict, _ = lf.behave(a.module, a.tree, va, t2)
+            verdict = behaves(t2)
             # (a registers-only difference counts as right by itself: what replaces it must be proven, not just partly run)
             need = 'ok' if trail[0][1]['verdict'] == 'regs_only' and j['verdict'] != 'regs_only' else behaved
             proven = verdict == 'ok' or all(s['family'] in HARMLESS for s in rec['steps'][:done])
@@ -1391,9 +1411,10 @@ def undo_wrong(a, rows):
     return undone
 
 
-def completed_addresses(summary, current=None):
+def completed_addresses(summary, current=None, review=False):
     """Read checkpoints, dropping only an interrupted final write. With `current` (va -> key of its C now) a function is
-    done only if that C is what the search started from or what it ended with."""
+    done only if that C is what the search started from or what it ended with. A review search stops at the first C that behaves
+    the same, a quick one never looks for that: neither counts as the other's."""
     done = set()
     with open(summary, 'rb+') as history:
         while True:
@@ -1411,7 +1432,8 @@ def completed_addresses(summary, current=None):
                 history.seek(offset)
                 history.truncate()
                 break
-            if not record.get('error') and record.get('start'):
+            exact = (record.get('best') or {}).get('verdict') in lf.DONE
+            if not record.get('error') and record.get('start') and (exact or bool(record.get('review')) == review):
                 va = int(record['va'], 16)
                 if (record.get('best') or {}).get('verdict') == 'compile-error':   # nothing was searched
                     done.discard(va)
@@ -1440,10 +1462,12 @@ def main():
     ap.add_argument('--max-pairs', type=int, default=200)
     ap.add_argument('--no-behave', dest='behave', action='store_false'); ap.add_argument('--out-dir')
     ap.add_argument('--quick', action='store_true', help='search all nonexact compiled rows by bytes alone, and check behavior once, on the result')
+    ap.add_argument('--review', action='store_true', help='with --rows: only functions not shown to behave like the original (of --vas-file, if given), each until one version does')
     ap.add_argument('--vas-file', help='a file of addresses (whitespace separated)')
     ap.add_argument('--resume', action='store_true', help='skip functions already in <out-dir>/summary.jsonl')
     ap.add_argument('--budget-s', type=int, default=600, help='stop searching a function after this many seconds (default 600)')
     a = ap.parse_args()
+    a.quick = a.quick or a.review
     a.tree = os.path.abspath(os.path.expanduser(a.tree))
     a.out_dir = a.out_dir or os.path.join(a.tree, 'autovar-quick' if a.quick else 'autovar')
     make = os.path.join(a.tree, 'Makefile')
@@ -1460,27 +1484,32 @@ def main():
             if m.get('exact'): library.add(int(m['va'], 16))
     except OSError: pass
     if a.rows:
+        queue = {int(v, 0) for v in open(a.vas_file).read().split()} if a.review and a.vas_file else None
         if a.quick: undone = undo_wrong(a, json.load(open(a.rows)))
         for r in json.load(open(a.rows)):
             behaved[int(r['va'])] = None if int(r['va']) in undone else r.get('behave')
             if r.get('exact_reloc') or r.get('exact') or not (r.get('ni_orig') or 0) or int(r['va']) in library:
                 continue
+            if a.review and (int(r['va']) not in queue if queue is not None else r.get('regs_only') or r.get('behave') == 'ok'): continue
             if a.quick or (r.get('behave') in ('ok', 'partial') and (r.get('sim') or 0) >= a.min_sim
                            and r['ni_orig'] <= a.max_insns):
                 vas.append((r.get('ni_orig') or 0, int(r['va'])))
         vas = [v for _, v in sorted(x if isinstance(x, tuple) else (0, x) for x in vas)]
-    if a.vas_file: vas += [int(v, 0) for v in open(a.vas_file).read().split()]
+    if a.vas_file and not (a.review and a.rows): vas += [int(v, 0) for v in open(a.vas_file).read().split()]
     vas = list(dict.fromkeys(vas))
     summary = os.path.join(a.out_dir, 'summary.jsonl')
     if a.resume and os.path.exists(summary):
         def current(va):
             try: return text_key(a, lf.region_of(a.tree, va))
             except BaseException: return None
-        done_ = completed_addresses(summary, current)
+        done_ = completed_addresses(summary, current, a.review)
         vas = [v for v in vas if v not in done_ or v in undone]
     if a.limit: vas = vas[:a.limit]
     print('%d functions' % len(vas), flush=True)
-    if a.rows and len(vas) >= 200:
+    if a.rows and a.review:   # what is known to be wrong first, small before big
+        at = {int(r['va']): r for r in json.load(open(a.rows))}
+        vas.sort(key=lambda va: (at.get(va, {}).get('behave') != 'differs', at.get(va, {}).get('ni_orig') or 0))
+    elif a.rows and len(vas) >= 200:
         # likely wins first: what the other optimisation goal alone fixes, then the closest and smallest
         made = compiler_made(a); other = sweep(a); mine = {int(r['va']): r for r in json.load(open(a.rows))}
         def order(va):
@@ -1499,7 +1528,7 @@ def main():
             if tally['done'] == tally['failed'] == 24:   # nothing works: say why now, not after thousands of functions
                 print('stopped: the first 24 functions all failed: %s' % rec['error'], file=sys.stderr, flush=True)
                 stop_workers(); os._exit(1)
-            record = json.dumps({k: rec.get(k) for k in ('va', 'name', 'start', 'best', 'compiled', 'seconds', 'steps', 'error', 'key', 'result_key', 'unsafe')})
+            record = json.dumps({k: rec.get(k) for k in ('va', 'name', 'start', 'best', 'compiled', 'seconds', 'steps', 'error', 'key', 'result_key', 'unsafe', 'review')})
             log.write(record + '\n')
             log.flush()
             print('[autovar-result] ' + record, flush=True)

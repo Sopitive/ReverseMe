@@ -1,0 +1,59 @@
+{
+ "name": "cryptopp",
+ "title": "Crypto++",
+ "present": "@CryptoPP@@",
+ "try": [
+  "5.6.0",
+  "5.6.1",
+  "5.6.2",
+  "5.6.3",
+  "5.6.4",
+  "5.6.5",
+  "6.0.0",
+  "6.1.0",
+  "7.0.0",
+  "8.0.0",
+  "8.1.0",
+  "8.2.0",
+  "8.3.0",
+  "8.4.0",
+  "8.5.0",
+  "8.6.0",
+  "8.7.0",
+  "8.8.0",
+  "8.9.0"
+ ],
+ "url_template": "https://github.com/weidai11/cryptopp/archive/refs/tags/CRYPTOPP_{version_}.tar.gz",
+ "versions": {},
+ "sources": [
+  "*.cpp"
+ ],
+ "exclude": [
+  "*test*.cpp",
+  "bench*.cpp",
+  "dll*.cpp",
+  "valid*.cpp",
+  "datatest.cpp",
+  "fipsalgt.cpp",
+  "pch.cpp",
+  "adhoc.cpp",
+  "regtest*.cpp"
+ ],
+ "includes": [
+  "."
+ ],
+ "defines": [
+  "_CRT_SECURE_NO_WARNINGS",
+  "_CRT_NONSTDC_NO_WARNINGS",
+  "NDEBUG"
+ ],
+ "cflags": [
+  "/Gy",
+  "/EHsc",
+  "/bigobj"
+ ],
+ "link_libs": [
+  "libvcruntime.lib",
+  "kernel32.lib"
+ ]
+}

@@ -13,7 +13,6 @@ extern const unsigned kOpCount;
 inline bool IsJump(const OpInfo& o) { return o.types[0] == 'a' || o.types[0] == 'A'; }
 inline bool IsCall(const OpInfo& o) { const char* n = o.name; return n[0] == 'C' && (n[1] == 'a' && n[2] == 'l' && n[3] == 'l'); }
 unsigned OperandSize(char t);
-int OpByName(const char* name);   // -1 when unknown
 
 } // namespace hbc
 

@@ -136,6 +136,7 @@ void Model::writeLink(const Options& o, const std::vector<std::string>& groupNam
         if (codeTables.count(r)) continue;   // its read-only copy below
         if (excluded.count(r)) {
             if (dc::IsChkstk(*im, r)) { sup += "\t.globl " + n + "\n\t.set " + n + ", __chkstk\n"; continue; }
+            if (excluded[r].rfind("control-flow guard's", 0) == 0) { sup += "\t.globl " + n + "\n\t.set " + n + ", __rm_guard_dispatch_nop\n"; continue; }
             bool stub = false;   // a delay-load stub: the /alternatename below names the linker's thunk
             if (excluded[r].rfind("delay-load import stub", 0) == 0 && im->valid(r, 12)) {
                 uint32_t slot = r + 7 + (int32_t)im->u32(r + 3);
@@ -251,7 +252,22 @@ void Model::writeLink(const Options& o, const std::vector<std::string>& groupNam
         printf("  link: %s = %s (the image's own copy, from its unwind data)\n", nm.c_str(), f->second.c_str());
     }
     // data objects that are linker symbols (an IAT slot, the image base)
-    for (auto& [nm, target] : dataAliases) if (!target.empty()) alt.push_back("/alternatename:" + nm + "=" + target);
+    // (an IAT slot by the export's own name: the linker does not follow one /alternatename through another)
+    std::map<std::string, std::string> slotName;
+    for (auto& i : pe.imports) if (!i.name.empty()) slotName["__imp_" + ImportCName(i)] = "__imp_" + i.name;
+    for (auto& [nm, target] : dataAliases) if (!target.empty()) { auto s = slotName.find(target); alt.push_back("/alternatename:" + nm + "=" + (s != slotName.end() ? s->second : target)); }
+    // the type descriptors cl writes for `catch (T&)` point at type_info's vtable: the image's own, as its descriptors do
+    if (im) {
+        std::map<uint32_t, int> vt;
+        for (auto& s : im->secs) {
+            if (s.exec()) continue;
+            for (uint32_t r = (s.va + 23) & ~7u; r + 4 < s.va + std::max(s.vsize, s.rawsize) && im->valid(r, 4); r += 8)
+                if (im->img[r] == '.' && im->img[r + 1] == '?' && im->img[r + 2] == 'A' && (im->img[r + 3] == 'V' || im->img[r + 3] == 'U'))
+                    if (uint32_t v = im->vaToRva(im->u64(r - 16)); v != 0xFFFFFFFFu) ++vt[v];
+        }
+        auto best = std::max_element(vt.begin(), vt.end(), [](auto& x, auto& y) { return x.second < y.second; });
+        if (best != vt.end()) if (auto ob = objs.find(best->first); ob != objs.end()) alt.push_back("/alternatename:??_7type_info@@6B@=" + ob->second.name);
+    }
 
     // ---- link.rsp
     const char* sub = pe.subsystem == 3 ? "CONSOLE" : pe.subsystem == 2 ? "WINDOWS" : pe.subsystem == 1 ? "NATIVE" : "WINDOWS";

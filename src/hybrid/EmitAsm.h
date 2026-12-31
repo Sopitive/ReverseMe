@@ -1,6 +1,6 @@
 #pragma once
 // hybrid/EmitAsm.h -- write assembly for chosen chunks of a parsed function and read back the assembled
-// sizes. Port of tools/hybrid/rmh/emitasm.py.
+// sizes.
 //
 // render() emits each chunk as its own `.rmc_fi_ci` section. The original `.seh_*` directives are NOT
 // written back as directives; instead, on the prologue block (chunk 0, block 0) -- or on every block in

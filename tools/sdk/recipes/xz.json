@@ -1,0 +1,98 @@
+{
+ "name": "xz",
+ "title": "liblzma (XZ Utils)",
+ "profile": "lz-codecs",
+ "detect": "\\x00(5\\.[0-9]\\.[0-9]{1,2})\\x00",
+ "needs": "\\xfd7zXZ\\x00",
+ "loose": true,
+ "try": [
+  "5.0.0",
+  "5.0.1",
+  "5.0.2",
+  "5.0.3",
+  "5.0.4",
+  "5.0.5",
+  "5.0.6",
+  "5.0.7",
+  "5.0.8",
+  "5.2.0",
+  "5.2.1",
+  "5.2.2",
+  "5.2.3",
+  "5.2.4",
+  "5.2.5",
+  "5.2.6",
+  "5.2.7",
+  "5.2.8",
+  "5.2.9",
+  "5.2.10",
+  "5.2.11",
+  "5.2.12",
+  "5.2.13",
+  "5.4.0",
+  "5.4.1",
+  "5.4.2",
+  "5.4.3",
+  "5.4.4",
+  "5.4.5",
+  "5.4.6",
+  "5.4.7",
+  "5.6.0",
+  "5.6.1",
+  "5.6.2",
+  "5.6.3",
+  "5.6.4",
+  "5.8.0",
+  "5.8.1",
+  "5.8.2",
+  "5.8.3",
+  "5.8.4",
+  "5.8.5"
+ ],
+ "url_template": "https://github.com/tukaani-project/xz/archive/refs/tags/v{version}.tar.gz",
+ "versions": {},
+ "prep": [
+  {
+   "op": "write",
+   "path": "src/config.h",
+   "content": "#define HAVE_CHECK_CRC32 1\n#define HAVE_CHECK_CRC64 1\n#define HAVE_CHECK_SHA256 1\n#define HAVE_DECODERS 1\n#define HAVE_DECODER_ARM 1\n#define HAVE_DECODER_ARMTHUMB 1\n#define HAVE_DECODER_DELTA 1\n#define HAVE_DECODER_IA64 1\n#define HAVE_DECODER_LZMA1 1\n#define HAVE_DECODER_LZMA2 1\n#define HAVE_DECODER_POWERPC 1\n#define HAVE_DECODER_SPARC 1\n#define HAVE_DECODER_X86 1\n#define HAVE_ENCODERS 1\n#define HAVE_ENCODER_ARM 1\n#define HAVE_ENCODER_ARMTHUMB 1\n#define HAVE_ENCODER_DELTA 1\n#define HAVE_ENCODER_IA64 1\n#define HAVE_ENCODER_LZMA1 1\n#define HAVE_ENCODER_LZMA2 1\n#define HAVE_ENCODER_POWERPC 1\n#define HAVE_ENCODER_SPARC 1\n#define HAVE_ENCODER_X86 1\n#define HAVE_INTTYPES_H 1\n#define HAVE_LIMITS_H 1\n#define HAVE_MF_BT2 1\n#define HAVE_MF_BT3 1\n#define HAVE_MF_BT4 1\n#define HAVE_MF_HC3 1\n#define HAVE_MF_HC4 1\n#define HAVE_STDBOOL_H 1\n#define HAVE_STDDEF_H 1\n#define HAVE_STDINT_H 1\n#define HAVE_STDLIB_H 1\n#define HAVE_STRING_H 1\n#define HAVE__BOOL 1\n#define MYTHREAD_VISTA 1\n#define TUKLIB_FAST_UNALIGNED_ACCESS 1\n#define TUKLIB_PHYSMEM_FUNCS 1\n#define HAVE_VISIBILITY_ 1\n#define HAVE_VISIBILITY 0\n#define ASSUME_RAM 128\n#define PACKAGE_NAME \"XZ Utils\"\n#define PACKAGE_URL \"https://tukaani.org/xz/\"\n#define PACKAGE_BUGREPORT \"\"\n#define SIZEOF_SIZE_T 8\n#define TUKLIB_SYMBOL_PREFIX lzma_\n#define WIN32_LEAN_AND_MEAN\n#include <windows.h>\n"
+  }
+ ],
+ "sources": [
+  "src/liblzma/*/*.c",
+  "src/common/tuklib_physmem.c",
+  "src/common/tuklib_cpucores.c"
+ ],
+ "exclude": [
+  "*_tablegen.c",
+  "*_small.c",
+  "src/liblzma/check/crc*_x86*",
+  "src/liblzma/lzma/lzma_encoder_optimum_small.c"
+ ],
+ "includes": [
+  "src/common",
+  "src/liblzma/api",
+  "src/liblzma/common",
+  "src/liblzma/check",
+  "src/liblzma/lz",
+  "src/liblzma/rangecoder",
+  "src/liblzma/lzma",
+  "src/liblzma/delta",
+  "src/liblzma/simple",
+  "src"
+ ],
+ "defines": [
+  "_CRT_SECURE_NO_WARNINGS",
+  "_CRT_NONSTDC_NO_WARNINGS",
+  "NDEBUG",
+  "HAVE_CONFIG_H",
+  "LZMA_API_STATIC"
+ ],
+ "cflags": [
+  "/Gy"
+ ],
+ "link_libs": [
+  "libvcruntime.lib",
+  "kernel32.lib"
+ ]
+}

@@ -1,0 +1,69 @@
+{
+ "name": "opus",
+ "title": "Opus",
+ "detect": "libopus (1\\.[0-9](?:\\.[0-9])?)(?:-[a-z0-9]+)*\\x00",
+ "present": "libopus ",
+ "try": [
+  "1.0.0",
+  "1.0.1",
+  "1.0.2",
+  "1.0.3",
+  "1.1",
+  "1.1.1",
+  "1.1.2",
+  "1.1.3",
+  "1.1.4",
+  "1.1.5",
+  "1.2",
+  "1.2.1",
+  "1.3",
+  "1.3.1",
+  "1.4",
+  "1.5",
+  "1.5.1",
+  "1.5.2"
+ ],
+ "url_template": "https://ftp.osuosl.org/pub/xiph/releases/opus/opus-{version}.tar.gz",
+ "versions": {},
+ "sources": [
+  "src/*.c",
+  "celt/*.c",
+  "silk/*.c",
+  "silk/float/*.c"
+ ],
+ "exclude": [
+  "src/*demo*.c",
+  "src/repacketizer_demo.c",
+  "src/opus_compare.c",
+  "src/mlp_train*.c",
+  "celt/*demo*.c",
+  "celt/*test*.c",
+  "src/*train*.c"
+ ],
+ "includes": [
+  "include",
+  "celt",
+  "silk",
+  "silk/float",
+  "src",
+  "."
+ ],
+ "defines": [
+  "_CRT_SECURE_NO_WARNINGS",
+  "_CRT_NONSTDC_NO_WARNINGS",
+  "NDEBUG",
+  "OPUS_BUILD",
+  "USE_ALLOCA",
+  "HAVE_LRINTF",
+  "HAVE_LRINT",
+  "PACKAGE_VERSION=\"{version}\"",
+  "OPUS_VERSION=\"{version}\""
+ ],
+ "cflags": [
+  "/Gy"
+ ],
+ "link_libs": [
+  "libvcruntime.lib",
+  "kernel32.lib"
+ ]
+}

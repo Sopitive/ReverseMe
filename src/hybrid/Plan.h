@@ -1,6 +1,6 @@
 #pragma once
 // hybrid/Plan.h -- decide HOW each takeover function is placed: inplace | continuation | hook, tried in
-// order automatically. Port of tools/hybrid/rmh/plan.py. SENSITIVE: chooses where recompiled bytes land.
+// order automatically. SENSITIVE: chooses where recompiled bytes land.
 //
 // inplace       recompiled function (+ its own trailing padding) fits where the original lived; no jmp.
 // continuation  head stays at the original address, falls through into a jmp to the rest in `.rmx`.

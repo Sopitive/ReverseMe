@@ -1,0 +1,46 @@
+{
+ "name": "libssh2",
+ "title": "libssh2",
+ "profile": "curl",
+ "detect": "SSH-2\\.0-libssh2_(1\\.[0-9]+\\.[0-9]+)",
+ "url_template": "https://www.libssh2.org/download/libssh2-{version}.tar.gz",
+ "versions": {},
+ "prep": [
+  {
+   "op": "write",
+   "path": "src/libssh2_config.h",
+   "content": "#define WIN32_LEAN_AND_MEAN\n#define HAVE_WINDOWS_H\n#define HAVE_WINSOCK2_H\n#define HAVE_IOCTLSOCKET\n#define HAVE_SELECT\n#define LIBSSH2_DH_GEX_NEW 1\n#if _MSC_VER < 1900\n#define snprintf _snprintf\n#endif\n#define strcasecmp _stricmp\n#define strncasecmp _strnicmp\n"
+  }
+ ],
+ "sources": [
+  "src/*.c"
+ ],
+ "exclude": [
+  "src/libgcrypt.c",
+  "src/mbedtls.c",
+  "src/openssl.c",
+  "src/os400qc3.c",
+  "src/wincng_*.c",
+  "src/blowfish.c_"
+ ],
+ "includes": [
+  "include",
+  "src",
+  "win32"
+ ],
+ "defines": [
+  "_CRT_SECURE_NO_WARNINGS",
+  "_CRT_NONSTDC_NO_WARNINGS",
+  "NDEBUG",
+  "LIBSSH2_WINCNG",
+  "HAVE_CONFIG_H",
+  "LIBSSH2_WIN32"
+ ],
+ "cflags": [
+  "/Gy"
+ ],
+ "link_libs": [
+  "libvcruntime.lib",
+  "kernel32.lib"
+ ]
+}

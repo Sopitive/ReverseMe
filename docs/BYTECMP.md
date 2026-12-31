@@ -6,7 +6,7 @@ gap plus the source gap; MSVC (the original vendor, under wine) mostly leaves th
 
 Tree: `.reverseme/emit/haloreach` from `decompile-all` + `emit --fix` (33,568 functions, the 57
 listed failing in `compile.jsonl` excluded). Stock: MCC `haloreach/haloreach.dll`. Metric tool:
-`tools/emit/bytecmp.py` (one COFF section per function, name -> VA from the `/* 0x18... */`
+`reverseme bytecmp` (one COFF section per function, name -> VA from the `/* 0x18... */`
 comment, sizes from `reverseme funcs`, capstone mnemonic sequences, difflib ratio).
 
 ## Registers only (2026-11-13)
@@ -287,9 +287,9 @@ coerced. `COERCE_*` and `__RM_TO_*` use `movd`/`movq` intrinsics. `__ROL*`/`__RO
 `_Interlocked*` to the MSVC intrinsics, and `fmaxf`/`fminf`/`fabsf`/`sqrtf` to `maxss`/`minss`/
 `andps`/`sqrtss`. dc's pseudo-ops (`_mm_shufps`, `_mm_blendps`, `_mm_dpps` with 3 or 4 operands)
 use `/Zc:preprocessor` for the argument-count dispatch. The clang path is unchanged: emit still
-writes the clang prelude, and `tools/msvc/prep.py` swaps in the MSVC one in a copy of the tree.
+writes the clang prelude by default, and `emit --target msvc` the MSVC one.
 
-`prep.py` also makes these text rewrites, all in the copy:
+The MSVC target also makes these changes to the text:
 - `= 0` on an `_OWORD` lvalue becomes `__RM_O0`.
 - Any other value stored to an `_OWORD` lvalue goes through `__RM_OW(...)`, which does the numeric
   conversion clang's `unsigned __int128` did.
@@ -298,7 +298,7 @@ writes the clang prelude, and `tools/msvc/prep.py` swaps in the MSVC one in a co
   `__security_check_cookie`, ...) are renamed with `#define`. They are found by compiling
   `externs.h` alone.
 
-`tools/msvc/build.py` compiles every file 12-way under wine, maps each error line to its function,
+`reverseme msvcbuild` compiles every file 12-way under wine, maps each error line to its function,
 `#if 0`s the function and repeats. On top of the 57 excluded from `compile.jsonl`, 24 functions
 are dropped: 14 `__asm`, 5 `__int128` (no MSVC x64 equivalent), 2 `__m128d` passed to an
 `__m128` parameter of a dc pseudo-op, 1 `memchr` intrinsic arity, 2 `_OWORD` <-> scalar
@@ -306,9 +306,9 @@ reads. A full build takes about 80 s.
 
 Reproduce:
 ```
-python3 -I tools/msvc/build.py .reverseme/emit/haloreach /tmp/claude-1000/msvc/final --jobs 12 --flags "/O1 /Gy /Oi /fp:fast /GF /GS"
-tools/.uvenv/bin/python -I tools/emit/bytecmp.py .reverseme/emit/haloreach /tmp/claude-1000/msvc/final/obj <haloreach.dll>
-tools/msvc/calib.sh /tmp/claude-1000/msvc/calib      # flag sweep on every 6th file
+reverseme msvcbuild .reverseme/emit/haloreach <work> --jobs 12 --flags "/O1 /Gy /Oi /fp:fast /GF /GS"
+reverseme bytecmp <haloreach.dll> .reverseme/emit/haloreach <work>/obj
+tools/msvc/calib.sh <calib>      # flag sweep on every 6th file
 ```
 
 ## Toolset version (14.16 vs 14.29)

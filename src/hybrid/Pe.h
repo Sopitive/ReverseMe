@@ -1,6 +1,6 @@
 #pragma once
 // hybrid/Pe.h -- a small, exact PE32+ model (read, write, patch) with a byte-for-byte round trip.
-// Direct port of tools/hybrid/rmh/peimg.py. The hybrid engine mutates this in place and PeWrite appends
+// The hybrid engine mutates this in place and PeWrite appends
 // sections; output must be byte-identical to the python's, so this mirrors it exactly (little-endian,
 // same field offsets). Throws PeError on a bad file / non-file-backed access (callers catch where the
 // python caught ValueError).
@@ -47,7 +47,6 @@ public:
     uint32_t size_of_image()   const { return g32(oh + 56); }
     uint32_t size_of_headers() const { return g32(oh + 60); }
     uint32_t checksum()        const { return g32(oh + 64); }
-    void set_size_of_image(uint32_t v)   { p32(oh + 56, v); }
 
     std::pair<uint32_t, uint32_t> dd(int i) const { return { g32(ddoff + 8 * i), g32(ddoff + 8 * i + 4) }; }
     void set_dd(int i, uint32_t rva, uint32_t size) { p32(ddoff + 8 * i, rva); p32(ddoff + 8 * i + 4, size); }

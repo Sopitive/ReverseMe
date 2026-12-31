@@ -293,11 +293,7 @@ bool CallFromJson(const std::string& expr, const std::string& jsonPath, std::str
 
     // Cleanup
     for (auto& pair : allocs) {
-        // [FIX] Do not free the buffer. 
-        // The game's network thread likely queues this pointer asynchronously. 
-        // Freeing it immediately causes a use-after-free crash later.
-        // It's a tiny leak (e.g., 20 bytes), which is fine for testing.
-        // VirtualFree(pair.second, 0, MEM_RELEASE);
+        // Not freed on purpose: the game's network thread may still read the buffer.
     }
 
     return true;

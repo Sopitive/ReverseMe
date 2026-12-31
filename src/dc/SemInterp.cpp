@@ -407,7 +407,6 @@ static void S16(V& v, int i, uint16_t x) {
 static uint8_t L8(const V& v, int i) { return (uint8_t)(i < 8 ? v.lo >> (8 * i) : v.hi >> (8 * (i - 8))); }
 static float LF(const V& v, int i) { return F32(L32(v, i)); }
 static double LD(const V& v, int i) { return F64(i ? v.hi : v.lo); }
-static uint64_t LQ(const V& v, int i) { return i ? v.hi : v.lo; }
 
 bool Interp_Simd(const std::string& m, const std::vector<V>& a, V& r) {
     auto bin = [&](int i) -> const V& { return a[a.size() > 1 ? i : 0]; };
@@ -480,12 +479,12 @@ bool Interp_Simd(const std::string& m, const std::vector<V>& a, V& r) {
     if (m == "movmskpd") { r = Vk((x.lo >> 63) | ((x.hi >> 63) << 1)); return true; }
     if (m == "pmovmskb") { uint64_t b = 0; for (int i = 0; i < 16; ++i) b |= (uint64_t)(L8(x, i) >> 7) << i; r = Vk(b); return true; }
     if (m == "pextrw" && a.size() >= 2) { r = Vk(L16(x, (int)(imm & 7))); return true; }
-    (void)LQ;
     return false;
 }
 
 V Interp::evalIntrin(const EP& e) {
     std::string n = e->name;
+    if (n == "!__rm_catch") return Fit(V{}, 1);   // the exception edge of a try block: nothing throws here
     if (n.compare(0, 4, "_mm_") == 0) {
         std::vector<V> a; for (auto& k : e->a) a.push_back(Fit(eval(k), k->size));
         V r;
@@ -764,6 +763,10 @@ struct AstExec {
             }
             Flow f = exec(hit->kids[0]);
             return f == Flow::Break ? Flow::Next : f;
+        }
+        case NK::Try: {   // (no exception is ever thrown here)
+            for (auto& k : n.kids) if (seek < 0 || Has(k, seek)) return exec(k);
+            return Flow::Next;
         }
         case NK::Case: return exec(n.kids[0]);
         }

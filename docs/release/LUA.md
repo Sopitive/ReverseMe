@@ -38,7 +38,7 @@ The comment resolves what the operands mean: the constant a `LOADK` loads, the n
 (`JMP`, `FORPREP`, `FORLOOP`, `TEST`). `RK` operands print the way `luac` does — a constant index `k`
 shows as `-k-1`.
 
-The listing is deliberately **identical to the official `luac -l`** output (verified byte-for-byte), so
+The listing is deliberately that of the official `luac -l`, so
 you can trust it and cross-check it with a stock Lua toolchain. The one difference is `CLOSURE`: it points
 at a readable sub-function label (`; function main.0`) instead of a raw memory pointer, so you can jump
 straight to that function with `--func main.0`.
@@ -48,10 +48,19 @@ messages, so they tell you what a script talks to before you read a single opcod
 
 ## Versions
 
-**Lua 5.1** is supported — the version most games froze on (and the dialect LuaJIT compiles from). A chunk
-from Lua 5.2 / 5.3 / 5.4 (their headers and opcode tables differ) or **LuaJIT**'s own bytecode (signature
-`\x1bLJ`, an entirely different format) is detected and reported with a clear message rather than
-mis-parsed. Everything is read with plain file I/O; nothing is executed, and nothing is written.
+| Chunk | Read | Listing checked against |
+|---|---|---|
+| Lua 5.1, 5.2, 5.3 | 32- / 64-bit widths, either byte order, `float` or `double` numbers | `luac -l` of that version |
+| Lua 5.4, 5.5 | same; line numbers from the delta + absolute tables | `luac -l` of that version |
+| LuaJIT 2.0, 2.1 (`\x1bLJ`) | constants, table templates, FFI integers, jumps marked `=>` | `luajit -bl` (2.1) |
+
+`tests/lua.sh` compiles a set of scripts with every compiler it finds, with and without debug information, and compares
+each instruction line. Two deliberate differences: a nested function is a label, not a pointer, and the constants of `MOD`
+are shown for 5.1 and 5.2 too (their own `luac` forgets them). LuaJIT 2.0 and big-endian chunks are read by the format's
+definition; no such compiler was at hand to compare with.
+
+A game that changed Lua's opcode numbers or header is refused, or shows unknown opcodes. Luau is a different format and is
+not read. Everything is plain file reading; nothing is executed, and nothing is written.
 
 ## Related
 

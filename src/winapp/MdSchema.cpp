@@ -26,6 +26,5 @@ const char* MdSchemaOf(int table) { return kSchema[table]; }
 int MdCodedBits(int c) { return kBits[c]; }
 int MdCodedTable(int c, uint32_t tag) { return tag < kCount[c] ? kCoded[c][tag] : -1; }
 int MdCodedCount(int c) { return kCount[c]; }
-const int8_t* MdCodedTables(int c) { return kCoded[c]; }
 
 } // namespace wa

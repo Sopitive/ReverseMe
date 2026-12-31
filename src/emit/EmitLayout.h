@@ -1,5 +1,6 @@
 #pragma once
 // EmitLayout.h — the in-memory model `emit` builds from decompile-all output.
+#include "EmitInlined.h"
 #include "EmitAll.h"
 #include "EmitScan.h"
 #include "EmitUtil.h"
@@ -92,6 +93,7 @@ struct MsvcBuildGuess {
 struct Model {
     std::map<uint32_t, StatusRec> status;
     std::map<uint32_t, Fn> fns;
+    std::map<uint32_t, std::vector<InlineMark>> inlined;       // function -> the helpers pasted into it (EmitInlined.h)
     std::map<uint32_t, DataRef> data;
     std::set<uint32_t> codeRefs;
     std::map<std::string, std::string> importName;     // printed import name -> C identifier
@@ -126,6 +128,7 @@ struct Model {
     std::map<uint32_t, std::string> keptDecl;           // --bytes: the decompiled declaration of a function moved to bytes.S (rewrite())
     std::map<uint32_t, Fn> keptFns;                     // ... the function itself, until rewrite() derives that declaration
     std::map<uint32_t, std::string> leftOut;            // msvc: decompiled but not compilable by MSVC x64 (rva -> why); prototype kept
+    size_t sharedCopies = 0, sharedHelpers = 0, sharedFns = 0;   // EmitInlined.h
     size_t editsUsed = 0;                               // functions written from the user's edits/<RVA>.c
     std::set<uint32_t> bytesRefs;                       // functions the original-machine-code side (bytes.S) calls: never `static`
     size_t handEdits = 0;                               // ... of them found changed in src/ since the last emit (CaptureHandEdits)

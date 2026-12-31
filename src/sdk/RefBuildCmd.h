@@ -6,5 +6,7 @@
 namespace sdkverb {
 
 int CmdRefBuild(int argc, char** argv);
+// `sdk match <image> ...`: the functions of an image that a library's own source reproduces. Native: sdk/LibMatch.cpp.
+int CmdLibMatch(int argc, char** argv);
 
 } // namespace sdkverb

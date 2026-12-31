@@ -289,6 +289,7 @@ struct Mod {
     std::unordered_map<uint64_t, uint32_t> argExt[2];     // [w-1]: fresh writes that widened a w-byte value (`movzx r8d, byte ptr [..]`)
     std::unordered_map<uint64_t, uint32_t> argExact[3];   // [1/2/4 bytes]: fresh writes of exactly that width (no zero idiom)
     std::unordered_map<uint64_t, uint32_t> argNarrow[3];  // [w-1] for w = 1, 2: of those fresh writes, the ones exactly w bytes wide
+    std::unordered_set<uint32_t> sixArgs;                 // callees some site sets the first two stack arguments for
     std::unordered_map<uint64_t, uint32_t> stkNarrow[2];  // the same for STACK argument slots 4..15, keyed callee << 4 | slot
     std::unordered_map<uint64_t, uint8_t> paramMovNarrow;   // (fn << 2 | slot): its entry run copies the INCOMING arg register at that width
     std::unordered_map<uint64_t, uint8_t> paramExtNarrow;   // (fn << 2 | slot): its entry run WIDENS the incoming arg register from that width
@@ -313,6 +314,8 @@ struct Mod {
         return false;
     }
     std::unordered_map<uint32_t, uint8_t> used;
+    std::unordered_set<uint32_t> fltAtOnce;         // ... xmm0 and never rax, also of the function a callee ends in a jump to
+    std::unordered_map<uint32_t, uint8_t> atOnce;   // what the direct callers read right after the call (readsAtOnce), all of them together
     std::unordered_set<uint32_t> directRead;   // a DIRECT caller's code reads rax right after the call (siteFlow U_R): evidence, not an assumption
     std::unordered_map<uint32_t, uint8_t> readUsed;   // what a caller (or an unknown caller) reads: no 'deliberate' seeding (ReturnUse callersRead)
     std::unordered_map<uint32_t, char> why;        // the first reason a function's result counts as read (diagnostics)
@@ -420,6 +423,7 @@ struct Mod {
                         if (we[k] == 1 || ww[k] == 1 || ww[k] == 0x80) ++argByte[(uint64_t)d.target << 2 | (uint64_t)k];
                     }
                     for (int k = 0; k < 4; ++k) { if (xmmWidth[k] == 4) argX4.insert((uint64_t)d.target << 2 | (uint64_t)k); if (xmmWidth[k] == 8) argX8.insert((uint64_t)d.target << 2 | (uint64_t)k); }
+                    if (sw[4] && sw[5]) sixArgs.insert(d.target);
                     for (int k = 4; k < 16; ++k) if (sw[k] == 1 || sw[k] == 2) ++stkNarrow[sw[k] - 1][(uint64_t)d.target << 4 | (uint64_t)k];
                     pm = wm = wf = 0; for (auto& w : ww) w = 0; for (auto& w : we) w = 0; for (auto& w : sw) w = 0;
                 } else if (d.k != IK::Other) { pm = wm = wf = 0; for (auto& w : ww) w = 0; for (auto& w : we) w = 0; for (auto& w : sw) w = 0; }   // a branch, return or indirect call ends the run
@@ -452,6 +456,9 @@ struct Mod {
     }
     void discover();
     uint8_t flow(const Site& s);
+    uint8_t readsAtOnce(const Site& s);
+    uint8_t entryXmm(uint32_t f);     // xmm0..3 (bits 0..3) a function reads on entry before writing them
+    std::unordered_map<uint32_t, uint8_t> entryXmm_;
     uint8_t hvaFlow(const Site& s);   // xmm1..3 (bits 0..2) the caller reads after the call before rewriting them
     void solve();
 };
@@ -477,7 +484,7 @@ void Mod::discover() {
     }
     // pass 1 finds every call / tail target; pass 2, with the entry set complete, records sites and edges
     for (int pass = 0; pass < 2; ++pass) {
-        sites.clear(); dep.clear(); tailDep.clear(); argPtr.clear(); argSet.clear(); siteN.clear(); argFresh.clear(); argNarrow[0].clear(); argNarrow[1].clear(); argNarrow[2].clear(); argExact[0].clear(); argExact[1].clear(); argExact[2].clear(); argExt[0].clear(); argExt[1].clear(); argByte.clear(); stkNarrow[0].clear(); stkNarrow[1].clear(); argX4.clear(); argX8.clear(); escaped.clear(); writesRax.clear(); writesXmm.clear(); paramMovNarrow.clear(); paramExtNarrow.clear();
+        sites.clear(); dep.clear(); tailDep.clear(); argPtr.clear(); argSet.clear(); siteN.clear(); argFresh.clear(); argNarrow[0].clear(); argNarrow[1].clear(); argNarrow[2].clear(); argExact[0].clear(); argExact[1].clear(); argExact[2].clear(); argExt[0].clear(); argExt[1].clear(); argByte.clear(); stkNarrow[0].clear(); stkNarrow[1].clear(); sixArgs.clear(); argX4.clear(); argX8.clear(); escaped.clear(); writesRax.clear(); writesXmm.clear(); paramMovNarrow.clear(); paramExtNarrow.clear();
         std::vector<uint32_t> work(entries.begin(), entries.end());
         while (!work.empty()) { uint32_t r = work.back(); work.pop_back(); scanFunction(r, work); }
     }
@@ -549,6 +556,7 @@ uint8_t Mod::flow(const Site& s) {
             if (d.k == IK::Call || d.k == IK::CallInd) {   // the callee's own result replaces ours where it writes one
                 uint32_t t = d.k == IK::Call ? d.target : 0xFFFFFFFFu;
                 bool known = t != 0xFFFFFFFFu && entries.count(t);
+                if ((alive & U_FLT) && known && (entryXmm(t) & 1)) out |= U_FLT;   // `call f; call g`, g(f()): xmm0 is where it already has to be
                 if (!known || writesRax.count(t)) alive &= ~U_INT;
                 if (!known || writesXmm.count(t)) alive &= ~U_FLT;
                 a += d.size; continue;
@@ -578,6 +586,47 @@ uint8_t Mod::flow(const Site& s) {
     return out;
 }
 
+// What the straight code right after the call reads of the result before the next branch or call: U_INT rax, U_FLT xmm0.
+uint8_t Mod::readsAtOnce(const Site& s) {
+    uint8_t out = 0, alive = U_INT | U_FLT;
+    DI d;
+    for (uint32_t a = s.next, k = 0; k < 24 && alive && dec.at(a, d); ++k, a += d.size) {
+        if (d.k == IK::Call || d.k == IK::CallInd || d.k == IK::Ret || d.k == IK::Stop || d.k == IK::Jmp || d.k == IK::JmpInd || d.k == IK::Jcc) break;
+        if (d.rdInt) out |= alive & U_INT;
+        if (d.rdFlt) out |= alive & U_FLT;
+        if (d.wrInt || d.wrIntLow) alive &= ~U_INT;
+        if (d.wrFlt) alive &= ~U_FLT;
+    }
+    return out;
+}
+
+uint8_t Mod::entryXmm(uint32_t f) {
+    auto it = entryXmm_.find(f);
+    if (it != entryXmm_.end()) return it->second;
+    uint8_t out = 0;
+    std::unordered_map<uint32_t, uint8_t> seen;
+    std::vector<std::pair<uint32_t, uint8_t>> st{ { f, 15 } };
+    size_t budget = 600;
+    DI d;
+    while (!st.empty() && budget) {
+        auto [a, alive] = st.back(); st.pop_back();
+        while (alive && budget) {
+            --budget;
+            uint8_t& sn = seen[a];
+            if ((sn & alive) == alive) break;
+            sn |= alive;
+            if (!dec.at(a, d)) break;
+            out |= alive & (uint8_t)((d.rdFlt ? 1 : 0) | d.rdX << 1);
+            if (d.k == IK::Call || d.k == IK::CallInd || d.k == IK::Ret || d.k == IK::Stop || d.k == IK::JmpInd) break;
+            alive &= (uint8_t)~((d.wrFlt ? 1 : 0) | d.wrX << 1);
+            if (d.k == IK::Jmp) { if (d.target == 0xFFFFFFFFu) break; a = d.target; continue; }
+            if (d.k == IK::Jcc && d.target != 0xFFFFFFFFu) st.push_back({ d.target, alive });
+            a += d.size;
+        }
+    }
+    return entryXmm_[f] = out;
+}
+
 // Like flow() for xmm1-xmm3: a read before a full write is the caller taking more of the result than xmm0 (a __vectorcall
 // HVA: XMMatrixMultiply hands back four rows in xmm0-xmm3). A call or a leaving jump ends the walk (the registers are the
 // callee's / nobody's after it); a `ret` passes them on, which the plain x64 ABI never relies on: not counted.
@@ -596,6 +645,10 @@ uint8_t Mod::hvaFlow(const Site& s) {
             sn |= alive;
             if (!dec.at(a, d)) return out;
             out |= d.rdX & alive;
+            // (rows handed on untouched: after a call these registers hold nothing but its result, so a function that reads one
+            //  on entry gets it -- XMMatrixMultiply(XMMatrixAffineTransformation2D(..), m) only ever moves the row it needs the register of)
+            // (only to one that takes a whole matrix: a single register may as well be the caller's own, kept over a callee /GL knows not to touch it)
+            if (d.k == IK::Call && d.target != 0xFFFFFFFFu && entries.count(d.target) && entryXmm(d.target) == 15) out |= alive;
             if (d.k == IK::Call || d.k == IK::CallInd || d.k == IK::Ret || d.k == IK::Stop || d.k == IK::JmpInd) break;
             alive &= (uint8_t)~d.wrX;
             if (d.k == IK::Jmp) { if (d.target == 0xFFFFFFFFu || !owns(s.caller, d.target)) break; a = d.target; continue; }
@@ -711,6 +764,15 @@ void Mod::solve() {
         for (uint32_t e : unknown) mark2(e, U_INT | U_FLT | U_W8 | U_R);
         for (size_t i = 0; i < sites.size(); ++i) if (siteFlow[i] & (U_INT | U_FLT)) mark2(sites[i].callee, siteFlow[i] & (U_INT | U_FLT | U_W8 | U_R));
         for (size_t i = 0; i < sites.size(); ++i) if ((siteFlow[i] & (U_INT | U_R)) == (U_INT | U_R)) directRead.insert(sites[i].callee);
+        for (const Site& s : sites) if (uint8_t k = readsAtOnce(s)) atOnce[s.callee] |= k;
+        std::vector<uint32_t> more;
+        for (auto& [f, k] : atOnce) if (k == U_FLT) more.push_back(f);
+        while (!more.empty()) {
+            uint32_t f = more.back(); more.pop_back();
+            if (!fltAtOnce.insert(f).second) continue;
+            auto td = tailDep.find(f);
+            if (td != tailDep.end()) for (uint32_t t : td->second) if (auto ao = atOnce.find(t); ao == atOnce.end() || ao->second == U_FLT) more.push_back(t);
+        }
         while (!w2.empty()) {
             auto [c, k] = w2.back(); w2.pop_back();
             auto it = dep.find(c); if (it == dep.end()) continue;
@@ -761,7 +823,8 @@ RetUseInfo ReturnUse(const Image& im, uint32_t rva) {
     r.intWide = (u & U_W8) != 0 || !(u & U_R);
     r.fltRead = (u & U_FLT) != 0;
     r.loadInit = m->loadInit.count(rva) != 0;
-    { auto rd = m->readUsed.find(rva); uint8_t k = rd == m->readUsed.end() ? 0 : rd->second; r.callersRead = (k & U_INT) != 0; r.directRead = m->directRead.count(rva) != 0; r.callersReadWide = (k & U_W8) != 0 || !(k & U_R); }
+    r.fltAtOnce = m->fltAtOnce.count(rva) != 0;
+    { auto rd = m->readUsed.find(rva); uint8_t k = rd == m->readUsed.end() ? 0 : rd->second; r.callersRead = (k & U_INT) != 0; r.directRead = m->directRead.count(rva) != 0; { auto ao = m->atOnce.find(rva); r.onlyIntAtOnce = ao != m->atOnce.end() && ao->second == U_INT; } r.callersReadWide = (k & U_W8) != 0 || !(k & U_R); }
     if (getenv("REVERSEME_DC_TRACE")) fprintf(stderr, "[dc] retuse 0x%X used %02X why %c deliberate %02X escaped %d called %d callersRead %02X\n", rva, u, r.why ? r.why : '-',
         m->deliberate.count(rva) ? m->deliberate[rva] : 0, (int)m->escaped.count(rva), (int)m->called.count(rva), m->readUsed.count(rva) ? m->readUsed[rva] : 0);
     return r;
@@ -852,6 +915,11 @@ int CallersArgWidth(const Image& im, uint32_t rva, int slot) {
         if (a != m.argNarrow[i].end() && x != m.argExact[i].end() && x->second && (uint64_t)a->second * 4 >= (uint64_t)sn->second * 3) return i == 2 ? 4 : i + 1;
     }
     return 0;
+}
+
+bool CallersPassSixArgs(const Image& im, uint32_t rva) {
+    std::lock_guard<std::mutex> lk(g_modMu);
+    return ModFor(im).sixArgs.count(rva) != 0;
 }
 
 bool CallersEndWithInt3(const Image& im, uint32_t rva) {

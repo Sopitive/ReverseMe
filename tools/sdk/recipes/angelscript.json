@@ -1,0 +1,31 @@
+{
+ "name": "angelscript",
+ "title": "AngelScript",
+ "profile": "embedded-script",
+ "detect": "\\x00(2\\.[0-9]{2}\\.[0-9])(?: WIP)?\\x00",
+ "needs": "AngelScript|asIScript|TXT_|Null pointer access",
+ "loose": true,
+ "url_template": "https://www.angelcode.com/angelscript/sdk/files/angelscript_{version}.zip",
+ "versions": {},
+ "sources": [
+  "sdk/angelscript/source/*.cpp",
+  "angelscript/source/*.cpp"
+ ],
+ "includes": [
+  "sdk/angelscript/include",
+  "angelscript/include"
+ ],
+ "defines": [
+  "_CRT_SECURE_NO_WARNINGS",
+  "_CRT_NONSTDC_NO_WARNINGS",
+  "NDEBUG"
+ ],
+ "cflags": [
+  "/Gy",
+  "/EHsc"
+ ],
+ "link_libs": [
+  "libvcruntime.lib",
+  "kernel32.lib"
+ ]
+}

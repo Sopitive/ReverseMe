@@ -12,7 +12,7 @@ struct LayoutCtx { const Ctx* C; const XSide* A; const RefSide* R; RefRun* Z; st
 
 inline void AlignGap(LayoutCtx& L, const std::vector<size_t>& X, const std::vector<size_t>& Y, const char* label) {
     if (X.empty() || Y.empty() || X.size() > L.maxGap || Y.size() > L.maxGap) return;
-    const XSide& A = *L.A; const XSide& B = L.R->S; const bool same = X.size() == Y.size(); const double thr = same ? L.minSim * 0.55 : L.minSim * 0.8;
+    const XSide& A = *L.A; const bool same = X.size() == Y.size(); const double thr = same ? L.minSim * 0.55 : L.minSim * 0.8;
     std::vector<std::vector<double>> S(X.size() + 1, std::vector<double>(Y.size() + 1, 0)), sim(X.size(), std::vector<double>(Y.size(), 0)); std::vector<std::vector<char>> T(X.size() + 1, std::vector<char>(Y.size() + 1, 0));
     for (size_t i = 0; i < X.size(); ++i) for (size_t j = 0; j < Y.size(); ++j) sim[i][j] = SimN(*L.C, A, X[i], *L.R, Y[j], L.Z->a2b);
     for (size_t i = 1; i <= X.size(); ++i) for (size_t j = 1; j <= Y.size(); ++j) { double best = S[i - 1][j], d = sim[i - 1][j - 1]; char t = 1;

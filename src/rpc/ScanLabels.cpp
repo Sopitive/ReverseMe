@@ -79,9 +79,6 @@ std::set<uint32_t> CallTargets(const Img& m, uint32_t fn) {
 
 } // namespace
 
-std::string LabelIdent(const std::string& s) { return Flat(s); }
-bool LabelLike(const std::string& s) { return IdentLike(s); }
-
 namespace {
 
 // Replaces the proposal for the same rva (a label beats the generic Rpc_<id>_ClientProc<N> name), else appends.

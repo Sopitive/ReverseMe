@@ -1,7 +1,7 @@
 #pragma once
 // hybrid/Hybrid.h -- the single-shot takeover pipeline: take over one or more functions of a module, on a
-// COPY, by compiling a source file over the top of their original byte span. Native port of
-// tools/hybrid/takeover.py's main(). The `reverseme hybrid` verb (src/HybridVerb.h) calls Takeover().
+// COPY, by compiling a source file over the top of their original byte span.
+// The `reverseme hybrid` verb (src/HybridVerb.h) calls Takeover().
 #include "Build.h"
 #include "Chunker.h"
 #include "Classify.h"

@@ -10,7 +10,6 @@
 namespace etw {
 
 static bool IsDir(const std::string& p) { struct stat st{}; return ::stat(p.c_str(), &st) == 0 && S_ISDIR(st.st_mode); }
-static bool IsFile(const std::string& p) { struct stat st{}; return ::stat(p.c_str(), &st) == 0 && S_ISREG(st.st_mode); }
 static std::string Lower(std::string s) { for (auto& c : s) c = (char)tolower((unsigned char)c); return s; }
 
 // directory entry whose name equals `want` ignoring case ("" if none)

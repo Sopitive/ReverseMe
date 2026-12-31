@@ -28,6 +28,7 @@ pub fn related(be: &Backend, module: &str, rva: u64, callers: bool, cancel: &Can
     let mut out = vec![];
     rel_list(&v, key, "call", &mut out);
     rel_list(&v, "indirect", "indirect", &mut out);
+    rel_list(&v, "inlined", "inlined", &mut out); // pasted in by the compiler or linker: no call to follow
     Ok(out)
 }
 

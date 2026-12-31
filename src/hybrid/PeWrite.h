@@ -1,6 +1,6 @@
 #pragma once
 // hybrid/PeWrite.h -- change a PE image: append sections, fix headers, drop the signature, recompute the
-// checksum. Port of tools/hybrid/rmh/pewrite.py. Operates on hybrid::PE in place.
+// checksum. Operates on hybrid::PE in place.
 #include "Pe.h"
 #include <algorithm>
 #include <cstdint>

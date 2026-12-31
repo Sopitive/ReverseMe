@@ -22,14 +22,14 @@ verbs). Put it under scratch or `.reverseme/emit/` (gitignored); never commit ge
 reverseme emit haloreach.dll --out D --target msvc --flags-map tools/msvc/haloreach_regions.csv
 make -C D -j16 MSVC_CL=cl                                   # C++ (/TP), MSVC 19.16 and later
 make -C D -j16 MSVC_CL=cl MSVC_LANG="/TC /std:c11"          # C11, MSVC 19.28 and later
-reverseme msvcbuild D W --flags "/O1 /Gy /Oi /fp:fast /GF /GS" [--lang c]   # (was tools/msvc/build.py)
+reverseme msvcbuild D W --flags "/O1 /Gy /Oi /fp:fast /GF /GS" [--lang c]
 ```
 The default target stays clang; its output is unchanged except the new `manifest.jsonl` and the
 `globals.c` initialiser fix below. `--target msvc` writes a tree that plain `cl /c` compiles with no other flag,
 header or declaration: as C++ (`/TP`; any x64 MSVC from 19.16 = VS 2017 15.9, the toolset that built
 haloreach.dll) or as C11 (`/TC /std:c11`, 19.28+). Without either the prelude stops with an `#error`
-naming them (legacy MSVC C has no `_Generic`). `tools/msvc/prep.py` is no longer needed for such a
-tree; `build.py` compiles it as written (`#if 0` only around functions it drops).
+naming them (legacy MSVC C has no `_Generic`). `reverseme msvcbuild`
+compiles it as written (`#if 0` only around functions it drops).
 
 What changes against the clang tree (src/emit/EmitMsvc.cpp, src/emit/rm_prelude_msvc.h):
 
@@ -69,7 +69,7 @@ builder's 483 failures (151 "constant too big", 112 "void *: unknown size", 65 `
 defines `va_list` through `<stdarg.h>`, has no void* arithmetic, stores `_OWORD`s through
 `__RM_OW`, suffixes 64-bit literals and leaves `__asm` out.
 
-Byte comparison against the stock code (docs/BYTECMP.md; tools/emit/bytecmp.py, MSVC 14.29,
+Byte comparison against the stock code (docs/BYTECMP.md; `reverseme bytecmp`, MSVC 14.29,
 `/O1 /Gy /Oi /fp:fast /GF /GS`, no `--types`):
 
 | | prep.py (C11) | msvc C11 | msvc C++ | msvc C++, `--file-flags` (regions) | msvc C11, `--file-flags` |
@@ -145,7 +145,7 @@ They come from the smallest region that sets them, whatever the flags of a small
 (`/TC /std:c11`, MSVC 19.28 and later; the prelude's C branches) and a tagged file `FILE_TAG`. The
 **compiler version** is for your build scripts: the Makefile compiles a tagged file with `$(MSVC_CL_<tag>)`
 when you set it (`make MSVC_CL_openssl-1.1.1c=/path/to/cl-19.31`), else `$(MSVC_CL)`;
-`tools/msvc/build.py` honours `FILE_LANG` (without `--lang`). The clang target ignores `lang`.
+`reverseme msvcbuild` honours `FILE_LANG` (without `--lang`). The clang target ignores `lang`.
 haloreach_regions.csv marks 0x792F90..0x91CFF4 `c`, `openssl-1.1.1c` (the rebuild workspace: that range only
 matches with cl 19.31 in C mode, the engine with 19.16 in C++).
 
@@ -154,7 +154,8 @@ matches with cl 19.31 in C mode, the engine with 19.16 in C++).
 **/EHa.** `eha` marks functions that open with the -2 store (haloreach.dll: 1,131; the rebuild workspace
 counted 1,035 by the first few instructions; 96 store it later, after saving arguments, e.g. 0x180033E6C).
 Each gets a comment above it, and the Makefile adds `/EHa` to every file with at least one (a comment lists
-files where only some do; `eha` per function is for a per-function builder). Limit: dc's C has nothing to
+files where only some do; `eha` per function is for a per-function builder). The flag is `/EHs` where
+the EH tables have the /EHs bit (all of haloreach.dll's but two), else `/EHa`. Limit: without a `try` or an object dc's C has nothing to
 unwind (no `try`, no destructors), so `/EHa` alone does **not** produce the slot: 0x1802D49B4 compiles to the
 same 34 bytes with and without it. The flag tells a hand-written C++ source that it needs the flag.
 
@@ -225,6 +226,8 @@ same string literal compare equal; a seed where only the original faults is skip
 drop a dead load). Classes: `eq`; `~ret-upper-undef` / `~ret-undef` / `~ret-unused` (rax differs only in
 bits the original never defined: `mov al, 1` over leftovers, the entry rax, the /GS cookie) count as
 equivalent; the rest (`ret`, `ret-upper`, `call-arg-<reg>`, `call-count`, `mem`, `fault-rebuilt`, ...) do not.
+For a callee nothing is known about (a virtual call), the arguments compared are the registers both sides set for the call, and
+those the original wrote for nothing but that call: xmm0..3 (reported as "float arg N") and rcx, rdx, r8, r9.
 
 Fixed sample (`--sample 500 --seed 1`, drawn from `fn/`, 16 seeds; `--types` trees):
 
@@ -267,6 +270,28 @@ Root cause and fixes: DECOMPILER.md, "Fixed: the 0.2.3 equivalence drop". `--typ
 | printed prototypes `void` | 617 | 5,483 |
 | register parameters declared, never read by the machine, used in the body (protoaudit) | 2,647 | 2,603 |
 
+## Inlined helpers (2026-12-30)
+
+An optimising compiler, and with link-time code generation the linker, pastes small functions into their callers. dc prints such a block as code of the
+caller, so one helper appears in the source many times and an edit of it changes only itself. `src/emit/EmitInlined.*` deals with the blocks the
+scan of `inlines` finds (confidence 1 and 2, docs/DECOMPILER.md "Inlined functions"):
+
+- **Labels.** `/* RM:inlined <helper> (13 of 14 instructions) */` above the block (`RM:inlined?` = confidence 1; `mixed into this function's own code`: no
+  statement of its own, listed at the top), `/* RM:pasted-into N function(s): ... */` above the helper. decompile-all marks the statement
+  (` /*@inl ...*/`), `Model::load` takes the marks out before any text pass runs and `Model::write` adds the comments last, so the C without the
+  comments is the C of a tree without them (checked on the LTCG truthbench program). Edits are compared without the comments.
+- **One definition.** A block that is the helper's own statements becomes `<helper>__inl(args)`, an always-inlined function in externs.h made from the
+  helper's text, or from its edit. Conditions: straight code with at most one `return`, at the end; every line equal but for variable names;
+  the variables of the same types (`__int64` and `_UNKNOWN *` are one type for a parameter that is only added to or passed on); no parameter
+  assigned; the helper's temporaries used nowhere else in the caller, but for the result; whole statements. A helper that is one memory read or one comparison is
+  replaced inside expressions. `--no-share-inlined` leaves these as labelled blocks.
+
+haloreach.dll, MSVC 14.16: 3,202 labelled blocks; 234 copies in 152 functions call one of 17 helpers. Built and compared with the tree without
+calls: byte-exact functions 7,099 in both; of the 152, 12 exact and still exact, 135 the same code, 1 closer, 4 further from the original. `behavecmp` on the
+152: 148 ok and 4 partial in both trees.
+What keeps the other copies as they are (counted before confidence 1 and 2 needed equal constants): the helper returns early (1,232; the caller's branches have another shape), the statements differ
+(915; values shared with the caller's own code), helpers of one expression that is not there in that form.
+
 ## Build files, left-out functions and names (branch `argfix`)
 
 - `emit` writes **`Makefile`** and **`compile_flags.txt`** beside `externs.h`: `make -j` builds every
@@ -275,7 +300,7 @@ Root cause and fixes: DECOMPILER.md, "Fixed: the 0.2.3 equivalence drop". `--typ
   `_mm_blend_ps`, `_mm_dp_ps`, `_mm_mullo_epi32`, ...; without them 7 files failed to build) plus
   `-fms-extensions -std=gnu17 -flax-vector-conversions=all -fno-builtin -fwrapv -fno-strict-aliasing
   -fno-delete-null-pointer-checks -w` (the last three are the "safer" set, below). `CC=` overrides the
-  compiler; `CFLAGS=` replaces only the optimisation level (`-O2`). MSVC needs no `/arch` flag for these; `tools/msvc/build.py` builds the tree with MSVC. The
+  compiler; `CFLAGS=` replaces only the optimisation level (`-O2`). MSVC needs no `/arch` flag for these; `reverseme msvcbuild` builds the tree with MSVC. The
   compile check (`--compile`) uses the same target flags.
 - **Functions that are not C functions are not emitted** (externs.h lists each as
   `/* not emitted: 0xVA -- why */`): `__chkstk` (size in rax, preserves every register; the CRT provides
@@ -645,6 +670,11 @@ that is only `jmp reg` (the CFG dispatch stub `__guard_dispatch_icall_nop`: the 
 no way to take it, dc printed `((void (*)(void))0)()` and clang deleted the call, so every `call [__guard_dispatch_icall_fptr]`
 in a blob silently did nothing).
 
+For the MSVC target two of these are not bytes any more: the start-up chain is emitted as C, and `jmp rax`, the dispatch stub of
+control-flow guard, is an alias of the one in `rm_support.S` (it comes from the compiler's library, as `__chkstk` does). A `jmp`
+table that a function list mistakes for a function is left out as part of the function before it. `emit --target msvc --bytes none`
+then keeps no original function in haloreach.dll.
+
 Data that only `bytes.S` names (an address in the middle of an object the C text defines) is an interior label of that
 object, not an object of its own, so the C side keeps its types and alignment (`movaps` on a `_UOWORD` object needs it).
 
@@ -777,7 +807,7 @@ blob needs it.
 ### Checking a hybrid: `reverseme bytesverify`
 
 `reverseme bytesverify <dir> <original.dll> <linked.dll> <link.map> [--map pieces.tsv]` (native; it replaces
-`tools/emit/bytesverify.py`, which needed Python with pefile and capstone) compares, for every code piece,
+`reverseme bytesverify`, which needed Python with pefile and capstone) compares, for every code piece,
 the linked image with the original after zeroing the fixed fields, then follows each fixed field in the linked
 image to the symbol the expression names (the `lld-link /MAP` address) and to the original target (an import
 slot must hold the same import), recursing into unwind data, tables and sibling pieces, checks the linked
@@ -831,7 +861,7 @@ references stay, which is why its mid-target count is higher):
 | `--bytes all` (everything) | 33,553 | 9,439,583 | 16,772 | |
 
 haloreach.dll, `--bytes all`, assembled (3 s), linked with `lld-link /force:unresolved` against `globals.S` (only
-import libraries missing) and checked with `bytesverify.py --skip-imports`: 33,518 of 33,519 functions are blobs
+import libraries missing) and checked with `bytesverify --skip-imports`: 33,518 of 33,519 functions are blobs
 (0x57C315 is 9 bytes of data the function list calls a function), 248,473 fixed fields (2,907 import slots,
 29,026 `.pdata` entries, sorted), 54,796 pieces: all identical outside their fixed fields, every field pointing to
 the original's target. reach_tag_test.exe, `--bytes all` (102,251 functions, 21,605,183 code bytes, 169 MB of
@@ -844,7 +874,7 @@ the unwind/try/handler/IP-to-state tables). The dependency closure pulled in 3 m
 `.pdata`).
 
 vcruntime140.dll (293 functions), `--bytes all`, linked with lld-link against the kernel32/ntdll/ucrt import
-libraries: `tools/emit/bytesverify.py` finds all 295 blobs (2,261 fixed fields, 113 imports) identical outside
+libraries: `reverseme bytesverify` finds all 295 blobs (2,261 fixed fields, 113 imports) identical outside
 their fixed fields, every field pointing to the original's target, the `.pdata` sorted; under Wine
 `tests/emit_bytes_host.c` loads the rebuilt DLL next to the original (DllMain runs), compares 32,501 call results
 of memcpy/memmove/memset/memcmp/memchr/strchr/strrchr/strstr/wcschr/wcsstr, unwinds 1,206 pcs of every
@@ -862,7 +892,7 @@ machine: capstone over all functions, 1.0 M fixups): 102,210 blobs, 21,603,935 B
 data 321,160, RIP code 4,794, image-relative 4,037, jump-table entries 17,543; 122,967 data pieces (2.36 MB); 40 delay-load
 stubs as `jmp [__imp_X]` and 8 `__tailMerge` helpers left to the linker. EH census: 4,671 functions with a language handler
 (C++ 4,654: try/catch 727, unwind actions only 3,562; SEH 17: `__except` 15, `__finally` 2), 11,950 with only a `/GS` check;
-`catch` = 742 functions / 102,231 B, `all` = 4,671 functions / 2,327,926 B. `bytesverify.py --skip-imports` on the linked
+`catch` = 742 functions / 102,231 B, `all` = 4,671 functions / 2,327,926 B. `bytesverify --skip-imports` on the linked
 image: 268,867 pieces, 1,025,825 fixed fields (5,340 import slots), 109,689 `.pdata` entries, sorted; identical outside the
 fixed fields everywhere; 10 targets disagreed: 8 were EH helper code entered from a handler table that no function list or
 `.pdata` range covers (now blobs of their own), 2 were calls to a function followed by a switch table in `.text` whose bytes
@@ -893,7 +923,7 @@ flow ran into (the function stays absent: "data decoded as code").
   they do.
 * Hybrid haloreach.dll (fresh decompile, `emit --link --bytes-eh all`, then `make && make dll`): 1,855 blobs / 405,437 B
   (1,437 handler functions, 417 EH funclets, 1 helper); the 33 calls the link recipe used to trap (EH funclets, mid-function
-  names) drop to 1 trap stub (the wild constant 0x27FFFFFFF, not code); the DLL links; `bytesverify.py` (1,855 blobs, 22,869
+  names) drop to 1 trap stub (the wild constant 0x27FFFFFFF, not code); the DLL links; `bytesverify` (1,855 blobs, 22,869
   fixed fields, 163 imports, 1,477 `.pdata` entries) and relocverify.py (73,967 pointer sites match, 3,095 pointer-free
   objects equal) pass statically. Not run: loading haloreach.dll (this task allows only the small sample DLLs in a host).
   initcmp.py on vcruntime140.dll (loadhost --dump): all-bytes and mix both reproduce 11 of 13 objects the start-up changed
@@ -928,17 +958,17 @@ flow ran into (the function stays absent: "data decoded as code").
   | `--bytes-from-equiv` on the 4,000-row sample (differs, fault, uncheckable, not-run) | 441 / 240,809 B | yes | 1,109 | 637 | 423 | 49 |
   | `--bytes-eh all` | 1,903 / 432,429 B | yes | 1,103 | 637 | 418 | 48 |
 
-  (The columns count what `initcmp.py` can compare; the "other" column includes values that depend on the run, and the
+  (The columns count what `initcmp` can compare; the "other" column includes values that depend on the run, and the
   address-valued rule no longer needs a heap above 4 GB, which Wine does not always give: the same pure-C build counted 24 "other" with the old rule and
   54 with the old tree's run under the new one.) Every configuration is at least as good as pure C on the objects both
-  can name; "changed" shrinks as bytes grow because an object that only blob code references has no symbol in a hybrid and `initcmp.py` leaves it out
+  can name; "changed" shrinks as bytes grow because an object that only blob code references has no symbol in a hybrid and `initcmp` leaves it out
   (`--status FILE` lists the verdict per object; of the 53 objects pure C compared and `all` does not, none differs). The earlier
   "`--bytes-eh all` leaves more (75 against 24)" was real, and it was one bug: **the CFG dispatch stub**. `call [__guard_dispatch_icall_fptr]`
   in a blob jumps to a function that is only `jmp rax`; dc lifted it as a call through rax at entry, printed
   `((void (*)(void))0)()`, and clang (undefined behaviour) made it an empty function, so every indirect call through the stub
   silently did nothing: the pointer cells and `-1` fills those calls would have written were missing. With
   `-fno-delete-null-pointer-checks` the same text calls address 0 and the load fails (`rip=0`). A function that is only `jmp reg` is now a primitive
-  (`primitive:indirect-jump`), i.e. bytes with `--link` or any `--bytes*`. Statically `bytesverify.py` passes on all of them (23,147 fixed fields in the
+  (`primitive:indirect-jump`), i.e. bytes with `--link` or any `--bytes*`. Statically `bytesverify` passes on all of them (23,147 fixed fields in the
   `all` hybrid) and its completeness check (an independent decode of every piece must find no RIP-relative field or rel32
   branch leaving the piece without a fixup) found a capstone bug: a 66-prefixed word operation (`and word ptr [rip+x], 0`)
   reports `disp_size` 2, so such fields were left raw; fixed in the scanner.
@@ -991,7 +1021,7 @@ reverseme decompile-all haloreach.dll --out D --jobs 16 --types
 reverseme emit haloreach.dll --out D --types --link          # --link: the C text fixes below; the recipe is written without it
 make -C D -j16                                               # every src/*.c into obj/ (clang -O2)
 make -C D dll MSVC_LIB=$HOME/tools/msvc/14.29/lib/x64        # D/rebuilt/haloreach.dll   (lld-link + llvm-dlltool; MSVC_LIB holds delayimp.lib)
-reverseme relocverify <haloreach.dll> D D/rebuilt/haloreach.dll D/rebuilt/haloreach.map   # static check, /lldmap output (was tools/emit/relocverify.py)
+reverseme relocverify <haloreach.dll> D D/rebuilt/haloreach.dll D/rebuilt/haloreach.map   # static check, /lldmap output
 wine tools/emit/loadhost.exe ... --dump x.dump; reverseme initcmp <haloreach.dll> D D/rebuilt/haloreach.map orig.dump rebuilt.dump   # runtime state (was initcmp.py)
 ```
 Without `--link` the `src/*.c`, `externs.h` and `prelude.h` are byte-identical to 0.2.7 (diff -r of the whole haloreach.dll
@@ -1057,7 +1087,7 @@ function), `_fltused`, `__floattisf` / `__fixunssfti` (dc prints `(float)__int12
 that are no function of the tree: calls into the middle of a function (EH funclet entries like 0x1807949A2..0x180794FCC from the
 tiny funclet thunks at 0x18091C5C9..) and one wild constant (`sub_27FFFFFFF`). They exist so the link succeeds; nothing calls them
 in a normal run. The Makefile's `dll` target for the msvc tree uses `link.exe` (`MSVC_LINK`, `MSVC_LIBTOOL`, `CLANG` for globals.S);
-`reverseme msvcbuild <tree> <work> --link` does the same after its compile rounds (formerly `tools/msvc/build.py --link`).
+`reverseme msvcbuild <tree> <work> --link` does the same after its compile rounds (formerly `reverseme msvcbuild --link`).
 
 ### What stopped the first loads, and what fixed each (`--link`)
 
@@ -1103,14 +1133,14 @@ the header copy), 33 calls into the middle of functions (trap stubs).
 | DllCharacteristics | 0x160 | 0x160 |
 
 The text is 1.5x the original (clang -O2 against /O1 /Os MSVC), `.rdata` 0x91 KB bigger (clang's own constants and jump tables
-after the image's). `tools/emit/relocverify.py` (no execution): **73,967 / 73,967 data pointer sites** of the original resolve, in the
+after the image's). `reverseme relocverify` (no execution): **73,967 / 73,967 data pointer sites** of the original resolve, in the
 rebuilt DLL, to the same symbol + offset (function by name, data by the section block / object); 28 sites in the delay IAT are
 the linker's; **2,892 pointer-free objects (1,414,144 bytes) are byte-equal** after the relink; sections compared.
 
-### Runtime state after DllMain (`tools/emit/loadhost.c --dump`, `tools/emit/initcmp.py`)
+### Runtime state after DllMain (`tools/emit/loadhost.c --dump`, `reverseme initcmp`)
 
 `LoadLibrary` succeeding says the static initialisers did not crash, not that they did the same. The host dumps the writable
-sections right after attach; `initcmp.py` compares original and rebuilt per data object (externs.h names, lld map for the
+sections right after attach; `initcmp` compares original and rebuilt per data object (externs.h names, lld map for the
 rebuilt address), for objects with no relocated pointer and no linker table. haloreach.dll: 9,102 objects compared; **1,132 are
 changed by the original's start-up and 1,108 of those match** in the rebuilt DLL (658 byte for byte, 450 apart from cells that hold a
 module / heap / stack address, which differ by construction); the other 24 are run-dependent (stack cookie, time, thread ids) or
@@ -1135,7 +1165,7 @@ that `globals.S` assembles.
   not move: they are copied as they are and wrong after the link.
 * `.rsrc` (0x50C bytes, version info), the original `.pdata`/unwind data and the Authenticode signature are not carried.
 * `/GUARD:NO`: the original has no CFG either (DllCharacteristics 0x160).
-* The msvc tree (`--target msvc --link`, `tools/msvc/build.py <tree> <work> --link --file-flags`, cl 14.29 C++ under wine, plain
+* The msvc tree (`--target msvc --link`, `reverseme msvcbuild <tree> <work> --link --file-flags`, cl 14.29 C++ under wine, plain
   fn/): all files compile, 53 trap stubs (the 33 above and the 20 functions MSVC cannot compile), and link.exe then stops on 209
   undefined `rm_tls_*` thread-local variables: the msvc target only *declares* them (`extern __declspec(thread)`, a compile-time
   rewrite of the engine's own TLS block), nothing defines them. The same route links and loads a module without TLS (the

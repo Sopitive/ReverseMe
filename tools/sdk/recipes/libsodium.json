@@ -1,0 +1,70 @@
+{
+ "name": "libsodium",
+ "title": "libsodium",
+ "profile": "mbedtls-wolfssl",
+ "detect": "\\x00(1\\.0\\.[0-9]{1,2})\\x00",
+ "needs": "\\$argon2id?\\$v=",
+ "loose": true,
+ "try": [
+  "1.0.0",
+  "1.0.1",
+  "1.0.2",
+  "1.0.3",
+  "1.0.4",
+  "1.0.5",
+  "1.0.6",
+  "1.0.7",
+  "1.0.8",
+  "1.0.9",
+  "1.0.10",
+  "1.0.11",
+  "1.0.12",
+  "1.0.13",
+  "1.0.14",
+  "1.0.15",
+  "1.0.16",
+  "1.0.17",
+  "1.0.18",
+  "1.0.19",
+  "1.0.20",
+  "1.0.21",
+  "1.0.22",
+  "1.0.23"
+ ],
+ "url_template": [
+  "https://github.com/jedisct1/libsodium/archive/refs/tags/{version}-RELEASE.tar.gz",
+  "https://github.com/jedisct1/libsodium/archive/refs/tags/{version}.tar.gz"
+ ],
+ "versions": {},
+ "prep": [
+  {
+   "op": "copy",
+   "from": "builds/msvc/version.h",
+   "to": "src/libsodium/include/sodium/version.h",
+   "ignore_fail": true
+  }
+ ],
+ "sources": [
+  "src/libsodium/**/*.c"
+ ],
+ "includes": [
+  "src/libsodium/include",
+  "src/libsodium/include/sodium"
+ ],
+ "defines": [
+  "_CRT_SECURE_NO_WARNINGS",
+  "_CRT_NONSTDC_NO_WARNINGS",
+  "NDEBUG",
+  "SODIUM_STATIC",
+  "inline=__inline",
+  "NATIVE_LITTLE_ENDIAN",
+  "HAVE_INTRIN_H"
+ ],
+ "cflags": [
+  "/Gy"
+ ],
+ "link_libs": [
+  "libvcruntime.lib",
+  "kernel32.lib"
+ ]
+}

@@ -10,7 +10,7 @@ export WORK; WORK="$(mktemp -d)"; trap 'rm -rf "$WORK" 2>/dev/null || { sleep 2;
 command -v ld64.lld > /dev/null || for d in $(ls -d /usr/lib/llvm-*/bin 2>/dev/null | sort -rV); do [ -x "$d/ld64.lld" ] && { export PATH="$PATH:$d"; break; }; done
 TESTS="help_selfcheck help_paths ai arm arm_flow arm_indexed arm_indirect arm_integration arm_types macho
 swift_abi swift_arm64 swift_branches swift_closure swift_discovery swift_foundation swift_inputs swift_witnesses
-dc_widths xex rpc winapp hermes code crash driver etw sdk sdknames sdkver templates probe"
+dc_widths try_catch emit_inlined inlined_callers xex rpc winapp hermes code crash driver etw sdk sdknames sdkver templates probe"
 one() {
   local h="$WORK/$1" r; mkdir -p "$h/.cache"
   HOME="$h" XDG_CACHE_HOME="$h/.cache" REVERSEME_ANNOT_DIR="$h/annot" timeout 300 bash "tests/$1.sh" "$BIN" > "$h.log" 2>&1 < /dev/null; r=$?

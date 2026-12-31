@@ -299,7 +299,6 @@ inline Score ScoreAgainst(const Features& ours, const Ref& ref, uint64_t base) {
     size_t inter = 0; for (auto v : R) if (O.count(v)) ++inter;
     size_t interN = 0; for (auto& n : refNamedCalls) if (ourNamed.count(n)) ++interN;
     size_t rN = R.size() + refNamedCalls.size();
-    size_t oAddr = 0; for (auto v : O) if (R.count(v) || true) ++oAddr;
     size_t oN = O.size() + interN;    // unmatched names on our side are not counted against precision (helper macros)
     s.calleeRecall = rN ? double(inter + interN) / rN : 1.0;
     s.calleePrecision = oN ? double(inter + interN) / oN : (rN ? 0.0 : 1.0);

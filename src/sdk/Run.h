@@ -18,9 +18,10 @@ inline int Run(int argc, char** argv) {
     const std::string sub = a.pos[0];
     if (sub == "list") return CmdList(a);
     if (sub == "refbuild") return CmdRefBuild(argc, argv);
-    static const std::vector<std::string> kSubs = { "list", "detect", "members", "names", "classes", "entry", "extract", "auto", "residual", "types", "funclets", "refbuild" };
+    if (sub == "match") return CmdLibMatch(argc, argv);
+    static const std::vector<std::string> kSubs = { "list", "detect", "members", "names", "classes", "entry", "extract", "auto", "residual", "types", "funclets", "refbuild", "match" };
     bool known = false; for (auto& s : kSubs) if (s == sub) known = true;
-    if (!known) return rmhelp::UnknownSub("sdk", sub, kSubs, "reverseme sdk list | refbuild <lib> | detect|auto|residual|funclets <module> | members|names|classes|entry|extract|types <module> <sdk>");
+    if (!known) return rmhelp::UnknownSub("sdk", sub, kSubs, "reverseme sdk list | refbuild <lib> | match <image> | detect|auto|residual|funclets <module> | members|names|classes|entry|extract|types <module> <sdk>");
     if (a.pos.size() < 2) return Usage();
     const std::string mod = a.pos[1];
     if (sub == "detect") return CmdDetect(a, mod);                       // Auto2.h: the same attribution as `sdk auto`

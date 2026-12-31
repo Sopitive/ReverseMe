@@ -194,7 +194,7 @@ std::string InstrCommand(const std::string& line) {
         if (vals.size() != n) return "ERR bad ICALL argument count\n";
         if (!tid && g.heldTid == g.pid) tid = g.heldTid;   // the main thread is the held one: interrupting it would hang
         if (tid && tid != g.heldTid) return "ERR calls run on the main thread (tid 0) or on the thread of the current hook\n";
-        uint64_t ret = 0, x0 = 0; std::string err;
+        uint64_t ret = 0; std::string err;
         CallFp fp; fp.in = xmm; fp.mask = xmask; fp.requireSafe = (tid == 0);
         bool ok = DoCall(addr, vals, {}, {}, ret, err, tid, tid ? g.heldAddr : 0, &fp);
         if (!ok) { std::string e = err; while (!e.empty() && e.back() == '\n') e.pop_back(); return (e.rfind("ERR", 0) == 0 ? e : "ERR " + e) + "\n"; }

@@ -55,16 +55,6 @@ pub fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
     std::fs::rename(&tmp, path)
 }
 
-pub fn human_size(n: u64) -> String {
-    if n < 1024 {
-        format!("{} B", n)
-    } else if n < 1024 * 1024 {
-        format!("{:.1} KB", n as f64 / 1024.0)
-    } else {
-        format!("{:.1} MB", n as f64 / 1048576.0)
-    }
-}
-
 pub fn file_name(p: &str) -> String {
     Path::new(p)
         .file_name()

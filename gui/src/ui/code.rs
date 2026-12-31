@@ -10,7 +10,7 @@ use crate::model::lex::Kind;
 use crate::model::linemap::Emph;
 use crate::model::textsel::SelDoc;
 use crate::model::ModuleData;
-use egui::{Pos2, Rect, Sense, Ui, Vec2};
+use egui::{Rect, Sense, Ui, Vec2};
 
 pub const HOVER_KEY: &str = "hover_target";
 /// What Set type (Y) would change: the typeable token under the pointer, else the one at the caret.
@@ -196,9 +196,6 @@ fn tooltip(ui: &Ui, md: &ModuleData, resp: &egui::Response, line: &crate::model:
         ui.label(text);
     });
 }
-
-#[allow(dead_code)]
-fn _unused(_: Pos2) {}
 
 /// The comments to show at the end of C lines: each commented address of the function goes to the line the line map
 /// gives it (its primary line); several on one line are joined. (text, any of them is yours)

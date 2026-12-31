@@ -297,8 +297,8 @@ inline int RunClusters(const std::string& modTok, const std::string& dll, const 
     Work W; if (!LoadWork(modTok, dll, op, W, "")) return 2;
     rmtempl::Options o; o.minInsns = minInsns;
     auto cl = rmtempl::MakeClusters(W.u, o);
-    size_t covered = 0, withTpl = 0, unnamedIn = 0, mixed = 0;
-    for (auto& c : cl) { covered += c.members.size(); if (c.tplNamed) { ++withTpl; unnamedIn += c.unnamed; } if (c.tplNamed && c.plainNamed) ++mixed; }
+    size_t covered = 0, withTpl = 0, unnamedIn = 0;
+    for (auto& c : cl) { covered += c.members.size(); if (c.tplNamed) { ++withTpl; unnamedIn += c.unnamed; } }
     if (json) {
         std::ostringstream os; os << "{\"module\":\"" << JsonEsc(W.module) << "\",\"functions\":" << W.u.size() << ",\"min_insns\":" << minInsns << ",\"clusters\":" << cl.size()
             << ",\"functions_in_clusters\":" << covered << ",\"clusters_with_template_name\":" << withTpl << ",\"unnamed_in_those\":" << unnamedIn << ",\"rows\":[";
@@ -323,8 +323,6 @@ inline int RunClusters(const std::string& modTok, const std::string& dll, const 
     printf("// `templates %s transfer` names the unnamed members of the template-named clusters\n", modTok.c_str());
     return 0;
 }
-
-inline std::string JoinArgs(const std::vector<std::string>& a) { std::string r; for (size_t i = 0; i < a.size(); ++i) r += (i ? "," : "") + a[i]; return r; }
 
 // hold-out evaluation: hide some template-named functions, transfer from the rest, compare with the hidden names
 struct Eval {

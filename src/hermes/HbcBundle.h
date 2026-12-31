@@ -27,14 +27,12 @@ public:
     bool Load(const std::string& file, std::string& err);
     const std::string& Str(uint32_t id) const { static const std::string none; return id < strText.size() ? strText[id] : none; }
     std::string FuncName(uint32_t id) const;                       // name or "fn<id>" when anonymous
-    bool Cjs() const { return h.cjsModuleCount != 0; }
     const uint8_t* Code(const Func& f) const { return data.data() + f.offset; }
     bool Decode(const Func& f, uint32_t off, Insn& in) const;      // false past the end
     bool DecodeAt(const uint8_t* code, uint32_t size, uint32_t off, Insn& in) const;
     std::vector<Lit> ArrayLit(uint32_t off, uint32_t count) const; // array buffer, starting at byte offset
     std::vector<std::pair<Lit, Lit>> ObjLit(uint32_t keyOff, uint32_t valOff, uint32_t count) const;
     std::string LitText(const Lit& l) const;
-    std::string RegExpText(uint32_t id) const;
     std::string KindName(uint32_t strId) const { return strId < strs.size() && strs[strId].ident ? "identifier" : "string"; }
     uint64_t arrayBufOff = 0, objKeyOff = 0, objValOff = 0;        // absolute file offsets of the literal buffers
 private:

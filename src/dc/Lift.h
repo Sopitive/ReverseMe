@@ -10,15 +10,19 @@ namespace dc {
 // Most stack arguments a call or a parameter list carries (after the four register arguments). Both sides use it: a callee
 // whose parameters stopped short turned the rest into uninitialised locals while its callers passed them all
 // (sub_1801939F8 takes 30: args 25-30 were stack garbage, one became a pointer at +0x170 BipedInput read -> crash).
-constexpr int kMaxStackParams = 28;
+// (60: a variadic message builder gets 30, sub_1801047D0 -> sub_180102920)
+constexpr int kMaxStackParams = 60;
 
+class GoModule;
 struct LiftEnv {
+    GoModule* go = nullptr;    // a Go program: its calling convention and function bounds (GoAbi.h)
     const Image* im = nullptr;
     // Direct callee never returns (summary-driven). May be null.
     std::function<bool(uint32_t)> noReturn;
     // Registers a direct callee may change (see Summary::clobbers). May be null.
     std::function<uint32_t(uint32_t)> clobbers;
-    // Stack arguments a direct callee's summary takes (beyond the default 12 candidates). May be null.
+    // Stack arguments a direct callee's summary takes (beyond the default 12 candidates), -1 when only the call site can tell
+    // (no summary, a variadic callee). May be null.
     std::function<int(uint32_t)> stackArgs;
     // Display name of a function rva for annotations; may be null.
     std::function<std::string(uint32_t)> fnName;
@@ -28,6 +32,7 @@ struct LiftEnv {
     std::function<int(uint32_t)> retKind;
     uint32_t maxInsns = 60000;
     int retRows = 0;           // callers read xmm0..xmm(retRows-1) after a call (RetUse HvaRowsRead): lift them at each ret as well
+    bool tries = false;        // take C++ catch blocks in as blocks of the function (TryCatch.cpp)
     bool keepCookie = false;   // `func --gs-cookie`: keep the /GS __security_check_cookie call visible
 };
 

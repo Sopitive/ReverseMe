@@ -1,6 +1,6 @@
 #pragma once
 // hybrid/Coff.h -- read an x64 COFF object (clang's assembled .o): sections, relocations, symbols.
-// A direct port of tools/hybrid/rmh/coff.py -- enough to link the recompiled chunks by hand.
+// Just enough to link the recompiled chunks by hand.
 // The hybrid engine assembles trial/real objects with clang and reads back section sizes and the
 // value (offset within its section) of each named symbol; that is all this needs to expose.
 #include <cstdint>
@@ -35,7 +35,7 @@ struct CSym {
     bool undefined() const { return sec == 0 && cls == 2; }
 };
 
-// IMAGE_REL_AMD64_* code -> name (parity with rmh/coff.py REL).
+// IMAGE_REL_AMD64_* code -> name.
 inline std::string CoffRelName(uint16_t ty) {
     switch (ty) {
         case 1: return "ADDR64"; case 2: return "ADDR32"; case 3: return "ADDR32NB";
