@@ -11,6 +11,7 @@
 // memory operand becomes an address of the form StackAddr(off)[+index], which
 // Ssa.cpp later turns into stack-slot variables when the slot never escapes.
 #include "dc/Lift.h"
+#include "dc/Detour.h"
 #include "dc/RetUse.h"
 #include "dc/Passes.h"
 #include "dc/GoAbi.h"
@@ -203,6 +204,12 @@ public:
         return nullptr;
     }
     std::map<uint64_t, Insn> insns;
+    std::vector<Detour> detours;              // added code that is part of this function (Detour.h)
+    std::map<uint64_t, uint64_t> goesTo;      // a jmp / ret that always goes to this address
+    std::map<uint64_t, uint64_t> backFrom;    // a ret of called added code -> the instruction after the call
+    std::set<uint64_t> ownSwap;               // xchg with a slot of the own stack
+    std::set<uint64_t> noDetour;              // targets looked at: ordinary code
+    bool added(uint32_t rva) const { for (auto& d : detours) for (auto& c : d.code) if (rva >= c.first && rva < c.second) return true; return false; }
     std::set<uint64_t> leaders;
     std::map<uint64_t, JumpTable> tables;     // jmp insn addr -> table
     std::set<uint64_t> tailJcc;               // external jcc targets (synthetic tail-call blocks)
@@ -222,6 +229,7 @@ public:
         uint32_t rva = im.vaToRva(va); if (rva == 0xFFFFFFFFu) return false;
         if (!im.isExec(rva)) return false;
         if (!fn.tries.empty() && catchAt(rva)) return true;
+        if (!detours.empty() && added(rva)) return true;
         if (rva != root && im.isFunctionStart(rva)) return false;
         if (!frags.empty()) { for (auto& f : frags) if (rva >= f.first && rva < f.second) return true; return false; }
         return rva >= root && rva < leafEnd;
@@ -233,6 +241,7 @@ public:
     bool pastPadding(uint64_t from, uint64_t to) {
         if (!frags.empty() || to <= from) return false;
         uint32_t a = im.vaToRva(from), b = im.vaToRva(to);
+        if (!detours.empty() && (added(b) || added(im.vaToRva(from - 1)))) return false;
         if (a == 0xFFFFFFFFu || b == 0xFFFFFFFFu || b - a > 0x10000 || !im.valid(a, b - a)) return false;
         bool sync = true;   // (0xCC is also an operand byte -- `movss xmm1, xmm4` -- so int3 counts where an instruction starts)
         for (uint32_t r = a; r + 1 < b;) {
@@ -246,6 +255,53 @@ public:
             r += sync ? in.size : 1;
         }
         return false;
+    }
+
+    // Where the jmp / ret just decoded always goes, when that takes more than reading its operand.
+    uint64_t constTarget(const Insn& in) {
+        if (in.id == X86_INS_JMP && in.x.operands[0].type == X86_OP_IMM) return (uint64_t)in.x.operands[0].imm;
+        auto before = backSlice(in.addr, 12);
+        return ConstTarget(cs, im, im.vaToRva(before.empty() ? in.addr : before.back()->addr), im.vaToRva(in.addr));
+    }
+    // `va` is outside the function: take it in when it is code a patch added to it.
+    bool follow(const Insn& in, uint64_t va) {
+        const uint32_t to = im.vaToRva(va), at = im.vaToRva(in.addr);
+        if (to == 0xFFFFFFFFu || env.go || im.be) return false;
+        if (added(to)) return true;
+        if (noDetour.count(va)) return false;
+        Detour d;
+        bool ok = FindDetour(cs, im, to, [&](uint32_t r) {
+            if (r == root || im.isFunctionStart(r)) return false;
+            if (!frags.empty()) { for (auto& f : frags) if (r >= f.first && r < f.second) return true; return false; }
+            return insns.count(base + r) || (r >= at + in.size && r < at + 32);   // (no unwind data: its end is not known)
+        }, d);
+        // the jump at the end of a hook's trampoline: into the function whose start the hook replaced
+        uint32_t hook = 0, h = !ok && frags.empty() && insns.size() < 24 ? HookedOwner(cs, im, to, &hook) : 0;
+        if (h && h != root) { ok = true; d = Detour(); d.to = to; d.code = im.fragmentsOf(h); original = h; }
+        if (!ok) { noDetour.insert(va); return false; }
+        d.at = at; detours.push_back(std::move(d));
+        return true;
+    }
+    uint32_t original = 0;   // this is the trampoline of that function
+
+    // What to say about them in the C.
+    void tellPatches() {
+        auto H = [&](uint32_t r) { return Hex(base + r); };
+        for (auto& d : detours) {
+            if (original && d.code == im.fragmentsOf(original)) { fn.patches.push_back("the original code of " + H(original) + ", whose first instructions were replaced by a jump (a hook)"); continue; }
+            std::string where; for (size_t i = 0; i < d.code.size() && i < 4; ++i) where += (i ? ", " : "") + H(d.code[i].first) + "-" + H(d.code[i].second);
+            fn.patches.push_back(std::string("patched: ") + H(d.at) + (d.call ? " calls" : " jumps to") + " added code at " + where + (d.call ? "" : ", which goes on at " + H(d.back)) + "; it is shown in place");
+        }
+        if (frags.empty() || frags[0].first != root) return;
+        uint32_t hook = 0, a = root;   // the function's start jumps away: the rest of it is not reached from here
+        for (auto it = insns.find(base + root); it != insns.end() && a - root < 24; ++it) {
+            if (it->first != base + a) break;
+            a += it->second.size;
+            if (it->second.id != X86_INS_JMP && it->second.id != X86_INS_RET) continue;
+            if (a + 4 < frags[0].second && HookedOwner(cs, im, a, &hook) == root && insns.size() < 7 && detours.empty())
+                fn.patches.push_back("hooked: it starts with a jump to " + (hook == 0xFFFFFFFFu ? std::string("code outside this file") : H(hook)) + "; its own code after the jump is not shown");
+            break;
+        }
     }
 
     bool decodeOne(uint64_t va, Insn& out) {
@@ -459,6 +515,15 @@ public:
                 uint64_t next = va + in.size;
                 unsigned id = in.id;
                 if (id == X86_INS_LEA && !fn.tries.empty()) if (uint64_t t = contOf(in)) { leaders.insert(t); work.push_back(t); }
+                if (id == X86_INS_RET || id == X86_INS_JMP) if (uint64_t t = env.go || im.be ? 0 : constTarget(in)) {
+                    if (id == X86_INS_RET || in.x.operands[0].type != X86_OP_IMM) goesTo[va] = t;
+                    // `push rax; mov rax, X; xchg [rsp], rax; ret`: the swap on the function's own stack is no atomic operation
+                    if (id == X86_INS_RET) for (auto* b : backSlice(va, 12)) if (b->id == X86_INS_XCHG) for (int i = 0; i < 2; ++i)
+                        if (b->x.operands[i].type == X86_OP_MEM && b->x.operands[i].mem.base == X86_REG_RSP) ownSwap.insert(b->addr);
+                    const bool own = inFn(t) && !pastPadding(next, t);
+                    if (own || follow(in, t)) { leaders.insert(next); leaders.insert(t); work.push_back(t); break; }
+                    if (id == X86_INS_RET || goesTo.count(va)) { leaders.insert(next); break; }
+                }
                 if (id == X86_INS_RET || id == X86_INS_RETF || id == X86_INS_INT3 || id == X86_INS_UD2 || id == X86_INS_HLT) { leaders.insert(next); break; }
                 if (id == X86_INS_INT && in.x.op_count == 1 && in.x.operands[0].imm == 0x29) { leaders.insert(next); break; }
                 if (id == X86_INS_JMP) {
@@ -479,6 +544,7 @@ public:
                     uint32_t target = im.vaToRva(t);
                     bool tail = !inFn(t) || (im.u8(im.vaToRva(next)) == 0xC3 && pastPadding(next, t) &&
                                              (im.exports.count(target) || HasDirectCallers(im, target)));
+                    if (tail && follow(in, t)) tail = false;
                     if (tail) tailJcc.insert(t);
                     else { leaders.insert(t); work.push_back(t); }
                     leaders.insert(next); va = next; continue;
@@ -488,6 +554,15 @@ public:
                     bool nr = false;
                     if (o.type == X86_OP_IMM) {
                         uint32_t t = im.vaToRva((uint64_t)o.imm);
+                        Detour d;
+                        if (t != 0xFFFFFFFFu && !env.go && !im.be && inFn(next) && !added(t) && !noDetour.count((uint64_t)o.imm)) {
+                            if (!IsChkstk(im, t) && FindCalledDetour(cs, im, t, d) && DirectCallSites(im, t) == 1) {   // (a helper with a convention of its own has more callers)
+                                d.at = im.vaToRva(va); for (uint32_t r : d.rets) backFrom[base + r] = next;
+                                detours.push_back(std::move(d)); goesTo[va] = (uint64_t)o.imm; fn.ownCalls.insert(va);
+                                leaders.insert(next); leaders.insert((uint64_t)o.imm); work.push_back((uint64_t)o.imm); work.push_back(next); break;
+                            }
+                            noDetour.insert((uint64_t)o.imm);
+                        }
                         // (a callee that never returns by its summary, but whose caller goes on -- `call lua_error; ret`
                         // in luaL_error -- is not cut: the compiler did not know, and the code after it returns the
                         // callee's rax like any call. The int3 / end-of-function tests below are what cut.)
@@ -1146,6 +1221,10 @@ public:
                 opWrite(0, b); opWrite(1, VarE(t, s0)); return;
             }
             int mi = O(0).type == X86_OP_MEM ? 0 : 1, ri = 1 - mi;
+            if (ownSwap.count(in.addr)) {
+                int t = ph(LocKind::Tmp, (int64_t)in.addr, s0); assign(t, opRead(mi));
+                opWrite(mi, opRead(ri)); opWrite(ri, VarE(t, s0)); return;
+            }
             std::string n = s0 == 8 ? "_InterlockedExchange64" : s0 == 2 ? "_InterlockedExchange16" : s0 == 1 ? "_InterlockedExchange8" : "_InterlockedExchange";
             opWrite(ri, IntrinE("!" + n, s0, { memAddr(O(mi)), opRead(ri) })); return;
         }
@@ -1532,7 +1611,7 @@ public:
                 const Insn& in = kv.second;
                 prevEnd = a + in.size;
                 unsigned id = in.id;
-                bool ends = id == X86_INS_RET || id == X86_INS_JMP || IsJcc(id) || id == X86_INS_INT3 || id == X86_INS_UD2 || id == X86_INS_HLT
+                bool ends = id == X86_INS_RET || (id == X86_INS_CALL && goesTo.count(a)) || id == X86_INS_JMP || IsJcc(id) || id == X86_INS_INT3 || id == X86_INS_UD2 || id == X86_INS_HLT
                          || noRetCalls.count(a) || (id == X86_INS_INT && in.x.op_count == 1 && in.x.operands[0].imm == 0x29);
                 open = !ends;
                 if (ends) leaders.insert(prevEnd);
@@ -1653,6 +1732,17 @@ public:
                 }
                 if (inCatch && id == X86_INS_MOV && in.x.op_count == 2 && in.x.operands[0].type == X86_OP_MEM && in.x.operands[0].mem.base == X86_REG_RSP &&
                     in.x.operands[1].type == X86_OP_REG && in.x.operands[1].reg == X86_REG_RDX && st.fr[RDX] == est) continue;   // rdx into its home slot
+                if (auto gt = goesTo.find(in.addr); gt != goesTo.end() || backFrom.count(in.addr)) {   // (Detour.h)
+                    const uint64_t t = gt != goesTo.end() ? gt->second : backFrom[in.addr];
+                    if (id == X86_INS_RET) st.sp += 8; else if (id == X86_INS_CALL) st.sp -= 8;
+                    B.t.ip = in.addr;
+                    const int nb = inFn(t) ? blockOf(t) : -1;
+                    if (nb >= 0) { B.t.k = TK::Jmp; B.succ.push_back(nb); ensureEntry(nb, st); ++it; break; }
+                    const uint32_t r = im.vaToRva(t);
+                    if (r != 0xFFFFFFFFu) emitCall(GlobalE(r), r, "", true, false); else emitCall(Cst(t, 8), 0, "", true, false);
+                    B.t.k = TK::Ret; B.t.retVal = VarE(gprPh(RAX), 8); B.t.retXmm = VarE(xmmPh(0), 16); liftRows(B.t); B.t.raxIp = lastRaxIp; B.t.xmm0Ip = lastXmm0Ip;
+                    ++it; break;
+                }
                 if (id == X86_INS_RET || id == X86_INS_RETF) {
                     if (in.x.op_count == 1 && in.x.operands[0].type == X86_OP_IMM) st.sp += in.x.operands[0].imm;
                     B.t.k = TK::Ret; B.t.retVal = VarE(gprPh(RAX), 8); B.t.retXmm = VarE(xmmPh(0), 16); liftRows(B.t); B.t.raxIp = lastRaxIp; B.t.xmm0Ip = lastXmm0Ip; B.t.ip = in.addr; ++it; break;
@@ -1703,7 +1793,7 @@ public:
                     B.t.ip = in.addr;
                     if (o.type == X86_OP_IMM) {
                         uint64_t t = (uint64_t)o.imm;
-                        if (inFn(t) && !pastPadding(in.addr + in.size, t)) { B.t.k = TK::Jmp; B.succ.push_back(blockOf(t)); ensureEntry(blockOf(t), st); }
+                        if (inFn(t) && !pastPadding(in.addr + in.size, t) && (detours.empty() || blockOf(t) >= 0)) { B.t.k = TK::Jmp; B.succ.push_back(blockOf(t)); ensureEntry(blockOf(t), st); }
                         else { uint32_t r = im.vaToRva(t);
                                if (r != 0xFFFFFFFFu && IsGuardDispatch(im, r)) emitCall(regRead64(RAX), 0, "", true, false);
                                else emitCall(GlobalE(r), r, "", true, false);
@@ -1835,6 +1925,7 @@ static bool LiftOnce(const LiftEnv& env, uint32_t rva, Function& fn, std::string
     if (env.tries && !L.frags.empty() && HasTries(im, L.root) && !ReadTries(im, L.root, fn.tries, L.est, fn.tryWhy)) return false;
     if (!L.decode(err)) return false;
     if (!L.build(err)) return false;
+    L.tellPatches();
     if (!fn.tries.empty() && SyncEh(im, L.root))
         for (auto& B : fn.b) for (auto& s : B.st) if (s.k == SK::Call && s.ip && !CallMayThrow(im, im.vaToRva(s.ip))) fn.quiet.insert(s.ip);
     if (!fn.tries.empty() && (!fn.tryWhy.empty() || !InsertTries(fn, fn.tryWhy))) return false;

@@ -38,6 +38,7 @@ pub fn run(check: Check, sample: &str, exe_hint: &str) {
     if !ready {
         return;
     }
+    super::selftest_nearby::hold(&mut h, rva);
     for _ in 0..3 {
         h.frame();
     }

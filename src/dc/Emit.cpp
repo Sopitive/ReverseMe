@@ -1339,6 +1339,7 @@ std::string EmitC(Decompiler& d, Function& fn, const DecompileOptions& o) {
     std::sort(decls.begin(), decls.end());
     for (auto& dl : decls) o2 << "  " << dl.second << "\n";
     if (!decls.empty()) o2 << "\n";
+    for (auto& w : fn.patches) o2 << "  // " << w << "\n";
     if (getenv("REVERSEME_DC_UNINIT_NOTES")) for (auto& w : fn.warnings) o2 << "  // [dc] warning: " << w << "\n";
     o2 << vecParams << vaStart << (out.inlMarks ? std::string() : out.inlineRest());
     std::string head = o2.str(), bodyText = out.body.str();

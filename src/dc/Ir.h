@@ -296,6 +296,7 @@ struct Function {
     uint32_t clobberMask = 0xFFFFFFFFu;  // registers written (bit r = gpr r, bit 16+x = xmm x)
     std::vector<std::string> warnings;
     std::vector<std::string> notes;
+    std::vector<std::string> patches;    // what a patch changed in it (Detour.h), printed as comments
     size_t ninsns = 0;                   // instructions lifted into live blocks
     size_t ndecoded = 0;                 // instructions decoded
     bool noSaves = false;   // the convention has no callee-saved registers but the frame pointer (Go): a store of another unwritten register is no save
@@ -307,6 +308,7 @@ struct Function {
     std::map<uint64_t, int64_t> spAt;    // instruction -> rsp before it, relative to rsp at entry
     std::set<uint64_t> repAt;           // (with wantSp) the repeated string instructions
     std::set<uint64_t> noRetCallSites;
+    std::set<uint64_t> ownCalls;         // calls of added code that is part of this function (Detour.h)
     // Devirtualised call sites (Devirt.cpp): call ip -> "Class::vfN" ("" when the vtable has no RTTI)
     std::map<uint64_t, std::string> devirt;
     uint32_t ctorVt = 0, retVt = 0;      // Devirt.cpp: vtable left at [param0] / of the returned object on every return path

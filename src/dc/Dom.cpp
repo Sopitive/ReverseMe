@@ -52,6 +52,15 @@ DomInfo ComputeDom(const Function& fn) {
     d.idom[e] = -1;
     d.kids.assign(n, {});
     for (int b : d.rpo) if (d.idom[b] >= 0) d.kids[d.idom[b]].push_back(b);
+    d.in.assign(n, -1); d.out.assign(n, -1);
+    int at = 0;
+    std::vector<std::pair<int, size_t>> walk{ { e, 0 } };
+    d.in[e] = at++;
+    while (!walk.empty()) {
+        auto& [b, i] = walk.back();
+        if (i < d.kids[b].size()) { const int k = d.kids[b][i++]; d.in[k] = at++; walk.push_back({ k, 0 }); }
+        else { d.out[b] = at - 1; walk.pop_back(); }
+    }
     d.df.assign(n, {});
     for (int b : d.rpo) {
         const auto& P = fn.b[b].pred;

@@ -17,9 +17,7 @@ pub fn show(ui: &mut Ui, md: &ModuleData, doc: &DisasmDoc, _dec: Option<&DecompD
     let font = mono(ui.ctx());
     let cw = super::theme::char_w(ui.ctx(), &font);
     let rh = ui.text_style_height(&egui::TextStyle::Monospace) + 3.0;
-    let pairs: Vec<(usize, usize)> = doc.d.items.iter().enumerate().filter_map(|(i, it)| if let Item::Insn(x) = it { x.local_to.map(|t| (i, t)) } else { None }).collect();
-    let (arrows, nl) = ad::lane_layout(&pairs);
-    let gut = nl as f32 * 9.0 + 10.0;
+    let gut = doc.d.lanes.max(2) as f32 * 9.0 + 10.0;
     st.bytes_on = st.bytes_pref.unwrap_or(ui.available_width() > 760.0);
     let sd = AsmSel::new(doc, md, st.bytes_on);
     let n = doc.d.items.len();
@@ -72,7 +70,7 @@ pub fn show(ui: &mut Ui, md: &ModuleData, doc: &DisasmDoc, _dec: Option<&DecompD
             for r in range.clone() {
                 let i = rows[r];
                 let (rect, _) = ui.allocate_exact_size(Vec2::new(width.max(ui.available_width()), rh), Sense::hover());
-                row_bg(ui, &p, st, i, rect);
+                row_bg(ui, &p, st, i, rect, matches!(doc.d.items.get(i), Some(Item::Head(_))));
                 let row = sd.row(i);
                 if let Some(h) = &st.hits { sp::paint_hits(ui, crate::model::findtext::on_line(&h.asm, i), rect, x0, cw, p.warn); }
                 sp::paint_row(ui, &st.asm_sel, i, row.text.chars().count(), rect, x0, cw, p.sel_text);
@@ -103,7 +101,7 @@ pub fn show(ui: &mut Ui, md: &ModuleData, doc: &DisasmDoc, _dec: Option<&DecompD
                     }
                 }
             }
-            ad::draw_arrows(ui, &p, &arrows, range.start, range.end, top0, rh, left, gut, hot);
+            ad::draw_arrows(ui, &p, &doc.d.arrows, range.start, range.end, top0, rh, left, gut, hot);
             let menu_cell = out.menu_pos;
             sresp.context_menu(|ui| super::asm_menu::show(ui, md, doc, st, menu_cell, acts));
         });
@@ -117,6 +115,17 @@ pub fn show(ui: &mut Ui, md: &ModuleData, doc: &DisasmDoc, _dec: Option<&DecompD
             }
             st.sel_item = Some(l);
         }
+    }
+    if !ui.input(|i| i.pointer.any_down()) {
+        if let Some(to) = crate::app::nearby::entered(st, doc, md, fn_rva) {
+            acts.push(Action::EnterFn(fn_rva, to));
+        } else if let Some(up) = crate::app::nearby::wanted(st, doc) {
+            acts.push(Action::GrowAsm(fn_rva, up));
+        }
+    }
+    if let crate::app::slot::Slot::Failed(e) = &st.grown {
+        let r = ui.min_rect();
+        ui.painter().text(r.left_bottom() + Vec2::new(6.0, -14.0), egui::Align2::LEFT_BOTTOM, format!("The functions around this one could not be read: {}", e.message), egui::FontId::proportional(12.0), p.warn);
     }
 }
 
@@ -136,7 +145,11 @@ fn target_tip(md: &ModuleData, x: &Insn, va: u64) -> String {
     }
 }
 
-fn row_bg(ui: &Ui, p: &super::theme::Pal, st: &FnState, i: usize, rect: Rect) {
+fn row_bg(ui: &Ui, p: &super::theme::Pal, st: &FnState, i: usize, rect: Rect, head: bool) {
+    if head {
+        ui.painter().rect_filled(rect, 0.0, p.hover_bg.gamma_multiply(0.6));
+        ui.painter().hline(rect.x_range(), rect.top(), egui::Stroke::new(1.0, p.border));
+    }
     if let Some(e) = st.link.asm_items.get(&i) {
         ui.painter().rect_filled(rect, 0.0, if *e == Emph::Primary { p.link1 } else { p.link2 });
     } else if let Some(e) = st.link.preview_asm.get(&i) {

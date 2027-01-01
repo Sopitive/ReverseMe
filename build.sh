@@ -246,6 +246,7 @@ CXX_TUS=(
   "$SRC/dc/Slots.cpp"
   "$SRC/dc/Thread.cpp"
   "$SRC/dc/EhObjects.cpp"
+  "$SRC/dc/Detour.cpp"
   "$SRC/dc/TryCatch.cpp"
   "$SRC/dc/Ssa.cpp"
   "$SRC/dc/Simplify.cpp"

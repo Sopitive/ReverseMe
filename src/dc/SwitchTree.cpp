@@ -7,6 +7,7 @@
 // the leaves become case targets. The largest leaf set is the default. Runs on
 // SSA, before out-of-SSA, so the absorbed tests' temporaries die in DCE.
 #include "dc/Passes.h"
+#include <optional>
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -80,27 +81,32 @@ bool Sat(Op op, uint64_t c, uint64_t bias, uint64_t mask, Iv& out) {
     }
 }
 
+// What every try needs to know of the function: made once, and again only after a switch was put in.
+struct Facts {
+    UseInfo U;
+    std::vector<std::pair<int, int>> where;   // var -> the block and statement that define it
+    DomInfo D;
+    explicit Facts(const Function& fn) : U(ComputeUses(fn)), where(fn.vars.size(), { -1, -1 }), D(ComputeDom(fn)) {
+        for (int b = 0; b < (int)fn.b.size(); ++b) {
+            if (fn.b[b].dead) continue;
+            for (int i = 0; i < (int)fn.b[b].st.size(); ++i) for (int d : StmtDefs(fn.b[b].st[i])) where[d] = { b, i };
+        }
+    }
+};
+
 struct Tree {
     Function& fn;
-    UseInfo U;
-    std::vector<std::pair<int, int>> where;
+    const UseInfo& U;
+    const std::vector<std::pair<int, int>>& where;
     int xVar = -1; uint8_t w = 0; uint64_t mask = 0;
     std::map<int, Iv> leaves;
     std::vector<int> tests, passes;
     bool generic = false;   // some test was a bit test or the like, evaluated per value
     int eqTests = 0;        // tests of the form x == c / x != c: the leaves of a real switch's search tree
     int root = -1;          // the tree's first test: where hoisted statements go
-    DomInfo D;
+    const DomInfo& D;
     std::map<int, std::vector<int>> hoist;   // absorbed block -> its statements that move to the root
-    explicit Tree(Function& f) : fn(f) {
-        U = ComputeUses(fn);
-        D = ComputeDom(fn);
-        where.assign(fn.vars.size(), { -1, -1 });
-        for (int b = 0; b < (int)fn.b.size(); ++b) {
-            if (fn.b[b].dead) continue;
-            for (int i = 0; i < (int)fn.b[b].st.size(); ++i) for (int d : StmtDefs(fn.b[b].st[i])) where[d] = { b, i };
-        }
-    }
+    Tree(Function& f, const Facts& k) : fn(f), U(k.U), where(k.where), D(k.D) {}
     // e == x + bias ?
     bool Biased(const EP& e, int& x, uint64_t& bias, int depth = 0) {
         if (e->op == Op::Var) {
@@ -242,8 +248,8 @@ struct Tree {
     }
 };
 
-bool TryRoot(Function& fn, int r) {
-    Tree T(fn);
+bool TryRoot(Function& fn, int r, const Facts& known) {
+    Tree T(fn, known);
     Op op; uint64_t c, bias;
     if (!T.TestOf(r, op, c, bias)) return false;
     T.root = r;
@@ -380,15 +386,17 @@ void PruneUnreachable(Function& fn) {
 
 void SwitchFromCompareTrees(Function& fn) {
     for (int b = 0; b < (int)fn.b.size(); ++b) FoldBound(fn, b);
+    std::optional<Facts> known;
     for (int b = 0; b < (int)fn.b.size(); ++b) {
         if (fn.b[b].dead || fn.b[b].t.k != TK::Br) continue;
+        if (!known) known.emplace(fn);
         // an inner test of a tree is absorbed from its root, not tried on its own
         if (fn.b[b].pred.size() == 1) {
-            Tree T(fn); Op op; uint64_t c, bias;
+            Tree T(fn, *known); Op op; uint64_t c, bias;
             int p = fn.b[b].pred[0];
             if (T.TestOf(p, op, c, bias) && T.Absorbable(b) && T.TestOf(b, op, c, bias)) continue;
         }
-        TryRoot(fn, b);
+        if (TryRoot(fn, b, *known)) known.reset();
     }
     PruneUnreachable(fn);
 }

@@ -37,6 +37,7 @@ pub mod libsrc;
 pub mod link;
 pub mod misc;
 pub mod nav;
+pub mod nearby;
 pub mod open;
 pub mod palette;
 pub mod slot;

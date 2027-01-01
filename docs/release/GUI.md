@@ -45,6 +45,11 @@ matches the other side has.
 instruction and the C moves to its line, each only when the place is not on screen already. Every function keeps its
 place when you go away and come back, and Code, Assembly and Split open at the same place.
 
+**Assembly scrolls on past the function.** The functions before and after it follow in address order, each under a line
+with its name, as in Ghidra's listing. Bytes between two functions are one row that says whether they are padding. Click an
+instruction in another function and the C, the graph and the side panels go to that function, while the assembly stays
+where it is. **Back** returns. Selecting and copying work across functions; Ctrl+A and Ctrl+F stay within the current one.
+
 Use **Ctrl+F** to find text in the function you are reading, **Ctrl+Shift+F** for the function list, even when hidden. **Ctrl+K** or **Ctrl+P** opens global search.
 Start a query with `>` to show only commands. A function tab groups **Code**, **Assembly**, **Split**
 and **Graph** beside the representation selector. Use **Inputs** to review assumptions and **Options**

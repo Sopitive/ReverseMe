@@ -260,6 +260,8 @@ impl Core {
                 n.show_hints = o.show_hints;
                 n.code_view = o.code_view;
                 n.asm_view = o.asm_view;
+                // the new list begins with the function itself
+                if let Some(d) = o.disasm.ready() { n.asm_view.put(o.asm_view.row - d.d.own.start as f32); }
                 n.focus = o.focus;
                 n.drawn = o.drawn;
             }

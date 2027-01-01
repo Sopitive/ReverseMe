@@ -12,10 +12,10 @@ struct DomInfo {
     std::vector<int> idom;           // block -> immediate dominator (-1 entry / unreachable)
     std::vector<std::vector<int>> kids;
     std::vector<std::vector<int>> df;
+    std::vector<int> in, out;        // block -> its place in a walk of the dominator tree, and the last place below it (-1 = unreachable)
     bool dominates(int a, int b) const {
         if (a < 0 || b < 0) return false;
-        while (b >= 0) { if (a == b) return true; if (b == idom[b]) break; b = idom[b]; }
-        return false;
+        return a == b || (in[a] >= 0 && in[b] >= in[a] && in[b] <= out[a]);
     }
 };
 DomInfo ComputeDom(const Function& fn);

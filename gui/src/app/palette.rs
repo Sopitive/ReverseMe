@@ -27,7 +27,7 @@ impl Reader {
             let view = super::seldocs::AsmSel::new(st.disasm.ready()?, &l.md, st.bytes_on);
             (
                 "Assembly",
-                (0..view.line_count())
+                view.doc.d.own.clone()
                     .map(|i| view.line(i).into_owned())
                     .collect::<Vec<_>>()
                     .join("\n"),

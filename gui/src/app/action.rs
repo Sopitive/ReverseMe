@@ -10,6 +10,10 @@ pub enum Action {
     OpenBeside(u64),
     /// Any address: the containing function, or the hex view for data.
     GotoAddr(u64),
+    /// The disassembly of a function is scrolled near an end of its list: add its neighbours (true: those before it).
+    GrowAsm(u64, bool),
+    /// The caret went from one function (first) into a neighbour in the disassembly.
+    EnterFn(u64, u64),
     /// Open the function and switch the right-side panel to Calls: the low-friction
     /// "who calls this" path from a function/member list row (one action, not open-then-switch).
     ShowCallers(u64),
