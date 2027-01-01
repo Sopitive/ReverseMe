@@ -277,7 +277,7 @@ pub(super) fn recompile_fixture(dir: &std::path::Path, md: &crate::model::Module
 
 /// A real Run check on the sample module: start it, sample the progress while it runs (it must only grow), screenshot it
 /// mid-run and at the end, and check the results load. `compiler`: msvc | clang.
-pub fn recomp_run(out: &std::path::Path, module: &str, compiler: &str, python: &str, exe: &str, cancel_early: bool) -> i32 {
+pub fn recomp_run(out: &std::path::Path, module: &str, compiler: &str, exe: &str, cancel_early: bool) -> i32 {
     std::fs::create_dir_all(out).ok();
     let base = super::scratch_base();
     let mut s = Settings::default();
@@ -286,7 +286,6 @@ pub fn recomp_run(out: &std::path::Path, module: &str, compiler: &str, python: &
     s.reverseme_path = exe.to_string();
     s.recompile_build.compiler = if compiler == "msvc" { crate::settings::RecompCompiler::Msvc } else { crate::settings::RecompCompiler::Clang };
     s.recompile_build.out_root = out.join("results").to_string_lossy().into_owned();
-    if !python.is_empty() { s.recompile_build.python = python.to_string(); }
     let mut h = Harness::new(base.join("cfg-recomp"), s, (1400, 860));
     h.core.settings.theme = ThemeChoice::Dark;
     h.core.settings.recompile.clear();

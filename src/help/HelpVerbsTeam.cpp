@@ -45,11 +45,15 @@ void AddVerbsTeam(std::vector<VerbDoc>& v) {
         "reverseme live-server --self-test\n",
         "",
         "--self-test  check the protocol code and exit\n",
-        "The desktop debugger starts this itself; you rarely run it by hand. Requests and replies are JSON.\n",
+        "The desktop debugger starts this itself; you rarely run it by hand. Requests and replies are JSON.\n"
+        "Every step of the debugged thread is recorded: rec_back goes back (into, over, out, run, to, leave,\n"
+        "begin), rec_goto shows a moment, rec_start records on its own (until: return), rec_list lists the\n"
+        "steps, rec_origin says which instructions a register or memory got its value through, rec_entry what the\n"
+        "current function was called with.\n",
         "Replies and events on stdout, messages on stderr.\n",
         "reverseme live-server --self-test\n",
         "attach status",
-        "Linux"});
+        "Linux, Windows"});
     v.push_back({"team", "", "names",
         "share names, comments and number formats with your team through a self-hosted team-server",
         "reverseme team connect --server http://HOST:PORT --user NAME --token rmt_...\n"

@@ -63,6 +63,15 @@ pub struct DbgState {
     /// (slot, value, comment, the comment is a "return to")
     pub stack: Vec<(u64, u64, String, bool)>,
     pub dump_addr: u64,
+    /// Where the dump was put when the process was opened (0: nowhere yet); the first stop moves it to the stack.
+    dump_open: u64,
+    open_tried: Option<Instant>,
+    /// The dump as read: from where, how many bytes asked for (it grows as the view is scrolled).
+    dump_at: u64,
+    dump_len: u64,
+    /// The code list starts / ends where readable memory does.
+    insns_start: bool,
+    insns_end: bool,
     pub dump_text: String,
     pub dump: Vec<u8>,
     pub bps: Vec<BpRow>,
@@ -90,12 +99,20 @@ pub struct DbgState {
     /// Step line (Shift+F8): the line being stepped off, and how many steps so far.
     pub line_step: Option<(usize, u32)>,
     pub line_step_due: bool,
+    /// What was recorded of the thread's steps, and the moment shown (rec.rs).
+    pub rec: super::rec::RecState,
+    /// The parameters of the function being executed, with the values of this call (empty: not known here).
+    pub params: Vec<super::rec::Param>,
+    /// The function's variables that have a value at the moment shown; how many have none; whose they are.
+    pub locals: Vec<super::locals::Local>,
+    pub locals_away: usize,
+    pub locals_of: u64,
     last_poll: Option<Instant>,
     pub(crate) was_stopped: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
-pub enum Tab { Scanner, #[default] Cpu, Breakpoints, Patches, Notes, Memory, Modules, Symbols, Threads, Stack, Refs, Profile, Log }
+pub enum Tab { Scanner, #[default] Cpu, Breakpoints, Patches, Notes, Memory, Modules, Symbols, Threads, Stack, Refs, Profile, Log, Trace }
 
 /// x64dbg's Assemble dialog (Space): the text, a live preview of the bytes, fill-with-nops.
 #[derive(Clone, Default)]
@@ -152,6 +169,7 @@ impl Live {
         self.dbg.exception = super::exceptions::ExcInfo::from(&s["exception"]);
         self.dbg.tid = s["tid"].as_i64().unwrap_or(0);
         self.dbg.rip = hexv(&s["rip"]);
+        self.dbg.rec.read(&s["rec"]);
         self.dbg.threads = s["threads"].as_array().map(|a| a.iter().map(|t| (t["tid"].as_i64().unwrap_or(0), t["name"].as_str().unwrap_or("").to_string(), t["stopped"].as_bool().unwrap_or(false), hexv(&t["rip"]))).collect()).unwrap_or_default();
         self.dbg.suspended = s["threads"].as_array().map(|a| a.iter().filter(|t| t["suspended"].as_bool() == Some(true)).filter_map(|t| t["tid"].as_i64()).collect()).unwrap_or_default();
         if let Some(l) = self.dbg_call("dbg_log", json!({ "since": self.dbg.log_next })) {
@@ -185,17 +203,26 @@ impl Live {
         }
         self.dbg.notes.clear();
         for (_, v) in self.dbg.regs.clone() { let n = self.annotate(v); if !n.is_empty() { self.dbg.notes.insert(v, n); } }
-        if self.dbg.follow { let rip = self.dbg.rip; self.disasm_at(rip, 12); self.dbg.sel = Some(rip); }
+        self.read_params();
+        let exc = self.dbg.exception.clone().filter(|e| e.mode == "dispatcher" && e.addr != 0).map(|e| e.addr);
         // an exception shown from its saved registers (not where the thread is): the view goes to where it happened
-        if let Some(e) = self.dbg.exception.clone().filter(|e| e.mode == "dispatcher" && e.addr != 0) { self.disasm_at(e.addr, 12); self.dbg.sel = Some(e.addr); }
+        match exc.or(self.dbg.follow.then_some(self.dbg.rip)) {
+            Some(a) => {
+                let held = self.dbg.insns.iter().position(|i| i.addr == a).map(|k| k > 0 && k + 12 < self.dbg.insns.len()).unwrap_or(false);
+                // a step inside the code on screen moves the marker, not the view
+                if held { self.disasm_refresh(); self.x.disasm_show = Some(a); } else { self.disasm_at(a, 12); }
+                self.dbg.sel = Some(a);
+            }
+            None => self.disasm_refresh(),
+        }
         let rip = self.dbg.rip;
         self.ensure_dec(rip);
+        self.read_locals();
         if let Some(l) = self.dbg.dec.as_ref().and_then(|d| d.line_of(rip)) { self.dbg.c_scroll = Some(l); }
         if let Some((start, n)) = self.dbg.line_step {
             let now = self.dbg.dec.as_ref().filter(|d| d.contains(rip)).and_then(|d| d.line_of(rip));
             if now == Some(start) && n < 2000 { self.dbg.line_step_due = true; } else { self.dbg.line_step = None; }
         }
-        else { let top = self.dbg.insns.first().map(|i| i.addr).unwrap_or(self.dbg.rip); self.disasm_at(top, 0); }
         self.read_stack();
         // LastError / LastStatus from the thread's TEB (gs base): +0x68, +0x1250
         let teb = self.reg("gs_base");
@@ -206,7 +233,7 @@ impl Live {
             self.error = saved; r
         };
         if !self.x.watches.is_empty() { self.eval_watches(); }
-        if self.dbg.dump_addr == 0 { self.dbg.dump_addr = self.reg("rsp"); self.dbg.dump_text = format!("0x{:X}", self.dbg.dump_addr); }
+        if self.dbg.dump_addr == self.dbg.dump_open { self.dbg.dump_open = 0; self.dbg.dump_addr = self.reg("rsp"); self.dbg.dump_text = format!("0x{:X}", self.dbg.dump_addr); }
         self.read_dump();
         self.tab = Tab::Cpu;
     }
@@ -237,13 +264,12 @@ impl Live {
             "running" => { self.dbg.dec_pending = Some((addr, v["module"].as_str().unwrap_or("").to_string(), v["secs"].as_u64().unwrap_or(0))); }
             "done" => {
                 self.dbg.dec_pending = None;
-                let ib = hexv(&v["image_base"]);
-                match crate::model::linemap::parse(v["jsonl"].as_str().unwrap_or(""), ib) {
-                    Ok(lm) => {
-                        let d = DecPane { name: v["name"].as_str().unwrap_or("").into(), live_base: hexv(&v["live_base"]), image_base: ib, start: hexv(&v["live_base"]) + hexv(&v["rva"]), lm };
+                match parse_dec(&v) {
+                    Ok(d) => {
                         let focus = if d.contains(self.dbg.rip) && self.dbg.state == "stopped" { self.dbg.rip } else { self.dbg.sel.unwrap_or(addr) };
                         self.dbg.c_scroll = d.line_of(focus);
                         self.dbg.dec = Some(d); self.dbg.dec_fail = None;
+                        self.read_params(); self.read_locals();
                     }
                     Err(e) => self.dbg.dec_fail = Some((addr, e)),
                 }
@@ -287,30 +313,114 @@ impl Live {
     pub fn annotate_cached(&self, v: u64) -> String { self.dbg.notes.get(&v).cloned().unwrap_or_default() }
 
     /// A PE image's entry point, read from its headers in memory.
-    pub fn entry_of(&mut self, base: u64) -> Option<u64> {
+    pub fn entry_of(&mut self, base: u64) -> Option<u64> { self.pe_head(base).and_then(|h| (h.0 != 0).then_some(base + h.0)) }
+
+    /// A PE image's headers in memory: (the entry point's offset, is it a DLL).
+    fn pe_head(&mut self, base: u64) -> Option<(u64, bool)> {
         let v = self.call("read", json!({ "addr": format!("0x{base:X}"), "size": 0x200 }))?;
         let b = unhex(v["hex"].as_str().unwrap_or(""));
         if b.len() < 0x100 || &b[0..2] != b"MZ" { return None; }
         let lfa = u32::from_le_bytes(b[0x3C..0x40].try_into().ok()?) as usize;
         let ep = u32::from_le_bytes(b.get(lfa + 0x28..lfa + 0x2C)?.try_into().ok()?) as u64;
-        (ep != 0).then_some(base + ep)
+        let ch = u16::from_le_bytes(b.get(lfa + 0x16..lfa + 0x18)?.try_into().ok()?);
+        Some((ep, ch & 0x2000 != 0))
+    }
+
+    /// The program's own module: the one with the process's name, else the first .exe that is not Windows' own, else the
+    /// first image whose header says it is a program (Wine maps some programs without a file: they have no name here).
+    pub fn main_module(&mut self) -> Option<(String, u64)> {
+        let exe = |n: &str| n.to_lowercase().ends_with(".exe");
+        let named = self.modules.iter().find(|m| m.0.eq_ignore_ascii_case(&self.proc_name))
+            .or_else(|| self.modules.iter().find(|m| exe(&m.0) && !self.module_sys.contains(&m.0.to_lowercase())));
+        if let Some(m) = named { return Some((m.0.clone(), m.1)); }
+        for (n, b, _) in self.modules.clone() { if self.pe_head(b).map(|h| !h.1).unwrap_or(false) { return Some((n, b)); } }
+        None
+    }
+
+    /// Nothing is shown yet: go to the program's entry point (reading code needs no debugger, and no stop). While the
+    /// program is still being loaded this tries again twice a second.
+    fn open_at_entry(&mut self) {
+        if self.pid.is_none() || !self.dbg.insns.is_empty() || self.dbg.state == "stopped" { return; }
+        if self.dbg.open_tried.map(|t| t.elapsed() < Duration::from_millis(500)).unwrap_or(false) { return; }
+        let again = self.dbg.open_tried.replace(Instant::now()).is_some();
+        let saved = std::mem::take(&mut self.error);
+        if again || self.modules.is_empty() { self.refresh_modules(); }
+        if let Some((_, base)) = self.main_module() {
+            if let Some(e) = self.entry_of(base) {
+                self.disasm_at(e, 0);
+                self.dbg.sel = Some(e);
+                if self.dbg.dump_addr == 0 {
+                    self.dbg.dump_addr = base; self.dbg.dump_text = format!("0x{base:X}"); self.dbg.dump_open = base;
+                    self.read_dump();
+                }
+            }
+        }
+        self.error = saved;
     }
 
     pub fn reg(&self, n: &str) -> u64 { self.dbg.regs.iter().find(|r| r.0 == n).map(|r| r.1).unwrap_or(0) }
 
+    /// Show the code at an address (`before`: instructions to show above it). More is read as the view is scrolled.
     pub fn disasm_at(&mut self, addr: u64, before: u64) {
-        if let Some(d) = self.dbg_call("disasm", json!({ "addr": format!("0x{addr:X}"), "count": 80, "before": before })) {
-            self.dbg.insns = d["insns"].as_array().map(|a| a.iter().map(|x| Insn {
-                addr: hexv(&x["addr"]), bytes: x["bytes"].as_str().unwrap_or("").into(), mnem: x["mnem"].as_str().unwrap_or("").into(), ops: x["ops"].as_str().unwrap_or("").into(),
-                size: x["size"].as_u64().unwrap_or(1), target: hexv(&x["target"]), kind: x["kind"].as_str().unwrap_or("").into(),
-                label: x["label"].as_str().unwrap_or("").into(), comment: x["comment"].as_str().unwrap_or("").into(),
-                bookmark: x["bookmark"].as_bool().unwrap_or(false), tname: x["tname"].as_str().unwrap_or("").into() }).collect()).unwrap_or_default();
+        if let Some(v) = self.read_insns(addr, 80 + before, before) {
+            self.dbg.insns = v;
+            self.dbg.insns_start = false; self.dbg.insns_end = false;
+            self.x.disasm_scroll = Some(addr);
         }
+    }
+
+    fn read_insns(&mut self, addr: u64, count: u64, before: u64) -> Option<Vec<Insn>> {
+        let d = self.dbg_call("disasm", json!({ "addr": format!("0x{addr:X}"), "count": count, "before": before }))?;
+        Some(d["insns"].as_array().map(|a| a.iter().map(|x| Insn {
+            addr: hexv(&x["addr"]), bytes: x["bytes"].as_str().unwrap_or("").into(), mnem: x["mnem"].as_str().unwrap_or("").into(), ops: x["ops"].as_str().unwrap_or("").into(),
+            size: x["size"].as_u64().unwrap_or(1), target: hexv(&x["target"]), kind: x["kind"].as_str().unwrap_or("").into(),
+            label: x["label"].as_str().unwrap_or("").into(), comment: x["comment"].as_str().unwrap_or("").into(),
+            bookmark: x["bookmark"].as_bool().unwrap_or(false), tname: x["tname"].as_str().unwrap_or("").into() }).collect()).unwrap_or_default())
+    }
+
+    /// Read the shown code again (its bytes, names or comments changed); the view stays where it is.
+    pub fn disasm_refresh(&mut self) {
+        let Some(top) = self.dbg.insns.first().map(|i| i.addr) else { return };
+        let n = self.dbg.insns.len().max(80) as u64;
+        if let Some(v) = self.read_insns(top, n, 0) { self.dbg.insns = v; self.dbg.insns_end = false; }
+    }
+
+    /// The view was scrolled to an end of the code it holds: read on from there. Returns how many rows appeared above the
+    /// first one shown before (negative: rows far above were dropped), for the scroll position.
+    pub fn disasm_more(&mut self, down: bool) -> i64 {
+        const STEP: u64 = 150;
+        const KEEP: usize = 1200;
+        let saved = std::mem::take(&mut self.error);
+        let mut moved = 0i64;
+        if down && !self.dbg.insns_end {
+            if let Some(at) = self.dbg.insns.last().map(|i| i.addr + i.size) {
+                let v = self.read_insns(at, STEP, 0).unwrap_or_default();
+                self.dbg.insns_end = v.is_empty();
+                self.dbg.insns.extend(v);
+                let over = self.dbg.insns.len().saturating_sub(KEEP);
+                if over > 0 { self.dbg.insns.drain(..over); self.dbg.insns_start = false; moved = -(over as i64); }
+            }
+        } else if !down && !self.dbg.insns_start {
+            if let Some(first) = self.dbg.insns.first().map(|i| i.addr) {
+                let mut v = self.read_insns(first, STEP, STEP).unwrap_or_default();
+                v.retain(|i| i.addr < first);
+                if v.last().map(|i| i.addr + i.size == first).unwrap_or(false) {
+                    moved = v.len() as i64;
+                    v.append(&mut self.dbg.insns);
+                    if v.len() > KEEP { v.truncate(KEEP); self.dbg.insns_end = false; }
+                    self.dbg.insns = v;
+                }
+                self.dbg.insns_start = moved == 0;
+            }
+        }
+        self.error = saved;
+        moved
     }
 
     fn read_stack(&mut self) {
         let rsp = self.reg("rsp");
         let Some(v) = self.call("read", json!({ "addr": format!("0x{rsp:X}"), "size": 8 * 40 })) else { return };
+        self.dbg.rec.unsure = v["unsure"].as_u64().unwrap_or(0) > 0;
         let b = unhex(v["hex"].as_str().unwrap_or(""));
         self.dbg.stack = b.chunks(8).enumerate().filter(|(_, c)| c.len() == 8).map(|(i, c)| {
             let q = u64::from_le_bytes(c.try_into().unwrap());
@@ -351,7 +461,32 @@ impl Live {
 
     pub fn read_dump(&mut self) {
         let a = self.dbg.dump_addr;
-        if let Some(v) = self.call("read", json!({ "addr": format!("0x{a:X}"), "size": 256 })) { self.dbg.dump = unhex(v["hex"].as_str().unwrap_or("")); }
+        if self.dbg.dump_at != a || self.dbg.dump_len == 0 { self.dbg.dump_at = a; self.dbg.dump_len = 256; self.x.dump_offset = Some(0.0); }
+        if let Some(v) = self.call("read", json!({ "addr": format!("0x{a:X}"), "size": self.dbg.dump_len })) { self.dbg.rec.unsure |= v["unsure"].as_u64().unwrap_or(0) > 0; self.dbg.dump = unhex(v["hex"].as_str().unwrap_or("")); }
+    }
+
+    /// The dump was scrolled to its end (or above its start): show 256 bytes more there. Returns the rows added above.
+    pub fn dump_more(&mut self, down: bool) -> i64 {
+        const STEP: u64 = 256;
+        const KEEP: u64 = 0x4000;
+        let (a, n) = (self.dbg.dump_addr, self.dbg.dump_len);
+        let mut moved = 0;
+        if down {
+            if (self.dbg.dump.len() as u64) < n { return 0; }   // the readable memory ends here
+            self.dbg.dump_len += STEP;
+            if self.dbg.dump_len > KEEP { self.dbg.dump_len -= STEP; self.dbg.dump_addr += STEP; moved = -(STEP as i64 / 16); }
+        } else {
+            let saved = std::mem::take(&mut self.error);
+            let ok = a >= STEP && self.call("read", json!({ "addr": format!("0x{:X}", a - STEP), "size": STEP })).map(|v| unhex(v["hex"].as_str().unwrap_or("")).len() as u64 == STEP).unwrap_or(false);
+            self.error = saved;
+            if !ok { return 0; }
+            self.dbg.dump_addr -= STEP;
+            self.dbg.dump_len = (n + STEP).min(KEEP);
+            moved = STEP as i64 / 16;
+        }
+        self.dbg.dump_at = self.dbg.dump_addr;
+        self.read_dump();
+        moved
     }
 
     /// Read the registers (and the panes) again now, e.g. after a register was changed.
@@ -404,8 +539,7 @@ impl Live {
             Some(v) => {
                 self.dbg.asm = None;
                 self.toast(format!("Patched {} byte(s){}; Patches tab undoes it", v["patch"]["size"], if v["nops"].as_u64().unwrap_or(0) > 0 { format!(" ({} nop)", v["nops"]) } else { String::new() }));
-                let top = self.dbg.insns.first().map(|i| i.addr).unwrap_or(d.addr);
-                self.disasm_at(top, 0);
+                if self.dbg.insns.is_empty() { self.disasm_at(d.addr, 0); } else { self.disasm_refresh(); }
                 self.load_patches();
                 // the next instruction, like x64dbg (keep assembling down the function)
                 let next = self.dbg.insns.iter().find(|i| i.addr >= d.addr + v["patch"]["size"].as_u64().unwrap_or(0)).map(|i| i.addr);
@@ -461,6 +595,13 @@ impl Live {
     }
 }
 
+/// The engine's answer to a decompile, as the C pane keeps it.
+pub fn parse_dec(v: &Value) -> Result<DecPane, String> {
+    let ib = hexv(&v["image_base"]);
+    let lm = crate::model::linemap::parse(v["jsonl"].as_str().unwrap_or(""), ib)?;
+    Ok(DecPane { name: v["name"].as_str().unwrap_or("").into(), live_base: hexv(&v["live_base"]), image_base: ib, start: hexv(&v["live_base"]) + hexv(&v["rva"]), lm })
+}
+
 fn parse_bps(v: &Value) -> Vec<BpRow> {
     v.as_array().map(|a| a.iter().map(|b| BpRow {
         id: b["id"].as_i64().unwrap_or(0), kind: b["kind"].as_str().unwrap_or("").into(), addr: hexv(&b["addr"]), expr: b["expr"].as_str().unwrap_or("").into(),
@@ -474,19 +615,15 @@ pub fn unhex(h: &str) -> Vec<u8> { (0..h.len() / 2).filter_map(|i| u8::from_str_
 // ---- drawing ---------------------------------------------------------------------------------------------------------
 
 pub fn cpu_tab(ui: &mut egui::Ui, l: &mut Live) {
-    if !l.dbg.attached && l.dbg.insns.is_empty() {
-        // no debugger needed to read code: start at the program's entry point
-        let start = l.modules.iter().find(|m| m.0.eq_ignore_ascii_case(&l.proc_name)).map(|m| m.1);
-        if let Some(b) = start { if let Some(e) = l.entry_of(b) { l.disasm_at(e, 0); l.dbg.sel = Some(e); } }
-    }
-    if !l.dbg.attached { if let Some(a) = l.dbg.sel { l.ensure_dec(a); } }
+    l.open_at_entry();
+    if l.dbg.state != "stopped" { if let Some(a) = l.dbg.sel { l.ensure_dec(a); } }
     // x64dbg's CPU tab: disassembly | registers (arguments below) over dump | stack; the info box under the disassembly
     egui::TopBottomPanel::bottom("cpu-bottom").resizable(true).default_height(250.0).frame(egui::Frame::NONE).show_inside(ui, |ui| {
         egui::SidePanel::right("cpu-stack").resizable(true).default_width(470.0).frame(egui::Frame::NONE).show_inside(ui, |ui| { ui.set_clip_rect(ui.max_rect()); super::x64::stack_pane(ui, l) });
         egui::CentralPanel::default().frame(egui::Frame::NONE).show_inside(ui, |ui| { ui.set_clip_rect(ui.max_rect()); super::x64::dump_pane(ui, l) });
     });
     egui::SidePanel::right("cpu-regs").resizable(true).default_width(360.0).frame(egui::Frame::NONE).show_inside(ui, |ui| {
-        egui::TopBottomPanel::bottom("cpu-args").resizable(true).default_height(120.0).frame(egui::Frame::NONE).show_inside(ui, |ui| { ui.set_clip_rect(ui.max_rect()); super::x64::args_pane(ui, l) });
+        egui::TopBottomPanel::bottom("cpu-args").resizable(true).default_height(170.0).frame(egui::Frame::NONE).show_inside(ui, |ui| { ui.set_clip_rect(ui.max_rect()); super::x64::args_pane(ui, l) });
         egui::CentralPanel::default().frame(egui::Frame::NONE).show_inside(ui, |ui| { ui.set_clip_rect(ui.max_rect()); super::x64::regs_pane(ui, l) });
     });
     if !l.dbg.hide_c {
@@ -617,6 +754,14 @@ fn c_pane(ui: &mut egui::Ui, l: &mut Live) {
                     k = e;
                 }
             }
+            // the variable under the pointer, with its value now
+            let resp = match resp.hover_pos().filter(|_| stopped && !l.dbg.locals.is_empty()).and_then(|pp| {
+                let (xind, start, len) = *rows.get(((pp.y - rect.top()) / rh) as usize)?;
+                let k = (((pp.x - x0) / cw).floor() as i64) - xind as i64;
+                if k < 0 || k as usize >= len { return None; }
+                let (long, word) = super::locals::name_at(&chars, start + k as usize)?;
+                l.dbg.locals.iter().find(|v| v.name == long).or_else(|| l.dbg.locals.iter().find(|v| v.name == word)).map(super::locals::tip)
+            }) { Some(t) => resp.on_hover_text_at_pointer(t), None => resp };
             if resp.clicked() {
                 if resp.interact_pointer_pos().map(|pp| pp.x < rect.left() + 26.0 && pp.y < rect.top() + rh).unwrap_or(false) { click_gutter = Some(i); } else { click_line = Some(i); }
             }
@@ -625,6 +770,7 @@ fn c_pane(ui: &mut egui::Ui, l: &mut Live) {
                     if ui.button("Toggle breakpoint on this line").clicked() { ctx_act = Some((i, "toggle")); ui.close_menu(); }
                     if ui.button("Breakpoint on this line...").clicked() { ctx_act = Some((i, "form")); ui.close_menu(); }
                     if stopped && ui.button("Run to this line").clicked() { ctx_act = Some((i, "run")); ui.close_menu(); }
+                    if stopped && l.dbg.rec.pos > 0 && ui.button("Run back to this line").clicked() { ctx_act = Some((i, "back")); ui.close_menu(); }
                     if ui.button("Show in the disassembly").clicked() { ctx_act = Some((i, "show")); ui.close_menu(); }
                 }
                 if ui.button("Copy line").clicked() { ui.ctx().copy_text(ml.text.trim().to_string()); ui.close_menu(); }
@@ -640,6 +786,7 @@ fn c_pane(ui: &mut egui::Ui, l: &mut Live) {
                 "toggle" => l.toggle_line_bp(i),
                 "form" => l.dbg.form = Some(BpForm::new(format!("0x{a:X}"), "sw")),
                 "run" => { l.dbg.sel = Some(a); l.run_ctl("to"); }
+                "back" => { l.dbg.sel = Some(a); l.rec_back("to"); }
                 _ => { l.dbg.sel = Some(a); l.dbg.follow = false; l.disasm_at(a, 8); }
             }
         }
@@ -699,7 +846,7 @@ pub fn patches_tab(ui: &mut egui::Ui, l: &mut Live) {
     ui.horizontal(|ui| {
         if ui.add_enabled(!l.dbg.patches.is_empty(), egui::Button::new("Undo all")).clicked() {
             if l.call("patch_undo_all", json!({})).is_some() { l.toast("Every patch undone"); }
-            l.load_patches(); let top = l.dbg.insns.first().map(|i| i.addr); if let Some(t) = top { l.disasm_at(t, 0); }
+            l.load_patches(); l.disasm_refresh();
         }
         if ui.add_enabled(!l.dbg.patches.is_empty(), egui::Button::new("Save patched file...")).on_hover_text("A copy of a module's file with the patches inside it applied (the running program is not touched)").clicked() {
             let module = l.dbg.patches.first().map(|pt| l.pretty_addr(&format!("0x{:X}", pt.addr))).and_then(|s| s.split('+').next().map(String::from)).unwrap_or_default();
@@ -732,7 +879,7 @@ pub fn patches_tab(ui: &mut egui::Ui, l: &mut Live) {
     if let Some(id) = undo {
         let saved = std::mem::take(&mut l.error);
         if l.call("patch_undo", json!({ "patch": id })).is_none() { let e = std::mem::take(&mut l.error); l.error = e; } else { l.error = saved; }
-        l.load_patches(); let top = l.dbg.insns.first().map(|i| i.addr); if let Some(t) = top { l.disasm_at(t, 0); }
+        l.load_patches(); l.disasm_refresh();
     }
     if let Some(a) = go { l.dbg.follow = false; l.disasm_at(a, 8); l.dbg.sel = Some(a); l.tab = Tab::Cpu; }
 }

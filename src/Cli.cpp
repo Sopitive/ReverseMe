@@ -340,7 +340,7 @@ static void NoteResolvedDll(const std::string& fullPath) {
 
 static bool FindModulePathPe(const std::string& moduleName, std::string& outPath, uint64_t& outBase);
 // Xbox 360 modules: `<name>.xex` (or a bare/.dll name with no PE of that name) resolves to the cached extracted PE (src/xex).
-// `--dll <path>` of a whole-binary verb (decompile-all, emit, bytecmp, behavecmp, recomp1, ptrfeat, rebuild): the module is this file
+// `--dll <path>` of a whole-binary verb (decompile-all, emit, bytecmp, behavecmp, recomp1, autofix, ptrfeat, rebuild): the module is this file
 static std::string g_wholeDll;
 static bool FindModulePath(const std::string& moduleName, std::string& outPath, uint64_t& outBase) {
     if (!g_wholeDll.empty()) { if (!ReadPeImageBase(g_wholeDll, outBase)) return false; outPath = g_wholeDll; NoteResolvedDll(outPath); return true; }
@@ -3004,6 +3004,8 @@ static std::vector<CorpusEntry> ReadCorpus(const std::string& path) {
 }
 } // namespace cmpdrv
 
+#include "autofix/Autofix.h"
+#include "crash/CrashReport.h"
 #include "emit/EmitAll.h"
 namespace types { class Db; }
 namespace typescli { inline bool g_skipUserTypes = false;   // --no-user-types with --types: LoadDb attaches no user store
@@ -3646,12 +3648,13 @@ static int RunFuncDc(int argc, char** argv) {
     // nothing until the process restarted. Back to the defaults first, then this call's flags.
     dcbridge::SetShowCookie(false); dcbridge::SetNameLocals(true); dcbridge::SetCompilable(false); dcbridge::SetTypes(nullptr);
     dc::SetCollapseInlines(getenv("REVERSEME_DC_COLLAPSE_INLINES") != nullptr);
-    bool optCookie = false, optCollapse = false, optNoLocals = false;
+    bool optCookie = false, optCollapse = false, optNoLocals = false, checkVars = false;
     for (int i = 2; i < argc; ++i) {
         std::string a = argv[i];
         if (a == "--engine") { ++i; continue; }
         if (a.rfind("--engine=", 0) == 0) continue;
         if (a == "--check") { check = 1; continue; }
+        if (a == "--vars") { check = 1; checkVars = true; continue; }
         if (a == "--seeds" && i + 1 < argc) { seeds = atoi(argv[++i]); continue; }
         if (a == "--check-verbose") { check = 1; checkVerbose = true; continue; }
         if (a == "--ir") ir = true;
@@ -3756,7 +3759,7 @@ static int RunFuncDc(int argc, char** argv) {
             std::cout << rep << "\n"; if (!ok) rc = 6; continue;
         }
         if (check) {
-            std::string rep; int v = dcbridge::SemCheck(pe, rva, seeds, checkVerbose, rep);
+            std::string rep; int v = dcbridge::SemCheck(pe, rva, seeds, checkVerbose, rep, checkVars);
             std::cout << rep << "\n" << std::flush; if (v == 1) rc = 7; else if (v < 0 && rc == 0) rc = 3; continue;
         }
         if (symsum) {
@@ -8936,6 +8939,7 @@ static int RunBuildDiff(int argc, char** argv) {
 #include "SigsVerb.h"   // `sigs`: library function signatures (docs/SIGS.md)
 #include "GoVerb.h"     // `go`: Go binaries -- names from the runtime's pclntab, types, interface tables (docs/release/GO.md)
 #include "RustVerb.h"   // `rust`: Rust binaries -- compiler, crates, panic locations (docs/release/RUST.md)
+#include "Il2cppVerb.h"  // `il2cpp`: Unity games -- C# classes, methods, texts from global-metadata.dat (docs/release/IL2CPP.md)
 #include "EmulateVerb.h"   // `emulate`: run one function's original bytes under Unicorn (dc/Sem.h)
 #include "SweepVerb.h"     // `probe`: automatic input exploration and fault discovery (dc/Sweep.h, docs/PROBE.md)
 #include "CommentsVerb.h"  // `comment` / `comments`: comments on any address
@@ -9485,6 +9489,7 @@ static int RunCliImpl(int argc, char** argv) {
     if (cmd == "classifier") return clfverb::Run(argc, argv);
     if (cmd == "go" && argc >= 3) return goverb::Run(argc, argv);
     if (cmd == "rust" && argc >= 3) return rustverb::Run(argc, argv);
+    if (cmd == "il2cpp" && argc >= 3) return il2cppverb::Run(argc, argv);
     if (cmd == "live-server") { liveserver::SetDecompiler(LiveDecompile); liveserver::SetStore(LiveStoreLoad, LiveStoreSet); liveserver::SetSessions(LiveSessionLoad, LiveSessionSave); return liveserver::Run(argc, argv); }
     if ((cmd == "emulate" || cmd == "emu") && argc >= 3) return emuverb::Run(argc, argv);
     if ((cmd == "probe" || cmd == "sweep" || cmd == "explore") && argc >= 3) return probeverb::Run(argc, argv);
@@ -9579,6 +9584,7 @@ static int RunCliImpl(int argc, char** argv) {
     if ((cmd == "index" || cmd == "reindex") && argc >= 3) return RunIndex(argc, argv);
     // dbghelp-backed on Windows, MiniDump.h (portable MDMP parser) elsewhere.
     if (cmd == "crash" || cmd == "analyze") return RunCrash(argc, argv);
+    if (cmd == "crashreport") return crashreport::Run(argc, argv);   // the same in plain words, as JSON (src/crash/CrashReport.cpp)
     if (cmd == "dumpread") return RunDumpRead(argc, argv);
     if (cmd == "symbolize") return symverb::RunSymbolize(argc, argv);
     if (cmd == "symstore") return symverb::RunSymStore(argc, argv);
@@ -9663,7 +9669,7 @@ static int RunCliImpl(int argc, char** argv) {
     // Bare `func`/`decomp` with no target -> print the native-decompile usage, not a session error.
     if (cmd == "compare") return RunCompare(argc, argv);
     static std::vector<char*> wholeArgs;
-    for (const char* w : { "decompile-all", "decompall", "emit", "bytecmp", "behavecmp", "recomp1", "ptrfeat", "rebuild" }) {
+    for (const char* w : { "decompile-all", "decompall", "emit", "bytecmp", "behavecmp", "recomp1", "autofix", "ptrfeat", "rebuild" }) {
         if (cmd != w) continue;
         for (int i = 0; i < argc; ++i) {
             if (i > 2 && std::string(argv[i]) == "--dll" && i + 1 < argc) g_wholeDll = argv[++i];
@@ -9728,6 +9734,10 @@ static int RunCliImpl(int argc, char** argv) {
         std::vector<std::pair<uint32_t, uint32_t>> fns;
         if (NativeAnalyze::Analyze(path, rep, e)) for (auto& f : rep.functions) fns.push_back({ (uint32_t)f.beginRva, (uint32_t)f.endRva });
         return emitall::RunRecomp1Verb(WideToUtf8(path), module, fns, argc, argv);
+    }
+    if (cmd == "autofix") {   // change a function's C until it compiles to the original's bytes (src/autofix/)
+        if (argc < 4) { std::cerr << "usage: reverseme autofix <module> <emit dir> [<va>...] [--rows rows.json] [--quick | --review] [--jobs N]\n"; return rmhelp::UsageHint("autofix"); }
+        return autofix::Run(hybridverb::SelfExePath(), ResolveModuleName(TrimCopy(argv[2])), g_wholeDll, argc, argv);
     }
     if (cmd == "ptrfeat") {   // data-section pointer candidates + features + labels (src/emit/PtrFeat.cpp)
         if (argc < 3) { std::cerr << "usage: reverseme ptrfeat <module> [--out F.tsv] [--rebase B]\n"; return rmhelp::UsageHint("ptrfeat"); }

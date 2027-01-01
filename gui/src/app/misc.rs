@@ -44,6 +44,7 @@ impl Core {
             ImportSource::Ida => format!("import {} --from ida {}{}", module, path, if idalib { " --idalib" } else { "" }),
             ImportSource::Ghidra => format!("import {} --from ghidra {} {}", module, path, program),
             ImportSource::Pdb => format!("import {} --from pdb {}", module, path),
+            ImportSource::Unity => format!("import {} --from il2cpp {}", module, path),
             ImportSource::Map => format!("names import-map {} {}{}", module, path, if dry { "" } else { " --apply" }),
         };
         self.log.push(format!("{}{}", verb_desc, if dry && source != ImportSource::Map { "  (dry run)" } else if dry { "  (preview)" } else { "" }));
@@ -53,7 +54,7 @@ impl Core {
             let mut args: Vec<String> = match source {
                 ImportSource::Map => vec!["names".into(), "import-map".into(), m2.clone(), path.clone()],
                 _ => vec!["import".into(), m2.clone(), "--from".into(),
-                          match source { ImportSource::Ghidra => "ghidra".into(), ImportSource::Pdb => "pdb".into(), _ => "ida".into() }, path.clone()],
+                          match source { ImportSource::Ghidra => "ghidra".into(), ImportSource::Pdb => "pdb".into(), ImportSource::Unity => "il2cpp".into(), _ => "ida".into() }, path.clone()],
             };
             match source {
                 ImportSource::Ghidra => args.push(program.clone()),

@@ -99,6 +99,7 @@ std::string Debugger::detach() {
     return post([this] {
         if (!pid_) return std::string("\"ok\":true");
         if (state_ == State::Running) stopAll(0);
+        recordReset();
         rewindQueued();
         {
             std::lock_guard<std::mutex> g(bpMu_);
@@ -239,7 +240,7 @@ void Debugger::requeue(int tid) {
 // Continue every thread: a thread sitting on one of our int3s steps past it first (everyone else still stopped, so no
 // thread can run through the address while the byte is out), a thread at a hardware execute breakpoint gets RF.
 void Debugger::resumeAll() {
-    exc_.valid = false;
+    exc_.valid = false; ran_ = Ran::Free;
     for (auto& [t, x] : th_) if (x.stopped && !suspended_.count(t)) requeue(t);
     for (auto& [t, x] : th_) if (x.stopped && x.pending < 0 && !suspended_.count(t)) stepOverBpAt(t);
     state_ = State::Running;
@@ -466,6 +467,7 @@ void Debugger::onLoader(int tid, int role) {
 std::string Debugger::skipException() {
     return post([this]() -> std::string {
         if (state_ != State::Stopped || !exc_.valid) return Fail("not stopped on an exception");
+        if (inPast()) return Fail("a recorded moment is shown: go back to now first");
         if (!exc_.hardware) return Fail("only a fault can be skipped (this one was raised by the program: continue to let it handle it)");
         int tid = exc_.tid;
         user_regs_struct u{}; if (!getRegs(tid, u)) return Fail("cannot read the registers");

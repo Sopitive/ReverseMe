@@ -1,6 +1,9 @@
 // dc/Sem.cpp — semantic check driver: analyse once, run the machine and dc's IR
 // on each seed, and compare what they did (see Sem.h for the model).
 #include "dc/Sem.h"
+#include "dc/EmitC.h"
+#include "dc/LineMap.h"
+#include "dc/VarLoc.h"
 #include "dc/Struct.h"
 #include "dc/Passes.h"
 #include "dc/RetUse.h"
@@ -96,7 +99,8 @@ bool SemCheck(Decompiler& d, uint32_t rva, const SemOptions& o, SemResult& res, 
         std::string why;
         if (!SemEmuAvailable(why)) { err = why; return; }
         Function fn;
-        if (!d.analyze(rva, fn, err, d.maxDepth, true)) return;
+        LineMap lm;
+        if (!d.analyze(rva, fn, err, d.maxDepth, true, nullptr, nullptr, o.checkVars ? &lm : nullptr)) return;
         // A closed-world rewrite (class family, constructor summary, caller-agreed vtable, global singleton, constant cell) is correct
         // only in a world that obeys its assumption; the gate's seeded memory does not (the machine side reads a random vtable).
         // Comparing would report a false MISMATCH, so the function is not checkable at that level (the default level checks).
@@ -117,6 +121,20 @@ bool SemCheck(Decompiler& d, uint32_t rva, const SemOptions& o, SemResult& res, 
         std::vector<char> gotoT;
         Node root = Structure(irs, gotoT);
         if (!getenv("REVERSEME_DC_NOREFINE")) RefineAst(irs, root, gotoT);
+        SemVars vars; Function irv;
+        if (o.checkVars && lm.track) {   // as the C is printed: the readable form's own folding, then the names
+            irv = ir; FoldZeroWebs(irv);
+            CPrinter P(d, irv); P.analyzeVars();
+            for (auto& [w, wi] : P.webs) wi.used = true;
+            for (auto& sv : P.stackVars) sv.used = false;
+            ResolveVars(*lm.track, irv, P, lm);
+            for (size_t i = 0; i < lm.vars.size(); ++i) {
+                const LineVar& v = lm.vars[i]; if (v.mem) continue;
+                vars.varOf[v.web] = (int)i; ++res.varNames;
+                std::map<uint64_t, int64_t>::iterator it;
+                for (auto& a : v.at) for (it = fn.spAt.lower_bound(a.lo); it != fn.spAt.end() && it->first < a.hi; ++it) { vars.at[it->first].push_back({ (int)i, a.kind, a.n, a.low ? a.low : v.size }); ++res.varPlaces; }
+            }
+        }
         std::map<std::string, int> reasons;
         // draw seeds until o.seeds of them are comparable (at most 4x as many attempts)
         for (int s = 0; s < 4 * o.seeds && res.compared < o.seeds; ++s) {
@@ -139,6 +157,34 @@ bool SemCheck(Decompiler& d, uint32_t rva, const SemOptions& o, SemResult& res, 
                 continue;
             }
             res.compared++;
+            if (o.checkVars && lm.track && !vars.at.empty()) {
+                vars.seen.clear(); vars.given.clear(); vars.undef.clear();
+                SemOptions ov = o; ov.vars = &vars; SemRun mv, cv;
+                SemEmuRun(d, fn, W, ov, mv);
+                SemInterpRun(d, irv, W, ov, cv);
+                // the values seen in a variable's places have to be its assigned values, in the order they were assigned
+                std::map<int, size_t> pos;
+                for (auto& x : vars.seen) {
+                    if (vars.undef.count(x.var)) continue;
+                    const LineVar& v = lm.vars[x.var];
+                    const uint64_t mk = x.size >= 8 ? ~0ull : (1ull << (8 * x.size)) - 1;
+                    auto& g = vars.given[x.var]; size_t& p = pos[x.var];
+                    auto zero = [&](uint64_t b) { return v.fl && x.size <= 8 && !(b & mk & ~(1ull << (8 * x.size - 1))); };   // (0 and -0 are one number)
+                    auto same = [&](size_t k) { return (((g[k].first ^ x.lo) & mk) == 0 && (x.size <= 8 || g[k].second == x.hi)) || (zero(g[k].first) && zero(x.lo)); };
+                    size_t k = p; while (k < g.size() && !same(k)) ++k;
+                    ++res.varReads;
+                    if (k < g.size()) { p = k; continue; }
+                    ++res.varWrong;
+                    if (res.varWrong <= 6 || o.verbose) {
+                        bool earlier = false; for (size_t j = 0; j < p && j < g.size(); ++j) if (same(j)) earlier = true;
+                        char bb[200]; snprintf(bb, sizeof bb, "seed %d: variable %s at 0x%llX: its place (%c%lld, %u byte(s)) holds %llX, %s", s, v.name.c_str(), (unsigned long long)x.ip, x.kind, (long long)x.n, x.size, (unsigned long long)(x.lo & mk),
+                                               earlier ? "a value it had before" : "never its value");
+                        std::string line = bb; line += "; given:";
+                        for (size_t j = p > 2 ? p - 2 : 0, n = 0; j < g.size() && n < 6; ++j, ++n) { snprintf(bb, sizeof bb, " %llX", (unsigned long long)(g[j].first & mk)); line += bb; }
+                        res.details.push_back(line);
+                    }
+                }
+            }
             auto diffs = Diff(ir, W, m, c);
             if (diffs.empty() && !getenv("REVERSEME_SEM_NOAST")) {
                 SemRun a;

@@ -1,10 +1,10 @@
-//! Driving `tools/edit_model/autovar.py` from the recompile tab: take a function that recompiled to DIFFERENT code
-//! (not byte-exact) and search C variants that make it match, so a person can fix it up without hand-trying every type.
+//! Auto-fix on the recompile tab: `reverseme autofix` takes a function that recompiled to DIFFERENT code and searches edits of
+//! its C that make it match, so nobody has to try every type by hand.
 //!
-//! autovar is the model-free variant search (ret/local/callee/cast/rule families). It writes, per function, `<out>/<VA>.c`
-//! (the best C it found) and `<out>/<VA>.json` ({start,best} verdict + edit count). We run it, stream its progress, and
-//! read those results back. Every result that is byte-exact, or closer and checked to behave the same, is put into the
-//! source as it arrives (kept in edits/) and recorded in rows.json, so the numbers on screen move while the search runs.
+//! It writes, per function, `<out>/<VA>.c` (the best C it found) and `<out>/<VA>.json` ({start,best} verdict + edit count). We
+//! run it, stream its progress, and read those results back. Every result that is byte-exact, or closer and checked to behave
+//! the same, is put into the source as it arrives (kept in edits/) and recorded in rows.json, so the numbers on screen move
+//! while the search runs.
 use crate::rm::{Cancel, Env};
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader};
@@ -102,10 +102,10 @@ impl FixResult {
     /// A one-line summary of the outcome.
     pub fn summary(&self) -> String {
         if !self.error.is_empty() {
-            return format!("autovar error: {}", self.error);
+            return format!("auto-fix error: {}", self.error);
         }
         if self.start_verdict == "compile-error" {
-            return "the current C does not compile, so autovar has nothing to vary (fix the compile error first)".into();
+            return "the current C does not compile, so auto-fix has nothing to vary (fix the compile error first)".into();
         }
         if self.start_verdict == "exact" || self.start_verdict == "exact_reloc" {
             return "already byte-exact: nothing to fix".into();
@@ -198,27 +198,6 @@ impl Applier {
     }
 }
 
-/// The shipped tools: `python` (the bundled venv if present, else system) and the autovar script. None if not found.
-pub fn tooling(tools: &Path) -> Option<(PathBuf, PathBuf)> {
-    let script = tools.join("edit_model").join("autovar.py");
-    if !script.is_file() {
-        return None;
-    }
-    Some((python(tools)?, script))
-}
-
-/// The Python the shipped tools run with: the bundled one if present, else the system's.
-pub fn python(tools: &Path) -> Option<PathBuf> {
-    [
-        tools.join(".uvenv").join("bin").join("python"),
-        tools.join(".uvenv").join("bin").join("python3"),
-    ]
-    .into_iter()
-    .find(|p| p.is_file())
-    .or_else(|| which("python3"))
-    .or_else(|| which("python"))
-}
-
 /// Run a tool of ours in its own process group with its output going to the progress log, until it ends or is cancelled.
 pub fn stream(env: &Env, mut cmd: Command, p: &Shared, cancel: &Cancel) -> Result<(), String> {
     crate::rm::proc::configure(&mut cmd, env);
@@ -247,21 +226,15 @@ pub fn stream(env: &Env, mut cmd: Command, p: &Shared, cancel: &Cancel) -> Resul
     Err(p.lock().map(|g| g.log.iter().rev().take(4).rev().cloned().collect::<Vec<_>>().join("\n")).unwrap_or_default())
 }
 
-fn which(name: &str) -> Option<PathBuf> {
-    std::env::var_os("PATH").and_then(|ps| std::env::split_paths(&ps).map(|d| d.join(name)).find(|p| p.is_file()))
-}
-
 /// Run autovar, streaming its output into `p`, and read the per-function results it wrote. `base` turns a VA back
 /// into the module RVA the GUI keys on.
-pub fn run(env: &Env, python: &Path, script: &Path, cfg: &RunCfg, p: &Shared, cancel: &Cancel) -> Result<HashMap<u64, FixResult>, String> {
-    std::fs::create_dir_all(&cfg.out_dir).map_err(|e| format!("could not make the autovar folder: {e}"))?;
-    let mut cmd = Command::new(python);
-    cmd.arg(script)
-        .arg("--module").arg(&cfg.module)
-        .arg("--tree").arg(&cfg.tree)
+pub fn run(env: &Env, cfg: &RunCfg, p: &Shared, cancel: &Cancel) -> Result<HashMap<u64, FixResult>, String> {
+    std::fs::create_dir_all(&cfg.out_dir).map_err(|e| format!("could not make the auto-fix folder: {e}"))?;
+    let mut cmd = Command::new(&env.exe);
+    cmd.arg("autofix").arg(&cfg.module).arg(&cfg.tree)
         .arg("--out-dir").arg(&cfg.out_dir)
         .arg("--budget-s").arg(cfg.budget_s.to_string())
-        .arg("-j").arg(cfg.jobs.max(1).to_string());
+        .arg("--jobs").arg(cfg.jobs.max(1).to_string());
     if let Some(rows) = &cfg.rows {
         cmd.arg("--rows").arg(rows).arg("--resume");
     }
@@ -274,8 +247,6 @@ pub fn run(env: &Env, python: &Path, script: &Path, cfg: &RunCfg, p: &Shared, ca
     for rva in &cfg.targets {
         cmd.arg(format!("0x{:X}", cfg.base + rva));
     }
-    // autovar's localfix.py runs `recomp1` through RM_BIN; everything else (cwd, store) matches the other backend calls.
-    cmd.env("RM_BIN", &env.exe);
     if !cfg.msvc_ver.is_empty() { cmd.env("RM_MSVC_VER", &cfg.msvc_ver); }
     crate::rm::proc::configure(&mut cmd, env);
     cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -283,7 +254,7 @@ pub fn run(env: &Env, python: &Path, script: &Path, cfg: &RunCfg, p: &Shared, ca
     {
         use std::os::unix::process::CommandExt;
         cmd.process_group(0);
-        // Run autovar's whole process tree (the Python pool, and the `reverseme` behave workers it forks) at a
+        // Run the whole process tree (`autofix` and the `recomp1` workers it starts) at a
         // lower CPU priority, so a decompile launched at normal priority is not starved: autovar yields the cores
         // to it and uses only what is spare, instead of pinning every core for its full budget. Children inherit
         // this niceness across fork, so the entire tree is deprioritised. A failure here is non-fatal.
@@ -301,7 +272,7 @@ pub fn run(env: &Env, python: &Path, script: &Path, cfg: &RunCfg, p: &Shared, ca
     if let Ok(mut g) = p.lock() {
         g.push(format!("$ {:?}", cmd));
     }
-    let mut child = cmd.spawn().map_err(|e| format!("could not start autovar ({e}). Is python available?"))?;
+    let mut child = cmd.spawn().map_err(|e| format!("could not start reverseme autofix: {e}"))?;
     let mut readers = vec![];
     for stream in [
         child.stdout.take().map(|s| Box::new(s) as Box<dyn std::io::Read + Send>),
@@ -321,7 +292,7 @@ pub fn run(env: &Env, python: &Path, script: &Path, cfg: &RunCfg, p: &Shared, ca
                 if l.is_empty() {
                     continue;
                 }
-                if let Some(payload) = l.strip_prefix("[autovar-result] ") {
+                if let Some(payload) = l.strip_prefix("[autofix-result] ") {
                     if let Ok(value) = serde_json::from_str::<serde_json::Value>(payload) {
                         if let Some((rva, mut result)) = result_from_json(&out, base, &value, quick) {
                             let put = applier.apply(rva, value["name"].as_str().unwrap_or(""), &mut result);
@@ -365,7 +336,7 @@ pub fn run(env: &Env, python: &Path, script: &Path, cfg: &RunCfg, p: &Shared, ca
         match child.try_wait() {
             Ok(Some(s)) => break s,
             Ok(None) => {}
-            Err(e) => return Err(format!("autovar: {e}")),
+            Err(e) => return Err(format!("auto-fix: {e}")),
         }
         std::thread::sleep(std::time::Duration::from_millis(250));
     };
@@ -374,7 +345,7 @@ pub fn run(env: &Env, python: &Path, script: &Path, cfg: &RunCfg, p: &Shared, ca
     }
     if !status.success() {
         let tail = p.lock().map(|g| g.log.iter().rev().take(6).rev().cloned().collect::<Vec<_>>().join("\n")).unwrap_or_default();
-        return Err(format!("autovar exited with {status}:\n{tail}"));
+        return Err(format!("auto-fix exited with {status}:\n{tail}"));
     }
     Ok(read_results(&cfg.out_dir, cfg.base))
 }
@@ -787,12 +758,11 @@ mod tests {
         let names = |_rva: u64| None;
         let load = || crate::model::recomp::load(&tree, Some(&rows), base, &names).unwrap().rows;
         let env = Env { exe: PathBuf::from(std::env::var("RM_BIN").unwrap()), root: std::env::current_dir().unwrap().parent().unwrap().into(), annot: std::env::var_os("REVERSEME_ANNOT_DIR").map(PathBuf::from), timeout_secs: 600, extra: vec![] };
-        let (py, script) = tooling(&crate::app::recomp_run::find_tools(&env.exe).unwrap()).unwrap();
         let cfg = RunCfg { module: std::env::var("RM_LIVE_MODULE").unwrap(), tree: tree.clone(), out_dir: tree.join("autovar-quick"), base, targets: vec![], review: None, rows: Some(rows.clone()), record: Some(rows.clone()), budget_s: 60, jobs: 8, quick: true, msvc_ver: "14.16".into() };
         let shared: Shared = Default::default();
         let cancel = Cancel::new();
         let (s2, c2) = (shared.clone(), cancel.clone());
-        let t = std::thread::spawn(move || run(&env, &py, &script, &cfg, &s2, &c2));
+        let t = std::thread::spawn(move || run(&env, &cfg, &s2, &c2));
         use crate::app::recomp::{AutoRun, RecompData, RecompState};
         let mut st = RecompState::default();
         st.data = crate::app::slot::Slot::Ready(RecompData { dir: tree.clone(), rows_path: Some(rows.clone()), equiv_label: None, rows: load(), grades: Default::default(), notes: vec![] });

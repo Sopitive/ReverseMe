@@ -389,7 +389,19 @@ bool TableSummary(const Function& fn, const std::vector<DefSite>& defs, const EP
 namespace {
 bool MergeWidth(const Function& fn, const std::vector<DefSite>& defs, const EP& e, uint8_t& m, std::vector<char>& seen, uint8_t lowRaxWrite = 0);
 }
+// Rust: rdx after a call is the second word of its result, not a clobbered register, where something here needs it.
+static void AddSecondResults(Function& fn, const std::set<int>& seconds) {
+    const std::vector<char> live = RealUses(fn);
+    for (auto& B : fn.b) for (size_t i = 0; !B.dead && i < B.st.size(); ++i) {
+        auto& ds = B.st[i].defs; auto it = std::find_if(ds.begin(), ds.end(), [&](int d) { return seconds.count(d) && live[d]; });
+        if (it == ds.end() || !B.st[i].val || B.st[i].val->op != Op::Call) continue;
+        Stmt a; a.k = SK::Assign; a.dst = *it; a.ip = B.st[i].ip; a.val = IntrinE("!__result", 8, { Cst(2, 4) }); ds.erase(it);
+        B.st.insert(B.st.begin() + ++i, a);
+    }
+}
+
 void ResolveCalls(Function& fn, const SummaryFn& sum) {
+    const bool rust = SimplifyImage() && !VoidUnreadReturns() && HasRust(*SimplifyImage()); std::set<int> seconds;
     auto defs = DefSites(fn);
     std::vector<char> ownUse;   // vars this function reads itself (not as a call candidate), computed on demand
     std::vector<char> resUse;   // like ownUse, but the return registers at `ret` are no read (an unknown callee's result flows there whatever it is)
@@ -871,9 +883,11 @@ void ResolveCalls(Function& fn, const SummaryFn& sum) {
                 }
             }
             ci->retSize = rsz; ci->retFloat = rf;
+            if (rust && (!S || S->retPair)) for (int d : s.defs) if (d >= 0 && fn.vars[d].loc >= 0 && fn.locs[fn.vars[d].loc].kind == LocKind::Reg && fn.locs[fn.vars[d].loc].idx == RDX) seconds.insert(d);
             s.call = nullptr;
         }
     }
+    if (!seconds.empty()) AddSecondResults(fn, seconds);
 }
 
 } // namespace dc
@@ -1347,6 +1361,26 @@ static bool DoubleEvidence(const Function& fn, const std::vector<DefSite>& defs,
     return dbl;
 }
 
+// Rust: the return hands back rax and rdx. The pair a call just returned is handed on as that call; a path that leaves rdx as some
+// callee left it (`None`) returns one word.
+static void JoinPairResults(Function& fn) {
+    const auto defs = DefSites(fn);
+    for (auto& B : fn.b) {
+        if (B.dead || B.t.k != TK::Ret || !B.t.retRows[0]) continue;
+        EP second = B.t.retRows[0], first = B.t.retVal; B.t.retRows[0] = nullptr; if (!first) continue;
+        if (second->op == Op::Undef) continue;
+        if (second->op == Op::Var) {
+            std::vector<char> seen(fn.vars.size(), 0); if (!Meaningful(fn, defs, (int)second->k, seen)) continue;
+            const DefSite d = defs[(int)second->k]; const Stmt* s = d.b >= 0 ? &fn.b[d.b].st[d.i] : nullptr;
+            if (s && d.i > 0 && s->val && s->val->op == Op::Intrin && s->val->name == "!__result" && s->dst == (int)second->k) {
+                EP f = first; while (f->op == Op::Low || f->op == Op::ZExt) f = f->a[0];
+                const Stmt& c = fn.b[d.b].st[d.i - 1]; if (f->op == Op::Var && c.val && c.val->op == Op::Call && c.dst == (int)f->k) { fn.b[d.b].st[d.i].k = SK::Nop; fn.b[d.b].st[d.i].val = nullptr; fn.b[d.b].st[d.i].dst = -1; continue; }
+            }
+        }
+        B.t.retVal = IntrinE("__results", 8, { first, second });
+    }
+}
+
 Summary InferSignature(Function& fn) {
     Summary S; S.known = true;
     // return kind
@@ -1733,11 +1767,12 @@ Summary InferSignature(Function& fn) {
     }
     if (fn.retFltUnread) fltRet = false;
     if (fltRet && !intRet && fn.retIntUnread && !fn.retFltAtOnce && VoidUnreadReturns() && ReturnsUntouchedXmm0(fn, defs)) fltRet = false;
+    if (fn.retPair && anyRet) { intRet = true; fltRet = false; }   // (rax too, whatever became of it: `(a, b)` of which callers read only b)
     S.noReturn = !anyRet;
     if (intRet) { S.retSize = isz ? std::min<uint8_t>(isz, 8) : 8; if (mergedWidth) S.retSize = std::min(S.retSize, mergedWidth); }
     // no caller reads more than eax: an int result. Only for a computed value: a returned pointer, load or call result
     // keeps its width (a rebuilt function must hand back the same 64 bits whatever its callers read)
-    if (intRet && fn.retIntNarrow && S.retSize > 4) {
+    if (intRet && fn.retIntNarrow && S.retSize > 4 && !fn.retPair) {
         std::vector<char> seen(fn.vars.size(), 0);
         std::function<bool(const EP&)> computed = [&](const EP& e) -> bool {
             switch (e->op) {
@@ -1813,7 +1848,7 @@ Summary InferSignature(Function& fn) {
         if (B.dead || B.t.k != TK::Ret) continue;
         for (int k = 1; k <= 3; ++k) {   // rows that are not the result: dropped like an unreturned xmm0 (their calls kept)
             EP& r = B.t.retRows[k - 1];
-            if (r && k >= hvaRows) { KeepEffects(B, r); r = nullptr; }
+            if (r && k >= hvaRows && !(k == 1 && fn.retPair && intRet)) { KeepEffects(B, r); r = nullptr; }
         }
         // a return register that carries no value may still hold a propagated call: keep the call
         if (!intRet) { KeepEffects(B, B.t.retVal); B.t.retVal = nullptr; }
@@ -1821,6 +1856,8 @@ Summary InferSignature(Function& fn) {
         if (!S.retFloat) { KeepEffects(B, B.t.retXmm); B.t.retXmm = nullptr; }
         else B.t.retXmm = Simplify(Mk(Op::Low, S.retSize, { B.t.retXmm }));
     }
+    fn.retPair = S.retPair = fn.retPair && intRet;
+    if (S.retPair) { JoinPairResults(fn); S.retSize = 8; }
     NarrowSignMasks(fn);   // a returned float's `-x` reads only lane 0 of x now that the return is narrowed
     DeadCodeElim(fn);
     UseInfo U = ComputeUses(fn);

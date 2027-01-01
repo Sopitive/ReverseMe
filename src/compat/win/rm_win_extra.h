@@ -41,7 +41,7 @@ bool HttpGet(const std::string& url, const std::string& userAgent, std::string& 
 
 // A worker child speaking over its stdin/stdout. `to`/`from` are CRT fds (_write/_read).
 struct Child { void* proc = nullptr; int to = -1, from = -1; };
-bool SpawnPiped(const std::vector<std::string>& argv, Child& c);
+bool SpawnPiped(const std::vector<std::string>& argv, Child& c, bool quiet = false);   // quiet: its stderr goes to NUL
 long PipeAvailable(int fd);                    // bytes readable now; -1 = broken/closed
 void KillChild(Child& c);                      // TerminateProcess
 int  WaitChild(Child& c, bool& crashed);       // exit code; crashed = NTSTATUS-style exit

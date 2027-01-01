@@ -191,7 +191,7 @@ fn menu(ctx: &Context, core: &mut Core, mem: &mut UiMem, acts: &mut Vec<Action>)
                 if ui.add_enabled(have_module, egui::Button::new("Reload from disk   Ctrl+R")).on_hover_text("Re-read this module's names, types and comments from the store, picking up any command-line changes").clicked() { acts.push(Action::ReloadModule); ui.close_menu(); }
                 if ui.add_enabled(have_module, egui::Button::new("Close this module")).on_hover_text("Close the module on screen; the other open modules stay").clicked() { acts.push(Action::CloseModule); ui.close_menu(); }
                 ui.separator();
-                if ui.add_enabled(have_module, egui::Button::new("Import symbols (IDA / Ghidra / PDB / map)...")).on_hover_text("Bring names, types, prototypes and comments from an IDA / Ghidra database, a PDB, or a linker map into the open module").clicked() { acts.push(Action::ShowImport); ui.close_menu(); }
+                if ui.add_enabled(have_module, egui::Button::new("Import symbols (IDA / Ghidra / PDB / map / Unity)...")).on_hover_text("Bring names, types, prototypes and comments from an IDA / Ghidra database, a PDB, or a linker map into the open module").clicked() { acts.push(Action::ShowImport); ui.close_menu(); }
                 ui.separator();
                 if ui.button("Quit").clicked() { core.quit = true; }
             });

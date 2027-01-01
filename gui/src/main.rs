@@ -101,7 +101,7 @@ fn main() -> eframe::Result<()> {
         std::process::exit(headless::shots2::run(std::path::Path::new(&dir), &sample, &arg(&args, "--reverseme").unwrap_or_default()));
     }
     if let Some(dir) = arg(&args, "--recomp-run-shots") {
-        std::process::exit(headless::shots::recomp_run(std::path::Path::new(&dir), &sample, &arg(&args, "--compiler").unwrap_or_else(|| "clang".into()), &arg(&args, "--python").unwrap_or_default(), &arg(&args, "--reverseme").unwrap_or_default(), args.iter().any(|a| a == "--cancel")));
+        std::process::exit(headless::shots::recomp_run(std::path::Path::new(&dir), &sample, &arg(&args, "--compiler").unwrap_or_else(|| "clang".into()), &arg(&args, "--reverseme").unwrap_or_default(), args.iter().any(|a| a == "--cancel")));
     }
     if let Some(dir) = arg(&args, "--screenshots") {
         std::process::exit(headless::shots::run(std::path::Path::new(&dir), &sample, &arg(&args, "--function").unwrap_or_else(|| "memcpy".into()), &arg(&args, "--reverseme").unwrap_or_default()));

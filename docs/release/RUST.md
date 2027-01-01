@@ -18,6 +18,27 @@ reverseme rust <file|module> ... --json
 0x5D630  src/db/stream.rs:28,93,96,103
 ```
 
+## In the decompiler
+
+`func` and the desktop app know three things about Rust code in a Windows program:
+
+* **Results of two words.** `&str`, slices, `Option<usize>`, `Result<u32, E>` and other pairs come back in two registers:
+
+  ```
+  v1 = sub_1400023B0(a1, a2);        // fn find_byte(v: &[u8], b: u8) -> Option<usize>
+  v2 = __result(2) + 0xA;            // the second word: the index
+  return (v1 & 1) != 0 ? v2 : 0x63;  // match find_byte(v, 7) { Some(i) => i + 10, None => 99 }
+  ```
+
+  `__results(a, b)` is a return of both. A function is taken for one that returns two when a caller uses the second
+  register, or when the function sets it and returns. Nothing is guessed from the shape of the code, so some are missed: in a program
+  with regex and serde_json, 112 of the 142 functions the compiler says return two are printed so, and 1 of 400 others wrongly.
+* **Text** has no terminator; where its address is passed with its length, the text is printed. The compiled form of a format
+  string is printed as one: `"cannot create iterator for {} when ..."`.
+* **Panics** name their place: `&off_1400A11D8 /* "main.rs:7:61" */`.
+
+Output meant for compiling (`emit`, `func --compilable`) is not changed: C has no such result.
+
 ## Where it comes from
 
 * **Compiler**: standard library paths hold the compiler's commit (`/rustc/<commit>/library/...`), looked up in a built-in list
@@ -42,4 +63,5 @@ Windows PE, ELF and Mach-O are read; in Mach-O, positions are listed without fun
 | zoxide | 11 | 355 | all |
 
 `tests/rust.sh` builds a program for every installed target, and compares lines, crate, compiler and (with an unstripped
-build's symbols) the function of each panic.
+build's symbols) the function of each panic. For the decompiler it compares which functions return two words with what the
+compiler wrote in its own intermediate code (`--emit=llvm-ir`).

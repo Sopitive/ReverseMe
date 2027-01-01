@@ -32,6 +32,7 @@ struct LiftEnv {
     std::function<int(uint32_t)> retKind;
     uint32_t maxInsns = 60000;
     int retRows = 0;           // callers read xmm0..xmm(retRows-1) after a call (RetUse HvaRowsRead): lift them at each ret as well
+    bool retPair = false;      // ... or rdx (RetUse ReturnsPair): Rust's two-word results. Lifted into Term::retRows[0]
     bool tries = false;        // take C++ catch blocks in as blocks of the function (TryCatch.cpp)
     bool keepCookie = false;   // `func --gs-cookie`: keep the /GS __security_check_cookie call visible
 };

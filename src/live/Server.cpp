@@ -6,6 +6,7 @@
 // `reverseme live-server --self-test` scans its own memory (no target, no Wine) and prints PASS / FAIL lines.
 #include "live/Scan.h"
 #include "live/Debug.h"
+#include "live/Expr.h"
 #include "live/Asm.h"
 #include "live/AutoAsm.h"
 #include "live/Inject.h"
@@ -29,6 +30,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <random>
 #include <set>
 #include <sstream>
 #ifndef _WIN32
@@ -248,7 +250,9 @@ bool Term(const Target& t, const std::string& s, size_t& i, uint64_t& out, std::
     for (auto& m : mods) { std::string n = m.name; for (char& c : n) c = (char)tolower((unsigned char)c); if (n == low) { out = m.base; return true; } }
     std::string h = low.compare(0, 2, "0x") == 0 ? low.substr(2) : !low.empty() && low[0] == '$' ? low.substr(1) : low;
     char* e = nullptr; out = strtoull(h.c_str(), &e, 16);
-    if (!e || *e) { err = "unknown name or number: " + tok; return false; }
+    if (!e || *e)   // "haloreach" for haloreach.dll
+        for (auto& m : mods) { std::string n = LowerS(m.name); size_t d = n.rfind('.'); if (d != std::string::npos && n.substr(0, d) == low) { out = m.base; return true; } }
+    if (!e || *e) { err = liveexpr::UnknownName(tok); return false; }
     return true;
 }
 bool Eval(const Target& t, const std::string& s, size_t& i, uint64_t& out, std::string& err, const std::vector<Module>& mods) {
@@ -1217,14 +1221,22 @@ public:
         uint64_t start = addr;
         if (before > 0) {
             uint64_t back = (uint64_t)before * 15 + 16;
-            std::vector<uint8_t> b((size_t)back); size_t got = t.read(addr - back, b.data(), b.size()); if (dbg) dbg->overlay(addr - back, b.data(), got);
+            std::vector<uint8_t> b((size_t)back); size_t got = t.read(addr - back, b.data(), b.size());
+            while (got != b.size() && back > (addr & 0xFFF) && back > 16) {   // readable memory starts closer: from the first page that reads
+                back = back - 1 - ((back - 1 - (addr & 0xFFF)) & 0xFFF);
+                if (!back) break;
+                b.assign((size_t)back, 0); got = t.read(addr - back, b.data(), b.size());
+            }
+            std::vector<uint64_t> best; if (dbg) dbg->overlay(addr - back, b.data(), got);
             for (uint64_t off = 0; off < 16 && got == b.size(); ++off) {
                 std::vector<uint64_t> starts; const uint8_t* code = b.data() + off; size_t left = b.size() - off; uint64_t a = addr - back + off;
                 cs_insn* in = cs_malloc(h); bool landed = false;
                 while (left && a < addr && cs_disasm_iter(h, &code, &left, &a, in)) { starts.push_back(in->address); if (a == addr) { landed = true; break; } }
                 cs_free(in, 1);
-                if (landed && starts.size() >= (size_t)before) { start = starts[starts.size() - (size_t)before]; break; }
+                if (landed && starts.size() >= (size_t)before) { start = starts[starts.size() - (size_t)before]; best.clear(); break; }
+                if (landed && starts.size() > best.size()) best = starts;
             }
+            if (!best.empty()) start = best.front();   // fewer than asked for: the memory starts there
         }
         size_t n = (size_t)std::max(1, count) * 15 + 16;
         std::vector<uint8_t> b(n); size_t got = t.read(start, b.data(), n); if (dbg) dbg->overlay(start, b.data(), got);
@@ -1492,14 +1504,19 @@ public:
             if (!Resolve(t, r["expr"].str(), a, err)) return fail(err);
             return "\"ok\":true,\"addr\":\"" + Hex(a) + "\"";
         }
+        // looking at a recorded moment: the program itself is not there, so nothing in it can be changed from there
+        static const std::set<std::string> changes = { "write", "set_value", "patch", "patch_undo", "patch_undo_all", "protect", "aa_enable", "aa_disable" };
+        const bool edits = changes.count(cmd) != 0;
+        if (edits && dbg && dbg->inPast()) return fail("a recorded moment is shown: go back to now first");
+        struct Edited { livedbg::Debugger* d; ~Edited() { if (d) d->memoryEdited(); } } edited{ edits && dbg && dbg->attached() ? dbg.get() : nullptr };
         if (cmd == "read") {
             uint64_t a = 0; std::string err;
             if (r["addr"].isStr() && !Resolve(t, r["addr"].str(), a, err)) return fail(err);
             if (r["addr"].isNum()) a = (uint64_t)r["addr"].num();
             size_t n = (size_t)std::min<uint64_t>(Num(r["size"]), 1u << 20);
             std::vector<uint8_t> b(n); size_t got = t.read(a, b.data(), n);
-            if (dbg) dbg->overlay(a, b.data(), got);
-            return "\"ok\":true,\"addr\":\"" + Hex(a) + "\",\"got\":" + std::to_string(got) + ",\"hex\":\"" + HexBytes(b.data(), got) + "\"";
+            const size_t unsure = dbg ? dbg->overlay(a, b.data(), got) : 0;   // a recorded moment: bytes that may have been different
+            return (unsure ? "\"unsure\":" + std::to_string(unsure) + "," : std::string()) + "\"ok\":true,\"addr\":\"" + Hex(a) + "\",\"got\":" + std::to_string(got) + ",\"hex\":\"" + HexBytes(b.data(), got) + "\"";
         }
         if (cmd == "write") {
             uint64_t a = 0; std::string err; std::vector<uint8_t> b;
@@ -1634,9 +1651,9 @@ public:
         if (cmd == "disasm") {
             uint64_t a = 0; std::string err;
             if (!Resolve(t, r["addr"].str(), a, err)) return fail(err);
-            return disasm(a, (int)std::min<uint64_t>(r.has("count") ? Num(r["count"]) : 40, 400), (int)std::min<uint64_t>(Num(r["before"]), 200));
+            return disasm(a, (int)std::min<uint64_t>(r.has("count") ? Num(r["count"]) : 40, 2000), (int)std::min<uint64_t>(Num(r["before"]), 200));
         }
-        if (cmd.compare(0, 4, "dbg_") == 0 || cmd.compare(0, 3, "bp_") == 0) return debugCmd(cmd, r);
+        if (cmd.compare(0, 4, "dbg_") == 0 || cmd.compare(0, 4, "rec_") == 0 || cmd.compare(0, 3, "bp_") == 0) return debugCmd(cmd, r);
         if (cmd.compare(0, 3, "aa_") == 0) return scriptCmd(cmd, r);
         if (cmd.compare(0, 6, "store_") == 0) return storeCmd(cmd, r);
         if (cmd.compare(0, 5, "refs_") == 0) return refsCmd(cmd, r);
@@ -1685,6 +1702,39 @@ public:
         if (cmd == "dbg_suspend") return dbg->suspend(tid, r["on"].boolean(true));
         if (cmd == "dbg_select") return dbg->select(tid);
         if (cmd == "dbg_set_reg") return dbg->setReg(tid, r["name"].str(), r["value"].str());
+        if (cmd == "rec_start") {   // follow: "module" (calls out of the module run freely), "all"
+            uint64_t regs[16], rip = 0, gs = 0, lo = 0, hi = 0; int used = 0; std::string e;
+            if (!dbg->rawRegs(0, regs, rip, gs, used, e)) return fail(e);
+            const std::string f = r["follow"].str(); if (!f.empty() && f != "module" && f != "all") return fail("follow: module or all");
+            if (f != "all") {
+                for (auto& m : t.modules()) if (rip >= m.base && rip < m.end) { lo = m.base; hi = m.end; }
+                if (!hi) {   // not a Windows module (a Linux program, a library of the system): the mappings of its file
+                    const auto maps = t.maps(); std::string path;
+                    for (auto& m : maps) if (rip >= m.lo && rip < m.hi && IsFilePath(m.path)) path = m.path;
+                    for (auto& m : maps) if (!path.empty() && m.path == path) { lo = lo ? std::min(lo, m.lo) : m.lo; hi = std::max(hi, m.hi); }
+                }
+            }
+            return dbg->record(Num(r["max"]), lo, hi, r["until"].str() == "return");
+        }
+        if (cmd == "rec_clear") return dbg->recordClear();
+        if (cmd == "rec_goto") return dbg->recordGoto(r.has("pos") ? Num(r["pos"]) : ~0ull);
+        if (cmd == "rec_list") return dbg->recordList(Num(r["from"]), r.has("count") ? Num(r["count"]) : 100);
+        if (cmd == "rec_back") {
+            uint64_t a = 0; std::string e; livedbg::Debugger::Ranges in;
+            if (r["kind"].str() == "to" && !Resolve(t, r["addr"].str(), a, e)) return fail(e);
+            for (size_t i = 0; i < r["ranges"].size(); ++i) {
+                uint64_t lo = 0, hi = 0;
+                if (!Resolve(t, r["ranges"][i][(size_t)0].str(), lo, e) || !Resolve(t, r["ranges"][i][(size_t)1].str(), hi, e)) return fail("ranges: " + e);
+                in.push_back({ lo, hi });
+            }
+            return dbg->back(r["kind"].str(), a, in);
+        }
+        if (cmd == "rec_entry") { uint64_t a = 0; std::string e; if (!Resolve(t, r["addr"].str(), a, e)) return fail(e); return dbg->entryValues(a); }
+        if (cmd == "rec_origin") {
+            uint64_t a = 0; std::string e;
+            if (r["reg"].str().empty() && !Resolve(t, r["addr"].str(), a, e)) return fail(e);
+            return dbg->origin(r["reg"].str(), a, r.has("size") ? (int)Num(r["size"]) : 8);
+        }
         if (cmd == "dbg_eval") return dbg->eval(tid, r["expr"].str());
         if (cmd == "dbg_run_to") { uint64_t a = 0; std::string e; if (!Resolve(t, r["addr"].str(), a, e)) return fail(e); return dbg->runTo(a); }
         if (cmd == "bp_list") return dbg->listBps();
@@ -1775,6 +1825,56 @@ int SelfTest() {
     uint64_t holder = (uint64_t)(uintptr_t)&buf[0x100]; uint64_t target = base + 0x2000; memcpy(&buf[0x100], &target, 8);
     char ex[64]; snprintf(ex, sizeof ex, "[%llx]+10", (unsigned long long)holder); uint64_t got = 0;
     check("address expression [pointer]+offset", Resolve(self, ex, got, err) && got == target + 0x10, err);
+    // the debugger's recording against a plain copy of every state: random steps, some of which are not recorded and
+    // change memory behind its back; old steps are dropped on the way
+    {
+        using namespace livedbg;
+        std::mt19937_64 rng(7);
+        struct Moment { RegBlock r; std::vector<uint8_t> m; };
+        std::vector<Moment> truth; RegBlock now; std::vector<uint8_t> memory(512); const uint64_t at0 = 0x10020;
+        for (auto& b : memory) b = (uint8_t)rng();
+        Recording rec; rec.keep(1000); rec.begin(now, 1, 0, 0);
+        size_t wrongRegs = 0, wrongMem = 0, notSaid = 0, saidForNothing = 0, wrongWriter = 0; uint64_t gaps = 0;
+        std::vector<int64_t> writer(512, -1);          // the step (counted from the start) that wrote each byte last; -2: unseen
+        for (int i = 0; i < 4500; ++i) {
+            truth.push_back({ now, memory });
+            RegBlock next = now; next.rip = rng() % 64; for (int k = 0; k < 2; ++k) next.g[rng() % 16] = rng(); if (rng() % 8 == 0) next.x[rng() % 32] = rng();
+            const bool unseen = rng() % 700 == 0;
+            if (unseen) {
+                for (int k = 0; k < 40; ++k) { size_t o = rng() % 512; memory[o] = (uint8_t)rng(); writer[o] = -2; }
+                rec.appendOpaque(next, true, false); ++gaps;
+            } else {
+                std::vector<Access> acc;
+                for (int k = 0, n = (int)(rng() % 3); k < n; ++k) {
+                    Access a; a.size = (uint16_t)(1u << (rng() % 5)); const size_t o = rng() % (512 - a.size); a.addr = at0 + o; a.wr = k == n - 1 && rng() % 2;
+                    a.before.assign(memory.begin() + (long)o, memory.begin() + (long)(o + a.size));
+                    if (a.wr) { for (int j = 0; j < a.size; ++j) { memory[o + j] = (uint8_t)rng(); writer[o + j] = i; } a.after.assign(memory.begin() + (long)o, memory.begin() + (long)(o + a.size)); }
+                    acc.push_back(a);
+                }
+                rec.append(next, acc);
+            }
+            now = next;
+            if (i % 50) continue;
+            const uint64_t base2 = rec.dropped();
+            for (int t2 = 0; t2 < 40; ++t2) {
+                const uint64_t p = rng() % (rec.size() + 1);
+                const Moment last{ now, memory }; const Moment& want = base2 + p < truth.size() ? truth[base2 + p] : last;
+                const RegBlock r2 = rec.at(p); if (memcmp(&r2, &want.r, sizeof r2)) ++wrongRegs;
+                const size_t o = rng() % 480; std::vector<uint8_t> got(memory.begin() + (long)o, memory.begin() + (long)(o + 32));
+                const size_t unsure = rec.memory(p, at0 + o, got.data(), 32);
+                size_t diff = 0; for (int j = 0; j < 32; ++j) diff += got[j] != want.m[o + j];
+                if (diff > unsure) { ++wrongMem; if (!unsure) ++notSaid; }
+                if (unsure && !rec.gapIn(p, rec.size())) ++saidForNothing;
+            }
+            const size_t o = rng() % 512; int64_t gap = -1; const int64_t w = rec.lastWrite(rec.size(), at0 + o, 1, gap);
+            if (writer[o] >= (int64_t)base2 && w != writer[o] - (int64_t)base2) ++wrongWriter;
+            if (writer[o] == -2 && gap < 0 && gaps && rec.gapIn(0, rec.size())) ++wrongWriter;
+        }
+        const std::string info = std::to_string(wrongRegs) + " registers, " + std::to_string(wrongMem) + " memory (" + std::to_string(notSaid) + " unmarked), " + std::to_string(saidForNothing) + " marked for nothing";
+        check("recording: registers at any earlier step, also after old steps were dropped", !wrongRegs && rec.dropped() > 2000, info + ", dropped " + std::to_string(rec.dropped()));
+        check("recording: memory at any earlier step, and every byte that may differ is counted", !wrongMem && !saidForNothing && gaps > 2, info);
+        check("recording: the last writer of a byte", !wrongWriter, std::to_string(wrongWriter));
+    }
     printf("\n%d failed\n", fails);
     return fails ? 1 : 0;
 }

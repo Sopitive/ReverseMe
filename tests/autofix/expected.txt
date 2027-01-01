@@ -1,0 +1,3277 @@
+@ types
+== ret: return char
+-unsigned int __fastcall sub_1000(_QWORD *a1, unsigned int a2, __int64 a3)
+-{
+-  int v1;
+-
+-  v1 = (*(int (__fastcall **)(__int64, int))(*a1 + 8))(a1, a2);
+-  callee_a(a1, (unsigned int)(v1 - 3) > 5);
+-  if ( (*(_BYTE *)(a1 + 4) & 0x80) != 0 )
+-    return v1 & 0xFFFFFF00 | 1;
+-  return v1 & 0xFFFFFF00;
++char __fastcall sub_1000(_QWORD *a1, unsigned int a2, __int64 a3)
++{
++  int v1;
++
++  v1 = (*(int (__fastcall **)(__int64, int))(*a1 + 8))(a1, a2);
++  callee_a(a1, (unsigned int)(v1 - 3) > 5);
++  if ( (*(_BYTE *)(a1 + 4) & 0x80) != 0 )
++    return 1;
++  return 0;
+== ret: return unsigned __int8
+-unsigned int __fastcall sub_1000(_QWORD *a1, unsigned int a2, __int64 a3)
+-{
+-  int v1;
+-
+-  v1 = (*(int (__fastcall **)(__int64, int))(*a1 + 8))(a1, a2);
+-  callee_a(a1, (unsigned int)(v1 - 3) > 5);
+-  if ( (*(_BYTE *)(a1 + 4) & 0x80) != 0 )
+-    return v1 & 0xFFFFFF00 | 1;
+-  return v1 & 0xFFFFFF00;
++unsigned __int8 __fastcall sub_1000(_QWORD *a1, unsigned int a2, __int64 a3)
++{
++  int v1;
++
++  v1 = (*(int (__fastcall **)(__int64, int))(*a1 + 8))(a1, a2);
++  callee_a(a1, (unsigned int)(v1 - 3) > 5);
++  if ( (*(_BYTE *)(a1 + 4) & 0x80) != 0 )
++    return 1;
++  return 0;
+== ret: return __int16
+-unsigned int __fastcall sub_1000(_QWORD *a1, unsigned int a2, __int64 a3)
++__int16 __fastcall sub_1000(_QWORD *a1, unsigned int a2, __int64 a3)
+== ret: return unsigned __int16
+-unsigned int __fastcall sub_1000(_QWORD *a1, unsigned int a2, __int64 a3)
++unsigned __int16 __fastcall sub_1000(_QWORD *a1, unsigned int a2, __int64 a3)
+== ret: return int
+-unsigned int __fastcall sub_1000(_QWORD *a1, unsigned int a2, __int64 a3)
++int __fastcall sub_1000(_QWORD *a1, unsigned int a2, __int64 a3)
+== ret: return __int64
+-unsigned int __fastcall sub_1000(_QWORD *a1, unsigned int a2, __int64 a3)
++__int64 __fastcall sub_1000(_QWORD *a1, unsigned int a2, __int64 a3)
+== ret: return unsigned __int64
+-unsigned int __fastcall sub_1000(_QWORD *a1, unsigned int a2, __int64 a3)
++unsigned __int64 __fastcall sub_1000(_QWORD *a1, unsigned int a2, __int64 a3)
+== local: param a2 as char
+-unsigned int __fastcall sub_1000(_QWORD *a1, unsigned int a2, __int64 a3)
++unsigned int __fastcall sub_1000(_QWORD *a1, char a2, __int64 a3)
+== local: param a2 as unsigned __int8
+-unsigned int __fastcall sub_1000(_QWORD *a1, unsigned int a2, __int64 a3)
++unsigned int __fastcall sub_1000(_QWORD *a1, unsigned __int8 a2, __int64 a3)
+== local: param a2 as __int16
+-unsigned int __fastcall sub_1000(_QWORD *a1, unsigned int a2, __int64 a3)
++unsigned int __fastcall sub_1000(_QWORD *a1, __int16 a2, __int64 a3)
+== local: param a2 as unsigned __int16
+-unsigned int __fastcall sub_1000(_QWORD *a1, unsigned int a2, __int64 a3)
++unsigned int __fastcall sub_1000(_QWORD *a1, unsigned __int16 a2, __int64 a3)
+== local: param a2 as int
+-unsigned int __fastcall sub_1000(_QWORD *a1, unsigned int a2, __int64 a3)
++unsigned int __fastcall sub_1000(_QWORD *a1, int a2, __int64 a3)
+== local: param a2 as __int64
+-unsigned int __fastcall sub_1000(_QWORD *a1, unsigned int a2, __int64 a3)
++unsigned int __fastcall sub_1000(_QWORD *a1, __int64 a2, __int64 a3)
+== local: param a2 as unsigned __int64
+-unsigned int __fastcall sub_1000(_QWORD *a1, unsigned int a2, __int64 a3)
++unsigned int __fastcall sub_1000(_QWORD *a1, unsigned __int64 a2, __int64 a3)
+== local: local v1 as char
+-  int v1;
++  char v1;
+== local: local v1 as unsigned __int8
+-  int v1;
++  unsigned __int8 v1;
+== local: local v1 as __int16
+-  int v1;
++  __int16 v1;
+== local: local v1 as unsigned __int16
+-  int v1;
++  unsigned __int16 v1;
+== local: local v1 as unsigned int
+-  int v1;
++  unsigned int v1;
+== local: local v1 as __int64
+-  int v1;
++  __int64 v1;
+== local: local v1 as unsigned __int64
+-  int v1;
++  unsigned __int64 v1;
+== callee: callee_a param 2 as char
+-  callee_a(a1, (unsigned int)(v1 - 3) > 5);
++  ((void (__fastcall *)(_QWORD *, char))callee_a)(a1, (unsigned int)(v1 - 3) > 5);
+== callee: callee_a param 2 as unsigned __int8
+-  callee_a(a1, (unsigned int)(v1 - 3) > 5);
++  ((void (__fastcall *)(_QWORD *, unsigned __int8))callee_a)(a1, (unsigned int)(v1 - 3) > 5);
+== callee: callee_a param 2 as __int16
+-  callee_a(a1, (unsigned int)(v1 - 3) > 5);
++  ((void (__fastcall *)(_QWORD *, __int16))callee_a)(a1, (unsigned int)(v1 - 3) > 5);
+== callee: callee_a param 2 as unsigned __int16
+-  callee_a(a1, (unsigned int)(v1 - 3) > 5);
++  ((void (__fastcall *)(_QWORD *, unsigned __int16))callee_a)(a1, (unsigned int)(v1 - 3) > 5);
+== callee: callee_a param 2 as unsigned int
+-  callee_a(a1, (unsigned int)(v1 - 3) > 5);
++  ((void (__fastcall *)(_QWORD *, unsigned int))callee_a)(a1, (unsigned int)(v1 - 3) > 5);
+== callee: callee_a param 2 as __int64
+-  callee_a(a1, (unsigned int)(v1 - 3) > 5);
++  ((void (__fastcall *)(_QWORD *, __int64))callee_a)(a1, (unsigned int)(v1 - 3) > 5);
+== callee: callee_a param 2 as unsigned __int64
+-  callee_a(a1, (unsigned int)(v1 - 3) > 5);
++  ((void (__fastcall *)(_QWORD *, unsigned __int64))callee_a)(a1, (unsigned int)(v1 - 3) > 5);
+== args: L6 pass 0x38 to int as argument 2
+-  v1 = (*(int (__fastcall **)(__int64, int))(*a1 + 8))(a1, a2);
++  v1 = (*(((__int64 (__fastcall *)(__int64, __int64))int)((__int64)(__fastcall **), (__int64)(0x38))(__int64, int))(*a1 + 8))(a1, a2);
+== args: L7 pass 0 to callee_a as argument 3
+-  callee_a(a1, (unsigned int)(v1 - 3) > 5);
++  ((__int64 (__fastcall *)(__int64, __int64, __int64))callee_a)((__int64)(a1), (__int64)((unsigned int)(v1 - 3) > 5), (__int64)(0));
+== icall: L6 icall param 1 as char
+-  v1 = (*(int (__fastcall **)(__int64, int))(*a1 + 8))(a1, a2);
++  v1 = (*(int (__fastcall **)(char, int))(*a1 + 8))(a1, a2);
+== icall: L6 icall param 1 as unsigned __int8
+-  v1 = (*(int (__fastcall **)(__int64, int))(*a1 + 8))(a1, a2);
++  v1 = (*(int (__fastcall **)(unsigned __int8, int))(*a1 + 8))(a1, a2);
+== icall: L6 icall param 1 as __int16
+-  v1 = (*(int (__fastcall **)(__int64, int))(*a1 + 8))(a1, a2);
++  v1 = (*(int (__fastcall **)(__int16, int))(*a1 + 8))(a1, a2);
+== icall: L6 icall param 1 as unsigned __int16
+-  v1 = (*(int (__fastcall **)(__int64, int))(*a1 + 8))(a1, a2);
++  v1 = (*(int (__fastcall **)(unsigned __int16, int))(*a1 + 8))(a1, a2);
+== icall: L6 icall param 1 as int
+-  v1 = (*(int (__fastcall **)(__int64, int))(*a1 + 8))(a1, a2);
++  v1 = (*(int (__fastcall **)(int, int))(*a1 + 8))(a1, a2);
+== icall: L6 icall param 1 as unsigned int
+-  v1 = (*(int (__fastcall **)(__int64, int))(*a1 + 8))(a1, a2);
++  v1 = (*(int (__fastcall **)(unsigned int, int))(*a1 + 8))(a1, a2);
+== icall: L6 icall param 1 as unsigned __int64
+-  v1 = (*(int (__fastcall **)(__int64, int))(*a1 + 8))(a1, a2);
++  v1 = (*(int (__fastcall **)(unsigned __int64, int))(*a1 + 8))(a1, a2);
+== icall: L6 icall param 2 as char
+-  v1 = (*(int (__fastcall **)(__int64, int))(*a1 + 8))(a1, a2);
++  v1 = (*(int (__fastcall **)(__int64, char))(*a1 + 8))(a1, a2);
+== icall: L6 icall param 2 as unsigned __int8
+-  v1 = (*(int (__fastcall **)(__int64, int))(*a1 + 8))(a1, a2);
++  v1 = (*(int (__fastcall **)(__int64, unsigned __int8))(*a1 + 8))(a1, a2);
+== icall: L6 icall param 2 as __int16
+-  v1 = (*(int (__fastcall **)(__int64, int))(*a1 + 8))(a1, a2);
++  v1 = (*(int (__fastcall **)(__int64, __int16))(*a1 + 8))(a1, a2);
+== icall: L6 icall param 2 as unsigned __int16
+-  v1 = (*(int (__fastcall **)(__int64, int))(*a1 + 8))(a1, a2);
++  v1 = (*(int (__fastcall **)(__int64, unsigned __int16))(*a1 + 8))(a1, a2);
+== icall: L6 icall param 2 as unsigned int
+-  v1 = (*(int (__fastcall **)(__int64, int))(*a1 + 8))(a1, a2);
++  v1 = (*(int (__fastcall **)(__int64, unsigned int))(*a1 + 8))(a1, a2);
+== icall: L6 icall param 2 as __int64
+-  v1 = (*(int (__fastcall **)(__int64, int))(*a1 + 8))(a1, a2);
++  v1 = (*(int (__fastcall **)(__int64, __int64))(*a1 + 8))(a1, a2);
+== icall: L6 icall param 2 as unsigned __int64
+-  v1 = (*(int (__fastcall **)(__int64, int))(*a1 + 8))(a1, a2);
++  v1 = (*(int (__fastcall **)(__int64, unsigned __int64))(*a1 + 8))(a1, a2);
+== cast: L6 int arg 1 as (char)
+-  v1 = (*(int (__fastcall **)(__int64, int))(*a1 + 8))(a1, a2);
++  v1 = (*(int ((char)(__fastcall **))(__int64, int))(*a1 + 8))(a1, a2);
+== cast: L6 int arg 1 as (unsigned __int8)
+-  v1 = (*(int (__fastcall **)(__int64, int))(*a1 + 8))(a1, a2);
++  v1 = (*(int ((unsigned __int8)(__fastcall **))(__int64, int))(*a1 + 8))(a1, a2);
+== cast: L6 int arg 1 as (__int16)
+-  v1 = (*(int (__fastcall **)(__int64, int))(*a1 + 8))(a1, a2);
++  v1 = (*(int ((__int16)(__fastcall **))(__int64, int))(*a1 + 8))(a1, a2);
+== cast: L6 int arg 1 as (unsigned __int16)
+-  v1 = (*(int (__fastcall **)(__int64, int))(*a1 + 8))(a1, a2);
++  v1 = (*(int ((unsigned __int16)(__fastcall **))(__int64, int))(*a1 + 8))(a1, a2);
+== cast: L6 int arg 1 as (int)
+-  v1 = (*(int (__fastcall **)(__int64, int))(*a1 + 8))(a1, a2);
++  v1 = (*(int ((int)(__fastcall **))(__int64, int))(*a1 + 8))(a1, a2);
+== cast: L6 int arg 1 as (unsigned int)
+-  v1 = (*(int (__fastcall **)(__int64, int))(*a1 + 8))(a1, a2);
++  v1 = (*(int ((unsigned int)(__fastcall **))(__int64, int))(*a1 + 8))(a1, a2);
+== cast: L6 int arg 1 as (__int64)
+-  v1 = (*(int (__fastcall **)(__int64, int))(*a1 + 8))(a1, a2);
++  v1 = (*(int ((__int64)(__fastcall **))(__int64, int))(*a1 + 8))(a1, a2);
+== cast: L6 int arg 1 as (unsigned __int64)
+-  v1 = (*(int (__fastcall **)(__int64, int))(*a1 + 8))(a1, a2);
++  v1 = (*(int ((unsigned __int64)(__fastcall **))(__int64, int))(*a1 + 8))(a1, a2);
+== cast: L7 callee_a arg 1 as (char)
+-  callee_a(a1, (unsigned int)(v1 - 3) > 5);
++  callee_a((char)(a1), (unsigned int)(v1 - 3) > 5);
+== cast: L7 callee_a arg 1 as (unsigned __int8)
+-  callee_a(a1, (unsigned int)(v1 - 3) > 5);
++  callee_a((unsigned __int8)(a1), (unsigned int)(v1 - 3) > 5);
+== cast: L7 callee_a arg 1 as (__int16)
+-  callee_a(a1, (unsigned int)(v1 - 3) > 5);
++  callee_a((__int16)(a1), (unsigned int)(v1 - 3) > 5);
+== cast: L7 callee_a arg 1 as (unsigned __int16)
+-  callee_a(a1, (unsigned int)(v1 - 3) > 5);
++  callee_a((unsigned __int16)(a1), (unsigned int)(v1 - 3) > 5);
+== cast: L7 callee_a arg 1 as (int)
+-  callee_a(a1, (unsigned int)(v1 - 3) > 5);
++  callee_a((int)(a1), (unsigned int)(v1 - 3) > 5);
+== cast: L7 callee_a arg 1 as (unsigned int)
+-  callee_a(a1, (unsigned int)(v1 - 3) > 5);
++  callee_a((unsigned int)(a1), (unsigned int)(v1 - 3) > 5);
+== cast: L7 callee_a arg 1 as (__int64)
+-  callee_a(a1, (unsigned int)(v1 - 3) > 5);
++  callee_a((__int64)(a1), (unsigned int)(v1 - 3) > 5);
+== cast: L7 callee_a arg 1 as (unsigned __int64)
+-  callee_a(a1, (unsigned int)(v1 - 3) > 5);
++  callee_a((unsigned __int64)(a1), (unsigned int)(v1 - 3) > 5);
+== cast: L7 callee_a arg 2 as (char)
+-  callee_a(a1, (unsigned int)(v1 - 3) > 5);
++  callee_a(a1, (char)((unsigned int)(v1 - 3) > 5));
+== cast: L7 callee_a arg 2 as (unsigned __int8)
+-  callee_a(a1, (unsigned int)(v1 - 3) > 5);
++  callee_a(a1, (unsigned __int8)((unsigned int)(v1 - 3) > 5));
+== cast: L7 callee_a arg 2 as (__int16)
+-  callee_a(a1, (unsigned int)(v1 - 3) > 5);
++  callee_a(a1, (__int16)((unsigned int)(v1 - 3) > 5));
+== cast: L7 callee_a arg 2 as (unsigned __int16)
+-  callee_a(a1, (unsigned int)(v1 - 3) > 5);
++  callee_a(a1, (unsigned __int16)((unsigned int)(v1 - 3) > 5));
+== cast: L7 callee_a arg 2 as (int)
+-  callee_a(a1, (unsigned int)(v1 - 3) > 5);
++  callee_a(a1, (int)((unsigned int)(v1 - 3) > 5));
+== cast: L7 callee_a arg 2 as (unsigned int)
+-  callee_a(a1, (unsigned int)(v1 - 3) > 5);
++  callee_a(a1, (unsigned int)((unsigned int)(v1 - 3) > 5));
+== cast: L7 callee_a arg 2 as (__int64)
+-  callee_a(a1, (unsigned int)(v1 - 3) > 5);
++  callee_a(a1, (__int64)((unsigned int)(v1 - 3) > 5));
+== cast: L7 callee_a arg 2 as (unsigned __int64)
+-  callee_a(a1, (unsigned int)(v1 - 3) > 5);
++  callee_a(a1, (unsigned __int64)((unsigned int)(v1 - 3) > 5));
+== rule: L7 unfold range check
+-  callee_a(a1, (unsigned int)(v1 - 3) > 5);
++  callee_a(a1, (v1 > 8 || v1 < 3));
+== mask: L8 mask 0xFF80
+-  if ( (*(_BYTE *)(a1 + 4) & 0x80) != 0 )
++  if ( (*(_BYTE *)(a1 + 4) & 0xFF80) != 0 )
+== mask: L8 mask 0xFFFFFF80
+-  if ( (*(_BYTE *)(a1 + 4) & 0x80) != 0 )
++  if ( (*(_BYTE *)(a1 + 4) & 0xFFFFFF80) != 0 )
+== mask: L8 sign compare
+-  if ( (*(_BYTE *)(a1 + 4) & 0x80) != 0 )
++  if ( (char)*(_BYTE *)(a1 + 4) < 0 )
+== reorder: swap L6-6 with L7-7
+-  v1 = (*(int (__fastcall **)(__int64, int))(*a1 + 8))(a1, a2);
+-  callee_a(a1, (unsigned int)(v1 - 3) > 5);
++  callee_a(a1, (unsigned int)(v1 - 3) > 5);
++  v1 = (*(int (__fastcall **)(__int64, int))(*a1 + 8))(a1, a2);
+== reorder: swap L7-7 with L8-9
+-  callee_a(a1, (unsigned int)(v1 - 3) > 5);
+-  if ( (*(_BYTE *)(a1 + 4) & 0x80) != 0 )
+-    return v1 & 0xFFFFFF00 | 1;
++  if ( (*(_BYTE *)(a1 + 4) & 0x80) != 0 )
++    return v1 & 0xFFFFFF00 | 1;
++  callee_a(a1, (unsigned int)(v1 - 3) > 5);
+== callptr: L6 load the function pointer first
+-  v1 = (*(int (__fastcall **)(__int64, int))(*a1 + 8))(a1, a2);
++  int (__fastcall *rm_fn_6)(__int64, int) = *(int (__fastcall **)(__int64, int))(*a1 + 8);
++  v1 = rm_fn_6(a1, a2);
+== callptr: L6 load the function pointer first, kept apart
+-  v1 = (*(int (__fastcall **)(__int64, int))(*a1 + 8))(a1, a2);
++  int (__fastcall *rm_fn_6)(__int64, int) = *(int (__fastcall **)(__int64, int))(*a1 + 8); _ReadWriteBarrier();
++  v1 = rm_fn_6(a1, a2);
+== load: L8 load *(_BYTE *)(a1 + 4) before comparing
+-  if ( (*(_BYTE *)(a1 + 4) & 0x80) != 0 )
++  auto rm_load_8_8 = *(_BYTE *)(a1 + 4); _ReadWriteBarrier();
++  if ( (rm_load_8_8 & 0x80) != 0 )
+== narrow: param a2 as int, not passed along
+-unsigned int __fastcall sub_1000(_QWORD *a1, unsigned int a2, __int64 a3)
++unsigned int __fastcall sub_1000(_QWORD *a1, int a2, __int64 a3)
+== narrow: param a2 as int, for speed
+-unsigned int __fastcall sub_1000(_QWORD *a1, unsigned int a2, __int64 a3)
+-{
+-  int v1;
+-
+-  v1 = (*(int (__fastcall **)(__int64, int))(*a1 + 8))(a1, a2);
+-  callee_a(a1, (unsigned int)(v1 - 3) > 5);
+-  if ( (*(_BYTE *)(a1 + 4) & 0x80) != 0 )
+-    return v1 & 0xFFFFFF00 | 1;
+-  return v1 & 0xFFFFFF00;
+-}
++#pragma optimize("t", on)
++unsigned int __fastcall sub_1000(_QWORD *a1, int a2, __int64 a3)
++{
++  int v1;
++
++  v1 = (*(int (__fastcall **)(__int64, int))(*a1 + 8))(a1, a2);
++  callee_a(a1, (unsigned int)(v1 - 3) > 5);
++  if ( (*(_BYTE *)(a1 + 4) & 0x80) != 0 )
++    return v1 & 0xFFFFFF00 | 1;
++  return v1 & 0xFFFFFF00;
++}
++#pragma optimize("", on)
+== narrow: param a2 as int, for size
+-unsigned int __fastcall sub_1000(_QWORD *a1, unsigned int a2, __int64 a3)
+-{
+-  int v1;
+-
+-  v1 = (*(int (__fastcall **)(__int64, int))(*a1 + 8))(a1, a2);
+-  callee_a(a1, (unsigned int)(v1 - 3) > 5);
+-  if ( (*(_BYTE *)(a1 + 4) & 0x80) != 0 )
+-    return v1 & 0xFFFFFF00 | 1;
+-  return v1 & 0xFFFFFF00;
+-}
++#pragma optimize("s", on)
++unsigned int __fastcall sub_1000(_QWORD *a1, int a2, __int64 a3)
++{
++  int v1;
++
++  v1 = (*(int (__fastcall **)(__int64, int))(*a1 + 8))(a1, a2);
++  callee_a(a1, (unsigned int)(v1 - 3) > 5);
++  if ( (*(_BYTE *)(a1 + 4) & 0x80) != 0 )
++    return v1 & 0xFFFFFF00 | 1;
++  return v1 & 0xFFFFFF00;
++}
++#pragma optimize("", on)
+== narrow: param a2 as char, not passed along
+-unsigned int __fastcall sub_1000(_QWORD *a1, unsigned int a2, __int64 a3)
++unsigned int __fastcall sub_1000(_QWORD *a1, char a2, __int64 a3)
+== narrow: param a2 as char, for speed
+-unsigned int __fastcall sub_1000(_QWORD *a1, unsigned int a2, __int64 a3)
+-{
+-  int v1;
+-
+-  v1 = (*(int (__fastcall **)(__int64, int))(*a1 + 8))(a1, a2);
+-  callee_a(a1, (unsigned int)(v1 - 3) > 5);
+-  if ( (*(_BYTE *)(a1 + 4) & 0x80) != 0 )
+-    return v1 & 0xFFFFFF00 | 1;
+-  return v1 & 0xFFFFFF00;
+-}
++#pragma optimize("t", on)
++unsigned int __fastcall sub_1000(_QWORD *a1, char a2, __int64 a3)
++{
++  int v1;
++
++  v1 = (*(int (__fastcall **)(__int64, int))(*a1 + 8))(a1, a2);
++  callee_a(a1, (unsigned int)(v1 - 3) > 5);
++  if ( (*(_BYTE *)(a1 + 4) & 0x80) != 0 )
++    return v1 & 0xFFFFFF00 | 1;
++  return v1 & 0xFFFFFF00;
++}
++#pragma optimize("", on)
+== narrow: param a2 as char, for size
+-unsigned int __fastcall sub_1000(_QWORD *a1, unsigned int a2, __int64 a3)
+-{
+-  int v1;
+-
+-  v1 = (*(int (__fastcall **)(__int64, int))(*a1 + 8))(a1, a2);
+-  callee_a(a1, (unsigned int)(v1 - 3) > 5);
+-  if ( (*(_BYTE *)(a1 + 4) & 0x80) != 0 )
+-    return v1 & 0xFFFFFF00 | 1;
+-  return v1 & 0xFFFFFF00;
+-}
++#pragma optimize("s", on)
++unsigned int __fastcall sub_1000(_QWORD *a1, char a2, __int64 a3)
++{
++  int v1;
++
++  v1 = (*(int (__fastcall **)(__int64, int))(*a1 + 8))(a1, a2);
++  callee_a(a1, (unsigned int)(v1 - 3) > 5);
++  if ( (*(_BYTE *)(a1 + 4) & 0x80) != 0 )
++    return v1 & 0xFFFFFF00 | 1;
++  return v1 & 0xFFFFFF00;
++}
++#pragma optimize("", on)
+== narrow: param a2 as unsigned __int8, not passed along
+-unsigned int __fastcall sub_1000(_QWORD *a1, unsigned int a2, __int64 a3)
++unsigned int __fastcall sub_1000(_QWORD *a1, unsigned __int8 a2, __int64 a3)
+== narrow: param a2 as unsigned __int8, for speed
+-unsigned int __fastcall sub_1000(_QWORD *a1, unsigned int a2, __int64 a3)
+-{
+-  int v1;
+-
+-  v1 = (*(int (__fastcall **)(__int64, int))(*a1 + 8))(a1, a2);
+-  callee_a(a1, (unsigned int)(v1 - 3) > 5);
+-  if ( (*(_BYTE *)(a1 + 4) & 0x80) != 0 )
+-    return v1 & 0xFFFFFF00 | 1;
+-  return v1 & 0xFFFFFF00;
+-}
++#pragma optimize("t", on)
++unsigned int __fastcall sub_1000(_QWORD *a1, unsigned __int8 a2, __int64 a3)
++{
++  int v1;
++
++  v1 = (*(int (__fastcall **)(__int64, int))(*a1 + 8))(a1, a2);
++  callee_a(a1, (unsigned int)(v1 - 3) > 5);
++  if ( (*(_BYTE *)(a1 + 4) & 0x80) != 0 )
++    return v1 & 0xFFFFFF00 | 1;
++  return v1 & 0xFFFFFF00;
++}
++#pragma optimize("", on)
+== narrow: param a2 as unsigned __int8, for size
+-unsigned int __fastcall sub_1000(_QWORD *a1, unsigned int a2, __int64 a3)
+-{
+-  int v1;
+-
+-  v1 = (*(int (__fastcall **)(__int64, int))(*a1 + 8))(a1, a2);
+-  callee_a(a1, (unsigned int)(v1 - 3) > 5);
+-  if ( (*(_BYTE *)(a1 + 4) & 0x80) != 0 )
+-    return v1 & 0xFFFFFF00 | 1;
+-  return v1 & 0xFFFFFF00;
+-}
++#pragma optimize("s", on)
++unsigned int __fastcall sub_1000(_QWORD *a1, unsigned __int8 a2, __int64 a3)
++{
++  int v1;
++
++  v1 = (*(int (__fastcall **)(__int64, int))(*a1 + 8))(a1, a2);
++  callee_a(a1, (unsigned int)(v1 - 3) > 5);
++  if ( (*(_BYTE *)(a1 + 4) & 0x80) != 0 )
++    return v1 & 0xFFFFFF00 | 1;
++  return v1 & 0xFFFFFF00;
++}
++#pragma optimize("", on)
+== narrow: param a2 as bool, not passed along
+-unsigned int __fastcall sub_1000(_QWORD *a1, unsigned int a2, __int64 a3)
++unsigned int __fastcall sub_1000(_QWORD *a1, bool a2, __int64 a3)
+== narrow: param a2 as bool, for speed
+-unsigned int __fastcall sub_1000(_QWORD *a1, unsigned int a2, __int64 a3)
+-{
+-  int v1;
+-
+-  v1 = (*(int (__fastcall **)(__int64, int))(*a1 + 8))(a1, a2);
+-  callee_a(a1, (unsigned int)(v1 - 3) > 5);
+-  if ( (*(_BYTE *)(a1 + 4) & 0x80) != 0 )
+-    return v1 & 0xFFFFFF00 | 1;
+-  return v1 & 0xFFFFFF00;
+-}
++#pragma optimize("t", on)
++unsigned int __fastcall sub_1000(_QWORD *a1, bool a2, __int64 a3)
++{
++  int v1;
++
++  v1 = (*(int (__fastcall **)(__int64, int))(*a1 + 8))(a1, a2);
++  callee_a(a1, (unsigned int)(v1 - 3) > 5);
++  if ( (*(_BYTE *)(a1 + 4) & 0x80) != 0 )
++    return v1 & 0xFFFFFF00 | 1;
++  return v1 & 0xFFFFFF00;
++}
++#pragma optimize("", on)
+== narrow: param a2 as bool, for size
+-unsigned int __fastcall sub_1000(_QWORD *a1, unsigned int a2, __int64 a3)
+-{
+-  int v1;
+-
+-  v1 = (*(int (__fastcall **)(__int64, int))(*a1 + 8))(a1, a2);
+-  callee_a(a1, (unsigned int)(v1 - 3) > 5);
+-  if ( (*(_BYTE *)(a1 + 4) & 0x80) != 0 )
+-    return v1 & 0xFFFFFF00 | 1;
+-  return v1 & 0xFFFFFF00;
+-}
++#pragma optimize("s", on)
++unsigned int __fastcall sub_1000(_QWORD *a1, bool a2, __int64 a3)
++{
++  int v1;
++
++  v1 = (*(int (__fastcall **)(__int64, int))(*a1 + 8))(a1, a2);
++  callee_a(a1, (unsigned int)(v1 - 3) > 5);
++  if ( (*(_BYTE *)(a1 + 4) & 0x80) != 0 )
++    return v1 & 0xFFFFFF00 | 1;
++  return v1 & 0xFFFFFF00;
++}
++#pragma optimize("", on)
+== narrow: param a2 as __int64, not passed along
+-unsigned int __fastcall sub_1000(_QWORD *a1, unsigned int a2, __int64 a3)
++unsigned int __fastcall sub_1000(_QWORD *a1, __int64 a2, __int64 a3)
+== narrow: param a2 as __int64, for speed
+-unsigned int __fastcall sub_1000(_QWORD *a1, unsigned int a2, __int64 a3)
+-{
+-  int v1;
+-
+-  v1 = (*(int (__fastcall **)(__int64, int))(*a1 + 8))(a1, a2);
+-  callee_a(a1, (unsigned int)(v1 - 3) > 5);
+-  if ( (*(_BYTE *)(a1 + 4) & 0x80) != 0 )
+-    return v1 & 0xFFFFFF00 | 1;
+-  return v1 & 0xFFFFFF00;
+-}
++#pragma optimize("t", on)
++unsigned int __fastcall sub_1000(_QWORD *a1, __int64 a2, __int64 a3)
++{
++  int v1;
++
++  v1 = (*(int (__fastcall **)(__int64, int))(*a1 + 8))(a1, a2);
++  callee_a(a1, (unsigned int)(v1 - 3) > 5);
++  if ( (*(_BYTE *)(a1 + 4) & 0x80) != 0 )
++    return v1 & 0xFFFFFF00 | 1;
++  return v1 & 0xFFFFFF00;
++}
++#pragma optimize("", on)
+== narrow: param a2 as __int64, for size
+-unsigned int __fastcall sub_1000(_QWORD *a1, unsigned int a2, __int64 a3)
+-{
+-  int v1;
+-
+-  v1 = (*(int (__fastcall **)(__int64, int))(*a1 + 8))(a1, a2);
+-  callee_a(a1, (unsigned int)(v1 - 3) > 5);
+-  if ( (*(_BYTE *)(a1 + 4) & 0x80) != 0 )
+-    return v1 & 0xFFFFFF00 | 1;
+-  return v1 & 0xFFFFFF00;
+-}
++#pragma optimize("s", on)
++unsigned int __fastcall sub_1000(_QWORD *a1, __int64 a2, __int64 a3)
++{
++  int v1;
++
++  v1 = (*(int (__fastcall **)(__int64, int))(*a1 + 8))(a1, a2);
++  callee_a(a1, (unsigned int)(v1 - 3) > 5);
++  if ( (*(_BYTE *)(a1 + 4) & 0x80) != 0 )
++    return v1 & 0xFFFFFF00 | 1;
++  return v1 & 0xFFFFFF00;
++}
++#pragma optimize("", on)
+== narrow: param a3 as int, not passed along
+-unsigned int __fastcall sub_1000(_QWORD *a1, unsigned int a2, __int64 a3)
++unsigned int __fastcall sub_1000(_QWORD *a1, unsigned int a2, int a3)
+== narrow: param a3 as int, for speed
+-unsigned int __fastcall sub_1000(_QWORD *a1, unsigned int a2, __int64 a3)
+-{
+-  int v1;
+-
+-  v1 = (*(int (__fastcall **)(__int64, int))(*a1 + 8))(a1, a2);
+-  callee_a(a1, (unsigned int)(v1 - 3) > 5);
+-  if ( (*(_BYTE *)(a1 + 4) & 0x80) != 0 )
+-    return v1 & 0xFFFFFF00 | 1;
+-  return v1 & 0xFFFFFF00;
+-}
++#pragma optimize("t", on)
++unsigned int __fastcall sub_1000(_QWORD *a1, unsigned int a2, int a3)
++{
++  int v1;
++
++  v1 = (*(int (__fastcall **)(__int64, int))(*a1 + 8))(a1, a2);
++  callee_a(a1, (unsigned int)(v1 - 3) > 5);
++  if ( (*(_BYTE *)(a1 + 4) & 0x80) != 0 )
++    return v1 & 0xFFFFFF00 | 1;
++  return v1 & 0xFFFFFF00;
++}
++#pragma optimize("", on)
+== narrow: param a3 as int, for size
+-unsigned int __fastcall sub_1000(_QWORD *a1, unsigned int a2, __int64 a3)
+-{
+-  int v1;
+-
+-  v1 = (*(int (__fastcall **)(__int64, int))(*a1 + 8))(a1, a2);
+-  callee_a(a1, (unsigned int)(v1 - 3) > 5);
+-  if ( (*(_BYTE *)(a1 + 4) & 0x80) != 0 )
+-    return v1 & 0xFFFFFF00 | 1;
+-  return v1 & 0xFFFFFF00;
+-}
++#pragma optimize("s", on)
++unsigned int __fastcall sub_1000(_QWORD *a1, unsigned int a2, int a3)
++{
++  int v1;
++
++  v1 = (*(int (__fastcall **)(__int64, int))(*a1 + 8))(a1, a2);
++  callee_a(a1, (unsigned int)(v1 - 3) > 5);
++  if ( (*(_BYTE *)(a1 + 4) & 0x80) != 0 )
++    return v1 & 0xFFFFFF00 | 1;
++  return v1 & 0xFFFFFF00;
++}
++#pragma optimize("", on)
+== narrow: param a3 as unsigned int, not passed along
+-unsigned int __fastcall sub_1000(_QWORD *a1, unsigned int a2, __int64 a3)
++unsigned int __fastcall sub_1000(_QWORD *a1, unsigned int a2, unsigned int a3)
+== narrow: param a3 as unsigned int, for speed
+-unsigned int __fastcall sub_1000(_QWORD *a1, unsigned int a2, __int64 a3)
+-{
+-  int v1;
+-
+-  v1 = (*(int (__fastcall **)(__int64, int))(*a1 + 8))(a1, a2);
+-  callee_a(a1, (unsigned int)(v1 - 3) > 5);
+-  if ( (*(_BYTE *)(a1 + 4) & 0x80) != 0 )
+-    return v1 & 0xFFFFFF00 | 1;
+-  return v1 & 0xFFFFFF00;
+-}
++#pragma optimize("t", on)
++unsigned int __fastcall sub_1000(_QWORD *a1, unsigned int a2, unsigned int a3)
++{
++  int v1;
++
++  v1 = (*(int (__fastcall **)(__int64, int))(*a1 + 8))(a1, a2);
++  callee_a(a1, (unsigned int)(v1 - 3) > 5);
++  if ( (*(_BYTE *)(a1 + 4) & 0x80) != 0 )
++    return v1 & 0xFFFFFF00 | 1;
++  return v1 & 0xFFFFFF00;
++}
++#pragma optimize("", on)
+== narrow: param a3 as unsigned int, for size
+-unsigned int __fastcall sub_1000(_QWORD *a1, unsigned int a2, __int64 a3)
+-{
+-  int v1;
+-
+-  v1 = (*(int (__fastcall **)(__int64, int))(*a1 + 8))(a1, a2);
+-  callee_a(a1, (unsigned int)(v1 - 3) > 5);
+-  if ( (*(_BYTE *)(a1 + 4) & 0x80) != 0 )
+-    return v1 & 0xFFFFFF00 | 1;
+-  return v1 & 0xFFFFFF00;
+-}
++#pragma optimize("s", on)
++unsigned int __fastcall sub_1000(_QWORD *a1, unsigned int a2, unsigned int a3)
++{
++  int v1;
++
++  v1 = (*(int (__fastcall **)(__int64, int))(*a1 + 8))(a1, a2);
++  callee_a(a1, (unsigned int)(v1 - 3) > 5);
++  if ( (*(_BYTE *)(a1 + 4) & 0x80) != 0 )
++    return v1 & 0xFFFFFF00 | 1;
++  return v1 & 0xFFFFFF00;
++}
++#pragma optimize("", on)
+== narrow: param a3 as char, not passed along
+-unsigned int __fastcall sub_1000(_QWORD *a1, unsigned int a2, __int64 a3)
++unsigned int __fastcall sub_1000(_QWORD *a1, unsigned int a2, char a3)
+== narrow: param a3 as char, for speed
+-unsigned int __fastcall sub_1000(_QWORD *a1, unsigned int a2, __int64 a3)
+-{
+-  int v1;
+-
+-  v1 = (*(int (__fastcall **)(__int64, int))(*a1 + 8))(a1, a2);
+-  callee_a(a1, (unsigned int)(v1 - 3) > 5);
+-  if ( (*(_BYTE *)(a1 + 4) & 0x80) != 0 )
+-    return v1 & 0xFFFFFF00 | 1;
+-  return v1 & 0xFFFFFF00;
+-}
++#pragma optimize("t", on)
++unsigned int __fastcall sub_1000(_QWORD *a1, unsigned int a2, char a3)
++{
++  int v1;
++
++  v1 = (*(int (__fastcall **)(__int64, int))(*a1 + 8))(a1, a2);
++  callee_a(a1, (unsigned int)(v1 - 3) > 5);
++  if ( (*(_BYTE *)(a1 + 4) & 0x80) != 0 )
++    return v1 & 0xFFFFFF00 | 1;
++  return v1 & 0xFFFFFF00;
++}
++#pragma optimize("", on)
+== narrow: param a3 as char, for size
+-unsigned int __fastcall sub_1000(_QWORD *a1, unsigned int a2, __int64 a3)
+-{
+-  int v1;
+-
+-  v1 = (*(int (__fastcall **)(__int64, int))(*a1 + 8))(a1, a2);
+-  callee_a(a1, (unsigned int)(v1 - 3) > 5);
+-  if ( (*(_BYTE *)(a1 + 4) & 0x80) != 0 )
+-    return v1 & 0xFFFFFF00 | 1;
+-  return v1 & 0xFFFFFF00;
+-}
++#pragma optimize("s", on)
++unsigned int __fastcall sub_1000(_QWORD *a1, unsigned int a2, char a3)
++{
++  int v1;
++
++  v1 = (*(int (__fastcall **)(__int64, int))(*a1 + 8))(a1, a2);
++  callee_a(a1, (unsigned int)(v1 - 3) > 5);
++  if ( (*(_BYTE *)(a1 + 4) & 0x80) != 0 )
++    return v1 & 0xFFFFFF00 | 1;
++  return v1 & 0xFFFFFF00;
++}
++#pragma optimize("", on)
+== narrow: param a3 as unsigned __int8, not passed along
+-unsigned int __fastcall sub_1000(_QWORD *a1, unsigned int a2, __int64 a3)
++unsigned int __fastcall sub_1000(_QWORD *a1, unsigned int a2, unsigned __int8 a3)
+== narrow: param a3 as unsigned __int8, for speed
+-unsigned int __fastcall sub_1000(_QWORD *a1, unsigned int a2, __int64 a3)
+-{
+-  int v1;
+-
+-  v1 = (*(int (__fastcall **)(__int64, int))(*a1 + 8))(a1, a2);
+-  callee_a(a1, (unsigned int)(v1 - 3) > 5);
+-  if ( (*(_BYTE *)(a1 + 4) & 0x80) != 0 )
+-    return v1 & 0xFFFFFF00 | 1;
+-  return v1 & 0xFFFFFF00;
+-}
++#pragma optimize("t", on)
++unsigned int __fastcall sub_1000(_QWORD *a1, unsigned int a2, unsigned __int8 a3)
++{
++  int v1;
++
++  v1 = (*(int (__fastcall **)(__int64, int))(*a1 + 8))(a1, a2);
++  callee_a(a1, (unsigned int)(v1 - 3) > 5);
++  if ( (*(_BYTE *)(a1 + 4) & 0x80) != 0 )
++    return v1 & 0xFFFFFF00 | 1;
++  return v1 & 0xFFFFFF00;
++}
++#pragma optimize("", on)
+== narrow: param a3 as unsigned __int8, for size
+-unsigned int __fastcall sub_1000(_QWORD *a1, unsigned int a2, __int64 a3)
+-{
+-  int v1;
+-
+-  v1 = (*(int (__fastcall **)(__int64, int))(*a1 + 8))(a1, a2);
+-  callee_a(a1, (unsigned int)(v1 - 3) > 5);
+-  if ( (*(_BYTE *)(a1 + 4) & 0x80) != 0 )
+-    return v1 & 0xFFFFFF00 | 1;
+-  return v1 & 0xFFFFFF00;
+-}
++#pragma optimize("s", on)
++unsigned int __fastcall sub_1000(_QWORD *a1, unsigned int a2, unsigned __int8 a3)
++{
++  int v1;
++
++  v1 = (*(int (__fastcall **)(__int64, int))(*a1 + 8))(a1, a2);
++  callee_a(a1, (unsigned int)(v1 - 3) > 5);
++  if ( (*(_BYTE *)(a1 + 4) & 0x80) != 0 )
++    return v1 & 0xFFFFFF00 | 1;
++  return v1 & 0xFFFFFF00;
++}
++#pragma optimize("", on)
+== narrow: param a3 as bool, not passed along
+-unsigned int __fastcall sub_1000(_QWORD *a1, unsigned int a2, __int64 a3)
++unsigned int __fastcall sub_1000(_QWORD *a1, unsigned int a2, bool a3)
+== narrow: param a3 as bool, for speed
+-unsigned int __fastcall sub_1000(_QWORD *a1, unsigned int a2, __int64 a3)
+-{
+-  int v1;
+-
+-  v1 = (*(int (__fastcall **)(__int64, int))(*a1 + 8))(a1, a2);
+-  callee_a(a1, (unsigned int)(v1 - 3) > 5);
+-  if ( (*(_BYTE *)(a1 + 4) & 0x80) != 0 )
+-    return v1 & 0xFFFFFF00 | 1;
+-  return v1 & 0xFFFFFF00;
+-}
++#pragma optimize("t", on)
++unsigned int __fastcall sub_1000(_QWORD *a1, unsigned int a2, bool a3)
++{
++  int v1;
++
++  v1 = (*(int (__fastcall **)(__int64, int))(*a1 + 8))(a1, a2);
++  callee_a(a1, (unsigned int)(v1 - 3) > 5);
++  if ( (*(_BYTE *)(a1 + 4) & 0x80) != 0 )
++    return v1 & 0xFFFFFF00 | 1;
++  return v1 & 0xFFFFFF00;
++}
++#pragma optimize("", on)
+== narrow: param a3 as bool, for size
+-unsigned int __fastcall sub_1000(_QWORD *a1, unsigned int a2, __int64 a3)
+-{
+-  int v1;
+-
+-  v1 = (*(int (__fastcall **)(__int64, int))(*a1 + 8))(a1, a2);
+-  callee_a(a1, (unsigned int)(v1 - 3) > 5);
+-  if ( (*(_BYTE *)(a1 + 4) & 0x80) != 0 )
+-    return v1 & 0xFFFFFF00 | 1;
+-  return v1 & 0xFFFFFF00;
+-}
++#pragma optimize("s", on)
++unsigned int __fastcall sub_1000(_QWORD *a1, unsigned int a2, bool a3)
++{
++  int v1;
++
++  v1 = (*(int (__fastcall **)(__int64, int))(*a1 + 8))(a1, a2);
++  callee_a(a1, (unsigned int)(v1 - 3) > 5);
++  if ( (*(_BYTE *)(a1 + 4) & 0x80) != 0 )
++    return v1 & 0xFFFFFF00 | 1;
++  return v1 & 0xFFFFFF00;
++}
++#pragma optimize("", on)
+@ stores
+== local: param a2 as char
+-void __fastcall sub_1000(_DWORD *a1, __int64 a2)
++void __fastcall sub_1000(_DWORD *a1, char a2)
+== local: param a2 as unsigned __int8
+-void __fastcall sub_1000(_DWORD *a1, __int64 a2)
++void __fastcall sub_1000(_DWORD *a1, unsigned __int8 a2)
+== local: param a2 as __int16
+-void __fastcall sub_1000(_DWORD *a1, __int64 a2)
++void __fastcall sub_1000(_DWORD *a1, __int16 a2)
+== local: param a2 as unsigned __int16
+-void __fastcall sub_1000(_DWORD *a1, __int64 a2)
++void __fastcall sub_1000(_DWORD *a1, unsigned __int16 a2)
+== local: param a2 as int
+-void __fastcall sub_1000(_DWORD *a1, __int64 a2)
++void __fastcall sub_1000(_DWORD *a1, int a2)
+== local: param a2 as unsigned int
+-void __fastcall sub_1000(_DWORD *a1, __int64 a2)
++void __fastcall sub_1000(_DWORD *a1, unsigned int a2)
+== local: param a2 as unsigned __int64
+-void __fastcall sub_1000(_DWORD *a1, __int64 a2)
++void __fastcall sub_1000(_DWORD *a1, unsigned __int64 a2)
+== store: L8 bracket byte store with compiler barriers
+-  *(_BYTE *)(a2 + 12) = 1;
++  _ReadWriteBarrier(); *(_BYTE *)(a2 + 12) = 1; _ReadWriteBarrier();
+== store: L7 keep neighboring stores ordered
+-  *(_DWORD *)(a2 + 8) = 0x12345678;
++  *(_DWORD *)(a2 + 8) = 0x12345678; _ReadWriteBarrier();
+== store: L8 keep neighboring stores ordered
+-  *(_BYTE *)(a2 + 12) = 1;
++  *(_BYTE *)(a2 + 12) = 1; _ReadWriteBarrier();
+== store: L7 split store lo,hi
+-  *(_DWORD *)(a2 + 8) = 0x12345678;
++  { *(_WORD *)((a2 + 8)) = 0x5678; *(_WORD *)((char *)((a2 + 8)) + 2) = 0x1234; }
+== store: L7 split store hi,lo
+-  *(_DWORD *)(a2 + 8) = 0x12345678;
++  { *(_WORD *)((char *)((a2 + 8)) + 2) = 0x1234; *(_WORD *)((a2 + 8)) = 0x5678; }
+== store: L9 zero store as memset
+-  *(_DWORD *)(a2 + 16) = 0;
++  memset((void *)((a2 + 16)), 0, 4);
+== store: L9 split store lo,hi
+-  *(_DWORD *)(a2 + 16) = 0;
++  { *(_WORD *)((a2 + 16)) = 0x0; *(_WORD *)((char *)((a2 + 16)) + 2) = 0x0; }
+== store: L9 split store hi,lo
+-  *(_DWORD *)(a2 + 16) = 0;
++  { *(_WORD *)((char *)((a2 + 16)) + 2) = 0x0; *(_WORD *)((a2 + 16)) = 0x0; }
+== reorder: swap L5-5 with L6-6
+-  *a1 = 0;
+-  a1[1] = 0;
++  a1[1] = 0;
++  *a1 = 0;
+== reorder: swap L6-6 with L7-7
+-  a1[1] = 0;
+-  *(_DWORD *)(a2 + 8) = 0x12345678;
++  *(_DWORD *)(a2 + 8) = 0x12345678;
++  a1[1] = 0;
+== reorder: swap L7-7 with L8-8
+-  *(_DWORD *)(a2 + 8) = 0x12345678;
+-  *(_BYTE *)(a2 + 12) = 1;
++  *(_BYTE *)(a2 + 12) = 1;
++  *(_DWORD *)(a2 + 8) = 0x12345678;
+== reorder: swap L8-8 with L9-9
+-  *(_BYTE *)(a2 + 12) = 1;
+-  *(_DWORD *)(a2 + 16) = 0;
++  *(_DWORD *)(a2 + 16) = 0;
++  *(_BYTE *)(a2 + 12) = 1;
+== store: favor speed for memory clear
+-void __fastcall sub_1000(_DWORD *a1, __int64 a2)
+-{
+-  int v1;
+-
+-  *a1 = 0;
+-  a1[1] = 0;
+-  *(_DWORD *)(a2 + 8) = 0x12345678;
+-  *(_BYTE *)(a2 + 12) = 1;
+-  *(_DWORD *)(a2 + 16) = 0;
+-}
++#pragma optimize("t", on)
++void __fastcall sub_1000(_DWORD *a1, __int64 a2)
++{
++  int v1;
++
++  *a1 = 0;
++  a1[1] = 0;
++  *(_DWORD *)(a2 + 8) = 0x12345678;
++  *(_BYTE *)(a2 + 12) = 1;
++  *(_DWORD *)(a2 + 16) = 0;
++}
++#pragma optimize("", on)
+== store: L5 indexed zero store as memset
+-  *a1 = 0;
++  memset(a1, 0, 4);
+== store: keep indexed stores L5-6 separate
+-  *a1 = 0;
++  *a1 = 0; _ReadWriteBarrier();
+== store: L6 indexed zero store as memset
+-  a1[1] = 0;
++  memset(a1 + 1, 0, 4);
+== narrow: param a2 as int, not passed along
+-void __fastcall sub_1000(_DWORD *a1, __int64 a2)
++void __fastcall sub_1000(_DWORD *a1, int a2)
+== narrow: param a2 as int, for speed
+-void __fastcall sub_1000(_DWORD *a1, __int64 a2)
+-{
+-  int v1;
+-
+-  *a1 = 0;
+-  a1[1] = 0;
+-  *(_DWORD *)(a2 + 8) = 0x12345678;
+-  *(_BYTE *)(a2 + 12) = 1;
+-  *(_DWORD *)(a2 + 16) = 0;
+-}
++#pragma optimize("t", on)
++void __fastcall sub_1000(_DWORD *a1, int a2)
++{
++  int v1;
++
++  *a1 = 0;
++  a1[1] = 0;
++  *(_DWORD *)(a2 + 8) = 0x12345678;
++  *(_BYTE *)(a2 + 12) = 1;
++  *(_DWORD *)(a2 + 16) = 0;
++}
++#pragma optimize("", on)
+== narrow: param a2 as int, for size
+-void __fastcall sub_1000(_DWORD *a1, __int64 a2)
+-{
+-  int v1;
+-
+-  *a1 = 0;
+-  a1[1] = 0;
+-  *(_DWORD *)(a2 + 8) = 0x12345678;
+-  *(_BYTE *)(a2 + 12) = 1;
+-  *(_DWORD *)(a2 + 16) = 0;
+-}
++#pragma optimize("s", on)
++void __fastcall sub_1000(_DWORD *a1, int a2)
++{
++  int v1;
++
++  *a1 = 0;
++  a1[1] = 0;
++  *(_DWORD *)(a2 + 8) = 0x12345678;
++  *(_BYTE *)(a2 + 12) = 1;
++  *(_DWORD *)(a2 + 16) = 0;
++}
++#pragma optimize("", on)
+== narrow: param a2 as unsigned int, not passed along
+-void __fastcall sub_1000(_DWORD *a1, __int64 a2)
++void __fastcall sub_1000(_DWORD *a1, unsigned int a2)
+== narrow: param a2 as unsigned int, for speed
+-void __fastcall sub_1000(_DWORD *a1, __int64 a2)
+-{
+-  int v1;
+-
+-  *a1 = 0;
+-  a1[1] = 0;
+-  *(_DWORD *)(a2 + 8) = 0x12345678;
+-  *(_BYTE *)(a2 + 12) = 1;
+-  *(_DWORD *)(a2 + 16) = 0;
+-}
++#pragma optimize("t", on)
++void __fastcall sub_1000(_DWORD *a1, unsigned int a2)
++{
++  int v1;
++
++  *a1 = 0;
++  a1[1] = 0;
++  *(_DWORD *)(a2 + 8) = 0x12345678;
++  *(_BYTE *)(a2 + 12) = 1;
++  *(_DWORD *)(a2 + 16) = 0;
++}
++#pragma optimize("", on)
+== narrow: param a2 as unsigned int, for size
+-void __fastcall sub_1000(_DWORD *a1, __int64 a2)
+-{
+-  int v1;
+-
+-  *a1 = 0;
+-  a1[1] = 0;
+-  *(_DWORD *)(a2 + 8) = 0x12345678;
+-  *(_BYTE *)(a2 + 12) = 1;
+-  *(_DWORD *)(a2 + 16) = 0;
+-}
++#pragma optimize("s", on)
++void __fastcall sub_1000(_DWORD *a1, unsigned int a2)
++{
++  int v1;
++
++  *a1 = 0;
++  a1[1] = 0;
++  *(_DWORD *)(a2 + 8) = 0x12345678;
++  *(_BYTE *)(a2 + 12) = 1;
++  *(_DWORD *)(a2 + 16) = 0;
++}
++#pragma optimize("", on)
+== narrow: param a2 as char, not passed along
+-void __fastcall sub_1000(_DWORD *a1, __int64 a2)
++void __fastcall sub_1000(_DWORD *a1, char a2)
+== narrow: param a2 as char, for speed
+-void __fastcall sub_1000(_DWORD *a1, __int64 a2)
+-{
+-  int v1;
+-
+-  *a1 = 0;
+-  a1[1] = 0;
+-  *(_DWORD *)(a2 + 8) = 0x12345678;
+-  *(_BYTE *)(a2 + 12) = 1;
+-  *(_DWORD *)(a2 + 16) = 0;
+-}
++#pragma optimize("t", on)
++void __fastcall sub_1000(_DWORD *a1, char a2)
++{
++  int v1;
++
++  *a1 = 0;
++  a1[1] = 0;
++  *(_DWORD *)(a2 + 8) = 0x12345678;
++  *(_BYTE *)(a2 + 12) = 1;
++  *(_DWORD *)(a2 + 16) = 0;
++}
++#pragma optimize("", on)
+== narrow: param a2 as char, for size
+-void __fastcall sub_1000(_DWORD *a1, __int64 a2)
+-{
+-  int v1;
+-
+-  *a1 = 0;
+-  a1[1] = 0;
+-  *(_DWORD *)(a2 + 8) = 0x12345678;
+-  *(_BYTE *)(a2 + 12) = 1;
+-  *(_DWORD *)(a2 + 16) = 0;
+-}
++#pragma optimize("s", on)
++void __fastcall sub_1000(_DWORD *a1, char a2)
++{
++  int v1;
++
++  *a1 = 0;
++  a1[1] = 0;
++  *(_DWORD *)(a2 + 8) = 0x12345678;
++  *(_BYTE *)(a2 + 12) = 1;
++  *(_DWORD *)(a2 + 16) = 0;
++}
++#pragma optimize("", on)
+== narrow: param a2 as unsigned __int8, not passed along
+-void __fastcall sub_1000(_DWORD *a1, __int64 a2)
++void __fastcall sub_1000(_DWORD *a1, unsigned __int8 a2)
+== narrow: param a2 as unsigned __int8, for speed
+-void __fastcall sub_1000(_DWORD *a1, __int64 a2)
+-{
+-  int v1;
+-
+-  *a1 = 0;
+-  a1[1] = 0;
+-  *(_DWORD *)(a2 + 8) = 0x12345678;
+-  *(_BYTE *)(a2 + 12) = 1;
+-  *(_DWORD *)(a2 + 16) = 0;
+-}
++#pragma optimize("t", on)
++void __fastcall sub_1000(_DWORD *a1, unsigned __int8 a2)
++{
++  int v1;
++
++  *a1 = 0;
++  a1[1] = 0;
++  *(_DWORD *)(a2 + 8) = 0x12345678;
++  *(_BYTE *)(a2 + 12) = 1;
++  *(_DWORD *)(a2 + 16) = 0;
++}
++#pragma optimize("", on)
+== narrow: param a2 as unsigned __int8, for size
+-void __fastcall sub_1000(_DWORD *a1, __int64 a2)
+-{
+-  int v1;
+-
+-  *a1 = 0;
+-  a1[1] = 0;
+-  *(_DWORD *)(a2 + 8) = 0x12345678;
+-  *(_BYTE *)(a2 + 12) = 1;
+-  *(_DWORD *)(a2 + 16) = 0;
+-}
++#pragma optimize("s", on)
++void __fastcall sub_1000(_DWORD *a1, unsigned __int8 a2)
++{
++  int v1;
++
++  *a1 = 0;
++  a1[1] = 0;
++  *(_DWORD *)(a2 + 8) = 0x12345678;
++  *(_BYTE *)(a2 + 12) = 1;
++  *(_DWORD *)(a2 + 16) = 0;
++}
++#pragma optimize("", on)
+== narrow: param a2 as bool, not passed along
+-void __fastcall sub_1000(_DWORD *a1, __int64 a2)
++void __fastcall sub_1000(_DWORD *a1, bool a2)
+== narrow: param a2 as bool, for speed
+-void __fastcall sub_1000(_DWORD *a1, __int64 a2)
+-{
+-  int v1;
+-
+-  *a1 = 0;
+-  a1[1] = 0;
+-  *(_DWORD *)(a2 + 8) = 0x12345678;
+-  *(_BYTE *)(a2 + 12) = 1;
+-  *(_DWORD *)(a2 + 16) = 0;
+-}
++#pragma optimize("t", on)
++void __fastcall sub_1000(_DWORD *a1, bool a2)
++{
++  int v1;
++
++  *a1 = 0;
++  a1[1] = 0;
++  *(_DWORD *)(a2 + 8) = 0x12345678;
++  *(_BYTE *)(a2 + 12) = 1;
++  *(_DWORD *)(a2 + 16) = 0;
++}
++#pragma optimize("", on)
+== narrow: param a2 as bool, for size
+-void __fastcall sub_1000(_DWORD *a1, __int64 a2)
+-{
+-  int v1;
+-
+-  *a1 = 0;
+-  a1[1] = 0;
+-  *(_DWORD *)(a2 + 8) = 0x12345678;
+-  *(_BYTE *)(a2 + 12) = 1;
+-  *(_DWORD *)(a2 + 16) = 0;
+-}
++#pragma optimize("s", on)
++void __fastcall sub_1000(_DWORD *a1, bool a2)
++{
++  int v1;
++
++  *a1 = 0;
++  a1[1] = 0;
++  *(_DWORD *)(a2 + 8) = 0x12345678;
++  *(_BYTE *)(a2 + 12) = 1;
++  *(_DWORD *)(a2 + 16) = 0;
++}
++#pragma optimize("", on)
+@ speed
+== local: param a1 as char
+-void __fastcall sub_1000(__int64 a1)
++void __fastcall sub_1000(char a1)
+== local: param a1 as unsigned __int8
+-void __fastcall sub_1000(__int64 a1)
++void __fastcall sub_1000(unsigned __int8 a1)
+== local: param a1 as __int16
+-void __fastcall sub_1000(__int64 a1)
++void __fastcall sub_1000(__int16 a1)
+== local: param a1 as unsigned __int16
+-void __fastcall sub_1000(__int64 a1)
++void __fastcall sub_1000(unsigned __int16 a1)
+== local: param a1 as int
+-void __fastcall sub_1000(__int64 a1)
++void __fastcall sub_1000(int a1)
+== local: param a1 as unsigned int
+-void __fastcall sub_1000(__int64 a1)
++void __fastcall sub_1000(unsigned int a1)
+== local: param a1 as unsigned __int64
+-void __fastcall sub_1000(__int64 a1)
++void __fastcall sub_1000(unsigned __int64 a1)
+== store: L3 keep neighboring stores ordered
+-  *(_DWORD *)(a1 + 8) = 1;
++  *(_DWORD *)(a1 + 8) = 1; _ReadWriteBarrier();
+== store: L3 split store lo,hi
+-  *(_DWORD *)(a1 + 8) = 1;
++  { *(_WORD *)((a1 + 8)) = 0x1; *(_WORD *)((char *)((a1 + 8)) + 2) = 0x0; }
+== store: L3 split store hi,lo
+-  *(_DWORD *)(a1 + 8) = 1;
++  { *(_WORD *)((char *)((a1 + 8)) + 2) = 0x0; *(_WORD *)((a1 + 8)) = 0x1; }
+== store: L4 split store lo,hi
+-  *(_QWORD *)(a1 + 16) = 2;
++  { *(_DWORD *)((a1 + 16)) = 0x2; *(_DWORD *)((char *)((a1 + 16)) + 4) = 0x0; }
+== store: L4 split store hi,lo
+-  *(_QWORD *)(a1 + 16) = 2;
++  { *(_DWORD *)((char *)((a1 + 16)) + 4) = 0x0; *(_DWORD *)((a1 + 16)) = 0x2; }
+== reorder: swap L3-3 with L4-4
+-  *(_DWORD *)(a1 + 8) = 1;
+-  *(_QWORD *)(a1 + 16) = 2;
++  *(_QWORD *)(a1 + 16) = 2;
++  *(_DWORD *)(a1 + 8) = 1;
+== global: favor speed for constant stores
+-void __fastcall sub_1000(__int64 a1)
+-{
+-  *(_DWORD *)(a1 + 8) = 1;
+-  *(_QWORD *)(a1 + 16) = 2;
+-}
++#pragma optimize("t", on)
++void __fastcall sub_1000(__int64 a1)
++{
++  *(_DWORD *)(a1 + 8) = 1;
++  *(_QWORD *)(a1 + 16) = 2;
++}
++#pragma optimize("", on)
+@ compare
+== ret: return char
+-int __fastcall sub_1000(_DWORD *a1, _DWORD *a2)
++char __fastcall sub_1000(_DWORD *a1, _DWORD *a2)
+== ret: return unsigned __int8
+-int __fastcall sub_1000(_DWORD *a1, _DWORD *a2)
++unsigned __int8 __fastcall sub_1000(_DWORD *a1, _DWORD *a2)
+== ret: return __int16
+-int __fastcall sub_1000(_DWORD *a1, _DWORD *a2)
++__int16 __fastcall sub_1000(_DWORD *a1, _DWORD *a2)
+== ret: return unsigned __int16
+-int __fastcall sub_1000(_DWORD *a1, _DWORD *a2)
++unsigned __int16 __fastcall sub_1000(_DWORD *a1, _DWORD *a2)
+== ret: return unsigned int
+-int __fastcall sub_1000(_DWORD *a1, _DWORD *a2)
++unsigned int __fastcall sub_1000(_DWORD *a1, _DWORD *a2)
+== ret: return __int64
+-int __fastcall sub_1000(_DWORD *a1, _DWORD *a2)
++__int64 __fastcall sub_1000(_DWORD *a1, _DWORD *a2)
+== ret: return unsigned __int64
+-int __fastcall sub_1000(_DWORD *a1, _DWORD *a2)
++unsigned __int64 __fastcall sub_1000(_DWORD *a1, _DWORD *a2)
+== ifelse: L5 invert if/else
+-  if ( *a1 == *a2 )
+-    return 1;
+-  else
+-    return 0;
++  if ( *a1 != *a2 )
++    return 0;
++  else
++    return 1;
+== compare: L5 swap memory compare operands
+-  if ( *a1 == *a2 )
++  if ( *a2 == *a1 )
+== compare: L5 read a1 before comparison
+-  int v1;
+-
+-  if ( *a1 == *a2 )
++  _DWORD rm_compare_5;
++  int v1;
++
++  if ( (rm_compare_5 = *a1, _ReadWriteBarrier(), rm_compare_5 == *a2) )
+== compare: L5 read a2 before comparison
+-  int v1;
+-
+-  if ( *a1 == *a2 )
++  _DWORD rm_compare_5;
++  int v1;
++
++  if ( (rm_compare_5 = *a2, _ReadWriteBarrier(), rm_compare_5 == *a1) )
+@ fence
+== local: param a1 as char
+-void __fastcall sub_1000(__int64 a1)
++void __fastcall sub_1000(char a1)
+== local: param a1 as unsigned __int8
+-void __fastcall sub_1000(__int64 a1)
++void __fastcall sub_1000(unsigned __int8 a1)
+== local: param a1 as __int16
+-void __fastcall sub_1000(__int64 a1)
++void __fastcall sub_1000(__int16 a1)
+== local: param a1 as unsigned __int16
+-void __fastcall sub_1000(__int64 a1)
++void __fastcall sub_1000(unsigned __int16 a1)
+== local: param a1 as int
+-void __fastcall sub_1000(__int64 a1)
++void __fastcall sub_1000(int a1)
+== local: param a1 as unsigned int
+-void __fastcall sub_1000(__int64 a1)
++void __fastcall sub_1000(unsigned int a1)
+== local: param a1 as unsigned __int64
+-void __fastcall sub_1000(__int64 a1)
++void __fastcall sub_1000(unsigned __int64 a1)
+== local: local v1 as char
+-  int v1;
++  char v1;
+== local: local v1 as unsigned __int8
+-  int v1;
++  unsigned __int8 v1;
+== local: local v1 as __int16
+-  int v1;
++  __int16 v1;
+== local: local v1 as unsigned __int16
+-  int v1;
++  unsigned __int16 v1;
+== local: local v1 as unsigned int
+-  int v1;
++  unsigned int v1;
+== local: local v1 as __int64
+-  int v1;
++  __int64 v1;
+== local: local v1 as unsigned __int64
+-  int v1;
++  unsigned __int64 v1;
+== cast: L6 _InterlockedOr arg 2 as (char)
+-  _InterlockedOr((volatile long *)&v1, 0);
++  _InterlockedOr((volatile long *)&v1, (char)(0));
+== cast: L6 _InterlockedOr arg 2 as (unsigned __int8)
+-  _InterlockedOr((volatile long *)&v1, 0);
++  _InterlockedOr((volatile long *)&v1, (unsigned __int8)(0));
+== cast: L6 _InterlockedOr arg 2 as (__int16)
+-  _InterlockedOr((volatile long *)&v1, 0);
++  _InterlockedOr((volatile long *)&v1, (__int16)(0));
+== cast: L6 _InterlockedOr arg 2 as (unsigned __int16)
+-  _InterlockedOr((volatile long *)&v1, 0);
++  _InterlockedOr((volatile long *)&v1, (unsigned __int16)(0));
+== cast: L6 _InterlockedOr arg 2 as (int)
+-  _InterlockedOr((volatile long *)&v1, 0);
++  _InterlockedOr((volatile long *)&v1, (int)(0));
+== cast: L6 _InterlockedOr arg 2 as (unsigned int)
+-  _InterlockedOr((volatile long *)&v1, 0);
++  _InterlockedOr((volatile long *)&v1, (unsigned int)(0));
+== cast: L6 _InterlockedOr arg 2 as (__int64)
+-  _InterlockedOr((volatile long *)&v1, 0);
++  _InterlockedOr((volatile long *)&v1, (__int64)(0));
+== cast: L6 _InterlockedOr arg 2 as (unsigned __int64)
+-  _InterlockedOr((volatile long *)&v1, 0);
++  _InterlockedOr((volatile long *)&v1, (unsigned __int64)(0));
+== store: L7 split store lo,hi
+-  *(_DWORD *)a1 = 1;
++  { *(_WORD *)(a1) = 0x1; *(_WORD *)((char *)(a1) + 2) = 0x0; }
+== store: L7 split store hi,lo
+-  *(_DWORD *)a1 = 1;
++  { *(_WORD *)((char *)(a1) + 2) = 0x0; *(_WORD *)(a1) = 0x1; }
+== reorder: swap L6-6 with L7-7
+-  _InterlockedOr((volatile long *)&v1, 0);
+-  *(_DWORD *)a1 = 1;
++  *(_DWORD *)a1 = 1;
++  _InterlockedOr((volatile long *)&v1, 0);
+== fence: L6 restore stack store fence
+-  int v1;
+-  int v2;
+-
+-  _InterlockedOr((volatile long *)&v1, 0);
++  int v2;
++
++  __faststorefence();
+@ double-varargs
+== fp-varargs: L4 restore FP vararg 2
+-  log_line("%f", COERCE_UNSIGNED_INT64((double)a1));
++  log_line("%f", (double)a1);
+== cast: L4 log_line arg 1 as (char)
+-  log_line("%f", COERCE_UNSIGNED_INT64((double)a1));
++  log_line((char)("%f"), COERCE_UNSIGNED_INT64((double)a1));
+== cast: L4 log_line arg 1 as (unsigned __int8)
+-  log_line("%f", COERCE_UNSIGNED_INT64((double)a1));
++  log_line((unsigned __int8)("%f"), COERCE_UNSIGNED_INT64((double)a1));
+== cast: L4 log_line arg 1 as (__int16)
+-  log_line("%f", COERCE_UNSIGNED_INT64((double)a1));
++  log_line((__int16)("%f"), COERCE_UNSIGNED_INT64((double)a1));
+== cast: L4 log_line arg 1 as (unsigned __int16)
+-  log_line("%f", COERCE_UNSIGNED_INT64((double)a1));
++  log_line((unsigned __int16)("%f"), COERCE_UNSIGNED_INT64((double)a1));
+== cast: L4 log_line arg 1 as (int)
+-  log_line("%f", COERCE_UNSIGNED_INT64((double)a1));
++  log_line((int)("%f"), COERCE_UNSIGNED_INT64((double)a1));
+== cast: L4 log_line arg 1 as (unsigned int)
+-  log_line("%f", COERCE_UNSIGNED_INT64((double)a1));
++  log_line((unsigned int)("%f"), COERCE_UNSIGNED_INT64((double)a1));
+== cast: L4 log_line arg 1 as (__int64)
+-  log_line("%f", COERCE_UNSIGNED_INT64((double)a1));
++  log_line((__int64)("%f"), COERCE_UNSIGNED_INT64((double)a1));
+== cast: L4 log_line arg 1 as (unsigned __int64)
+-  log_line("%f", COERCE_UNSIGNED_INT64((double)a1));
++  log_line((unsigned __int64)("%f"), COERCE_UNSIGNED_INT64((double)a1));
+== cast: L4 log_line arg 2 as (char)
+-  log_line("%f", COERCE_UNSIGNED_INT64((double)a1));
++  log_line("%f", (char)(COERCE_UNSIGNED_INT64((double)a1)));
+== cast: L4 log_line arg 2 as (unsigned __int8)
+-  log_line("%f", COERCE_UNSIGNED_INT64((double)a1));
++  log_line("%f", (unsigned __int8)(COERCE_UNSIGNED_INT64((double)a1)));
+== cast: L4 log_line arg 2 as (__int16)
+-  log_line("%f", COERCE_UNSIGNED_INT64((double)a1));
++  log_line("%f", (__int16)(COERCE_UNSIGNED_INT64((double)a1)));
+== cast: L4 log_line arg 2 as (unsigned __int16)
+-  log_line("%f", COERCE_UNSIGNED_INT64((double)a1));
++  log_line("%f", (unsigned __int16)(COERCE_UNSIGNED_INT64((double)a1)));
+== cast: L4 log_line arg 2 as (int)
+-  log_line("%f", COERCE_UNSIGNED_INT64((double)a1));
++  log_line("%f", (int)(COERCE_UNSIGNED_INT64((double)a1)));
+== cast: L4 log_line arg 2 as (unsigned int)
+-  log_line("%f", COERCE_UNSIGNED_INT64((double)a1));
++  log_line("%f", (unsigned int)(COERCE_UNSIGNED_INT64((double)a1)));
+== cast: L4 log_line arg 2 as (__int64)
+-  log_line("%f", COERCE_UNSIGNED_INT64((double)a1));
++  log_line("%f", (__int64)(COERCE_UNSIGNED_INT64((double)a1)));
+== cast: L4 log_line arg 2 as (unsigned __int64)
+-  log_line("%f", COERCE_UNSIGNED_INT64((double)a1));
++  log_line("%f", (unsigned __int64)(COERCE_UNSIGNED_INT64((double)a1)));
+== cast: L4 COERCE_UNSIGNED_INT64 arg 1 as (char)
+-  log_line("%f", COERCE_UNSIGNED_INT64((double)a1));
++  log_line("%f", COERCE_UNSIGNED_INT64((char)((double)a1)));
+== cast: L4 COERCE_UNSIGNED_INT64 arg 1 as (unsigned __int8)
+-  log_line("%f", COERCE_UNSIGNED_INT64((double)a1));
++  log_line("%f", COERCE_UNSIGNED_INT64((unsigned __int8)((double)a1)));
+== cast: L4 COERCE_UNSIGNED_INT64 arg 1 as (__int16)
+-  log_line("%f", COERCE_UNSIGNED_INT64((double)a1));
++  log_line("%f", COERCE_UNSIGNED_INT64((__int16)((double)a1)));
+== cast: L4 COERCE_UNSIGNED_INT64 arg 1 as (unsigned __int16)
+-  log_line("%f", COERCE_UNSIGNED_INT64((double)a1));
++  log_line("%f", COERCE_UNSIGNED_INT64((unsigned __int16)((double)a1)));
+== cast: L4 COERCE_UNSIGNED_INT64 arg 1 as (int)
+-  log_line("%f", COERCE_UNSIGNED_INT64((double)a1));
++  log_line("%f", COERCE_UNSIGNED_INT64((int)((double)a1)));
+== cast: L4 COERCE_UNSIGNED_INT64 arg 1 as (unsigned int)
+-  log_line("%f", COERCE_UNSIGNED_INT64((double)a1));
++  log_line("%f", COERCE_UNSIGNED_INT64((unsigned int)((double)a1)));
+== cast: L4 COERCE_UNSIGNED_INT64 arg 1 as (__int64)
+-  log_line("%f", COERCE_UNSIGNED_INT64((double)a1));
++  log_line("%f", COERCE_UNSIGNED_INT64((__int64)((double)a1)));
+== cast: L4 COERCE_UNSIGNED_INT64 arg 1 as (unsigned __int64)
+-  log_line("%f", COERCE_UNSIGNED_INT64((double)a1));
++  log_line("%f", COERCE_UNSIGNED_INT64((unsigned __int64)((double)a1)));
+== hoist: L4 hoist arg 2
+-  log_line("%f", COERCE_UNSIGNED_INT64((double)a1));
++  { __int64 rm_t = (__int64)(COERCE_UNSIGNED_INT64((double)a1)); log_line("%f", rm_t); }
+@ stack-float
+== local: param a1 as char
+-float __fastcall sub_1000(int a1, int a2, int a3, int a4, int a5)
++float __fastcall sub_1000(char a1, int a2, int a3, int a4, int a5)
+== local: param a1 as unsigned __int8
+-float __fastcall sub_1000(int a1, int a2, int a3, int a4, int a5)
++float __fastcall sub_1000(unsigned __int8 a1, int a2, int a3, int a4, int a5)
+== local: param a1 as __int16
+-float __fastcall sub_1000(int a1, int a2, int a3, int a4, int a5)
++float __fastcall sub_1000(__int16 a1, int a2, int a3, int a4, int a5)
+== local: param a1 as unsigned __int16
+-float __fastcall sub_1000(int a1, int a2, int a3, int a4, int a5)
++float __fastcall sub_1000(unsigned __int16 a1, int a2, int a3, int a4, int a5)
+== local: param a1 as unsigned int
+-float __fastcall sub_1000(int a1, int a2, int a3, int a4, int a5)
++float __fastcall sub_1000(unsigned int a1, int a2, int a3, int a4, int a5)
+== local: param a1 as __int64
+-float __fastcall sub_1000(int a1, int a2, int a3, int a4, int a5)
++float __fastcall sub_1000(__int64 a1, int a2, int a3, int a4, int a5)
+== local: param a1 as unsigned __int64
+-float __fastcall sub_1000(int a1, int a2, int a3, int a4, int a5)
++float __fastcall sub_1000(unsigned __int64 a1, int a2, int a3, int a4, int a5)
+== local: param a5 as char
+-float __fastcall sub_1000(int a1, int a2, int a3, int a4, int a5)
++float __fastcall sub_1000(int a1, int a2, int a3, int a4, char a5)
+== local: param a5 as unsigned __int8
+-float __fastcall sub_1000(int a1, int a2, int a3, int a4, int a5)
++float __fastcall sub_1000(int a1, int a2, int a3, int a4, unsigned __int8 a5)
+== local: param a5 as __int16
+-float __fastcall sub_1000(int a1, int a2, int a3, int a4, int a5)
++float __fastcall sub_1000(int a1, int a2, int a3, int a4, __int16 a5)
+== local: param a5 as unsigned __int16
+-float __fastcall sub_1000(int a1, int a2, int a3, int a4, int a5)
++float __fastcall sub_1000(int a1, int a2, int a3, int a4, unsigned __int16 a5)
+== local: param a5 as unsigned int
+-float __fastcall sub_1000(int a1, int a2, int a3, int a4, int a5)
++float __fastcall sub_1000(int a1, int a2, int a3, int a4, unsigned int a5)
+== local: param a5 as __int64
+-float __fastcall sub_1000(int a1, int a2, int a3, int a4, int a5)
++float __fastcall sub_1000(int a1, int a2, int a3, int a4, __int64 a5)
+== local: param a5 as unsigned __int64
+-float __fastcall sub_1000(int a1, int a2, int a3, int a4, int a5)
++float __fastcall sub_1000(int a1, int a2, int a3, int a4, unsigned __int64 a5)
+== bitcast: load floating stack parameter a5
+-  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
++  return (*(const float *)&a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
+== bitcast: L3 load float directly
+-  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
++  return COERCE_FLOAT(a5) + *(float *)(a1 + 4);
+== cast: L3 COERCE_FLOAT arg 1 as (char)
+-  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
++  return COERCE_FLOAT((char)(a5)) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
+== cast: L3 COERCE_FLOAT arg 1 as (unsigned __int8)
+-  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
++  return COERCE_FLOAT((unsigned __int8)(a5)) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
+== cast: L3 COERCE_FLOAT arg 1 as (__int16)
+-  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
++  return COERCE_FLOAT((__int16)(a5)) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
+== cast: L3 COERCE_FLOAT arg 1 as (unsigned __int16)
+-  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
++  return COERCE_FLOAT((unsigned __int16)(a5)) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
+== cast: L3 COERCE_FLOAT arg 1 as (int)
+-  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
++  return COERCE_FLOAT((int)(a5)) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
+== cast: L3 COERCE_FLOAT arg 1 as (unsigned int)
+-  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
++  return COERCE_FLOAT((unsigned int)(a5)) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
+== cast: L3 COERCE_FLOAT arg 1 as (__int64)
+-  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
++  return COERCE_FLOAT((__int64)(a5)) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
+== cast: L3 COERCE_FLOAT arg 1 as (unsigned __int64)
+-  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
++  return COERCE_FLOAT((unsigned __int64)(a5)) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
+== cast: L3 COERCE_FLOAT arg 1 as (char)
+-  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
++  return COERCE_FLOAT(a5) + COERCE_FLOAT((char)(*(_DWORD *)(a1 + 4)));
+== cast: L3 COERCE_FLOAT arg 1 as (unsigned __int8)
+-  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
++  return COERCE_FLOAT(a5) + COERCE_FLOAT((unsigned __int8)(*(_DWORD *)(a1 + 4)));
+== cast: L3 COERCE_FLOAT arg 1 as (__int16)
+-  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
++  return COERCE_FLOAT(a5) + COERCE_FLOAT((__int16)(*(_DWORD *)(a1 + 4)));
+== cast: L3 COERCE_FLOAT arg 1 as (unsigned __int16)
+-  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
++  return COERCE_FLOAT(a5) + COERCE_FLOAT((unsigned __int16)(*(_DWORD *)(a1 + 4)));
+== cast: L3 COERCE_FLOAT arg 1 as (int)
+-  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
++  return COERCE_FLOAT(a5) + COERCE_FLOAT((int)(*(_DWORD *)(a1 + 4)));
+== cast: L3 COERCE_FLOAT arg 1 as (unsigned int)
+-  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
++  return COERCE_FLOAT(a5) + COERCE_FLOAT((unsigned int)(*(_DWORD *)(a1 + 4)));
+== cast: L3 COERCE_FLOAT arg 1 as (__int64)
+-  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
++  return COERCE_FLOAT(a5) + COERCE_FLOAT((__int64)(*(_DWORD *)(a1 + 4)));
+== cast: L3 COERCE_FLOAT arg 1 as (unsigned __int64)
+-  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
++  return COERCE_FLOAT(a5) + COERCE_FLOAT((unsigned __int64)(*(_DWORD *)(a1 + 4)));
+== narrow: param a2 as unsigned int, not passed along
+-float __fastcall sub_1000(int a1, int a2, int a3, int a4, int a5)
++float __fastcall sub_1000(int a1, unsigned int a2, int a3, int a4, int a5)
+== narrow: param a2 as unsigned int, for speed
+-float __fastcall sub_1000(int a1, int a2, int a3, int a4, int a5)
+-{
+-  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
+-}
++#pragma optimize("t", on)
++float __fastcall sub_1000(int a1, unsigned int a2, int a3, int a4, int a5)
++{
++  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
++}
++#pragma optimize("", on)
+== narrow: param a2 as unsigned int, for size
+-float __fastcall sub_1000(int a1, int a2, int a3, int a4, int a5)
+-{
+-  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
+-}
++#pragma optimize("s", on)
++float __fastcall sub_1000(int a1, unsigned int a2, int a3, int a4, int a5)
++{
++  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
++}
++#pragma optimize("", on)
+== narrow: param a2 as char, not passed along
+-float __fastcall sub_1000(int a1, int a2, int a3, int a4, int a5)
++float __fastcall sub_1000(int a1, char a2, int a3, int a4, int a5)
+== narrow: param a2 as char, for speed
+-float __fastcall sub_1000(int a1, int a2, int a3, int a4, int a5)
+-{
+-  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
+-}
++#pragma optimize("t", on)
++float __fastcall sub_1000(int a1, char a2, int a3, int a4, int a5)
++{
++  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
++}
++#pragma optimize("", on)
+== narrow: param a2 as char, for size
+-float __fastcall sub_1000(int a1, int a2, int a3, int a4, int a5)
+-{
+-  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
+-}
++#pragma optimize("s", on)
++float __fastcall sub_1000(int a1, char a2, int a3, int a4, int a5)
++{
++  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
++}
++#pragma optimize("", on)
+== narrow: param a2 as unsigned __int8, not passed along
+-float __fastcall sub_1000(int a1, int a2, int a3, int a4, int a5)
++float __fastcall sub_1000(int a1, unsigned __int8 a2, int a3, int a4, int a5)
+== narrow: param a2 as unsigned __int8, for speed
+-float __fastcall sub_1000(int a1, int a2, int a3, int a4, int a5)
+-{
+-  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
+-}
++#pragma optimize("t", on)
++float __fastcall sub_1000(int a1, unsigned __int8 a2, int a3, int a4, int a5)
++{
++  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
++}
++#pragma optimize("", on)
+== narrow: param a2 as unsigned __int8, for size
+-float __fastcall sub_1000(int a1, int a2, int a3, int a4, int a5)
+-{
+-  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
+-}
++#pragma optimize("s", on)
++float __fastcall sub_1000(int a1, unsigned __int8 a2, int a3, int a4, int a5)
++{
++  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
++}
++#pragma optimize("", on)
+== narrow: param a2 as bool, not passed along
+-float __fastcall sub_1000(int a1, int a2, int a3, int a4, int a5)
++float __fastcall sub_1000(int a1, bool a2, int a3, int a4, int a5)
+== narrow: param a2 as bool, for speed
+-float __fastcall sub_1000(int a1, int a2, int a3, int a4, int a5)
+-{
+-  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
+-}
++#pragma optimize("t", on)
++float __fastcall sub_1000(int a1, bool a2, int a3, int a4, int a5)
++{
++  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
++}
++#pragma optimize("", on)
+== narrow: param a2 as bool, for size
+-float __fastcall sub_1000(int a1, int a2, int a3, int a4, int a5)
+-{
+-  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
+-}
++#pragma optimize("s", on)
++float __fastcall sub_1000(int a1, bool a2, int a3, int a4, int a5)
++{
++  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
++}
++#pragma optimize("", on)
+== narrow: param a2 as __int64, not passed along
+-float __fastcall sub_1000(int a1, int a2, int a3, int a4, int a5)
++float __fastcall sub_1000(int a1, __int64 a2, int a3, int a4, int a5)
+== narrow: param a2 as __int64, for speed
+-float __fastcall sub_1000(int a1, int a2, int a3, int a4, int a5)
+-{
+-  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
+-}
++#pragma optimize("t", on)
++float __fastcall sub_1000(int a1, __int64 a2, int a3, int a4, int a5)
++{
++  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
++}
++#pragma optimize("", on)
+== narrow: param a2 as __int64, for size
+-float __fastcall sub_1000(int a1, int a2, int a3, int a4, int a5)
+-{
+-  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
+-}
++#pragma optimize("s", on)
++float __fastcall sub_1000(int a1, __int64 a2, int a3, int a4, int a5)
++{
++  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
++}
++#pragma optimize("", on)
+== narrow: param a3 as unsigned int, not passed along
+-float __fastcall sub_1000(int a1, int a2, int a3, int a4, int a5)
++float __fastcall sub_1000(int a1, int a2, unsigned int a3, int a4, int a5)
+== narrow: param a3 as unsigned int, for speed
+-float __fastcall sub_1000(int a1, int a2, int a3, int a4, int a5)
+-{
+-  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
+-}
++#pragma optimize("t", on)
++float __fastcall sub_1000(int a1, int a2, unsigned int a3, int a4, int a5)
++{
++  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
++}
++#pragma optimize("", on)
+== narrow: param a3 as unsigned int, for size
+-float __fastcall sub_1000(int a1, int a2, int a3, int a4, int a5)
+-{
+-  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
+-}
++#pragma optimize("s", on)
++float __fastcall sub_1000(int a1, int a2, unsigned int a3, int a4, int a5)
++{
++  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
++}
++#pragma optimize("", on)
+== narrow: param a3 as char, not passed along
+-float __fastcall sub_1000(int a1, int a2, int a3, int a4, int a5)
++float __fastcall sub_1000(int a1, int a2, char a3, int a4, int a5)
+== narrow: param a3 as char, for speed
+-float __fastcall sub_1000(int a1, int a2, int a3, int a4, int a5)
+-{
+-  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
+-}
++#pragma optimize("t", on)
++float __fastcall sub_1000(int a1, int a2, char a3, int a4, int a5)
++{
++  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
++}
++#pragma optimize("", on)
+== narrow: param a3 as char, for size
+-float __fastcall sub_1000(int a1, int a2, int a3, int a4, int a5)
+-{
+-  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
+-}
++#pragma optimize("s", on)
++float __fastcall sub_1000(int a1, int a2, char a3, int a4, int a5)
++{
++  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
++}
++#pragma optimize("", on)
+== narrow: param a3 as unsigned __int8, not passed along
+-float __fastcall sub_1000(int a1, int a2, int a3, int a4, int a5)
++float __fastcall sub_1000(int a1, int a2, unsigned __int8 a3, int a4, int a5)
+== narrow: param a3 as unsigned __int8, for speed
+-float __fastcall sub_1000(int a1, int a2, int a3, int a4, int a5)
+-{
+-  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
+-}
++#pragma optimize("t", on)
++float __fastcall sub_1000(int a1, int a2, unsigned __int8 a3, int a4, int a5)
++{
++  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
++}
++#pragma optimize("", on)
+== narrow: param a3 as unsigned __int8, for size
+-float __fastcall sub_1000(int a1, int a2, int a3, int a4, int a5)
+-{
+-  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
+-}
++#pragma optimize("s", on)
++float __fastcall sub_1000(int a1, int a2, unsigned __int8 a3, int a4, int a5)
++{
++  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
++}
++#pragma optimize("", on)
+== narrow: param a3 as bool, not passed along
+-float __fastcall sub_1000(int a1, int a2, int a3, int a4, int a5)
++float __fastcall sub_1000(int a1, int a2, bool a3, int a4, int a5)
+== narrow: param a3 as bool, for speed
+-float __fastcall sub_1000(int a1, int a2, int a3, int a4, int a5)
+-{
+-  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
+-}
++#pragma optimize("t", on)
++float __fastcall sub_1000(int a1, int a2, bool a3, int a4, int a5)
++{
++  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
++}
++#pragma optimize("", on)
+== narrow: param a3 as bool, for size
+-float __fastcall sub_1000(int a1, int a2, int a3, int a4, int a5)
+-{
+-  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
+-}
++#pragma optimize("s", on)
++float __fastcall sub_1000(int a1, int a2, bool a3, int a4, int a5)
++{
++  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
++}
++#pragma optimize("", on)
+== narrow: param a3 as __int64, not passed along
+-float __fastcall sub_1000(int a1, int a2, int a3, int a4, int a5)
++float __fastcall sub_1000(int a1, int a2, __int64 a3, int a4, int a5)
+== narrow: param a3 as __int64, for speed
+-float __fastcall sub_1000(int a1, int a2, int a3, int a4, int a5)
+-{
+-  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
+-}
++#pragma optimize("t", on)
++float __fastcall sub_1000(int a1, int a2, __int64 a3, int a4, int a5)
++{
++  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
++}
++#pragma optimize("", on)
+== narrow: param a3 as __int64, for size
+-float __fastcall sub_1000(int a1, int a2, int a3, int a4, int a5)
+-{
+-  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
+-}
++#pragma optimize("s", on)
++float __fastcall sub_1000(int a1, int a2, __int64 a3, int a4, int a5)
++{
++  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
++}
++#pragma optimize("", on)
+== narrow: param a4 as unsigned int, not passed along
+-float __fastcall sub_1000(int a1, int a2, int a3, int a4, int a5)
++float __fastcall sub_1000(int a1, int a2, int a3, unsigned int a4, int a5)
+== narrow: param a4 as unsigned int, for speed
+-float __fastcall sub_1000(int a1, int a2, int a3, int a4, int a5)
+-{
+-  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
+-}
++#pragma optimize("t", on)
++float __fastcall sub_1000(int a1, int a2, int a3, unsigned int a4, int a5)
++{
++  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
++}
++#pragma optimize("", on)
+== narrow: param a4 as unsigned int, for size
+-float __fastcall sub_1000(int a1, int a2, int a3, int a4, int a5)
+-{
+-  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
+-}
++#pragma optimize("s", on)
++float __fastcall sub_1000(int a1, int a2, int a3, unsigned int a4, int a5)
++{
++  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
++}
++#pragma optimize("", on)
+== narrow: param a4 as char, not passed along
+-float __fastcall sub_1000(int a1, int a2, int a3, int a4, int a5)
++float __fastcall sub_1000(int a1, int a2, int a3, char a4, int a5)
+== narrow: param a4 as char, for speed
+-float __fastcall sub_1000(int a1, int a2, int a3, int a4, int a5)
+-{
+-  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
+-}
++#pragma optimize("t", on)
++float __fastcall sub_1000(int a1, int a2, int a3, char a4, int a5)
++{
++  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
++}
++#pragma optimize("", on)
+== narrow: param a4 as char, for size
+-float __fastcall sub_1000(int a1, int a2, int a3, int a4, int a5)
+-{
+-  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
+-}
++#pragma optimize("s", on)
++float __fastcall sub_1000(int a1, int a2, int a3, char a4, int a5)
++{
++  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
++}
++#pragma optimize("", on)
+== narrow: param a4 as unsigned __int8, not passed along
+-float __fastcall sub_1000(int a1, int a2, int a3, int a4, int a5)
++float __fastcall sub_1000(int a1, int a2, int a3, unsigned __int8 a4, int a5)
+== narrow: param a4 as unsigned __int8, for speed
+-float __fastcall sub_1000(int a1, int a2, int a3, int a4, int a5)
+-{
+-  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
+-}
++#pragma optimize("t", on)
++float __fastcall sub_1000(int a1, int a2, int a3, unsigned __int8 a4, int a5)
++{
++  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
++}
++#pragma optimize("", on)
+== narrow: param a4 as unsigned __int8, for size
+-float __fastcall sub_1000(int a1, int a2, int a3, int a4, int a5)
+-{
+-  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
+-}
++#pragma optimize("s", on)
++float __fastcall sub_1000(int a1, int a2, int a3, unsigned __int8 a4, int a5)
++{
++  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
++}
++#pragma optimize("", on)
+== narrow: param a4 as bool, not passed along
+-float __fastcall sub_1000(int a1, int a2, int a3, int a4, int a5)
++float __fastcall sub_1000(int a1, int a2, int a3, bool a4, int a5)
+== narrow: param a4 as bool, for speed
+-float __fastcall sub_1000(int a1, int a2, int a3, int a4, int a5)
+-{
+-  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
+-}
++#pragma optimize("t", on)
++float __fastcall sub_1000(int a1, int a2, int a3, bool a4, int a5)
++{
++  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
++}
++#pragma optimize("", on)
+== narrow: param a4 as bool, for size
+-float __fastcall sub_1000(int a1, int a2, int a3, int a4, int a5)
+-{
+-  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
+-}
++#pragma optimize("s", on)
++float __fastcall sub_1000(int a1, int a2, int a3, bool a4, int a5)
++{
++  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
++}
++#pragma optimize("", on)
+== narrow: param a4 as __int64, not passed along
+-float __fastcall sub_1000(int a1, int a2, int a3, int a4, int a5)
++float __fastcall sub_1000(int a1, int a2, int a3, __int64 a4, int a5)
+== narrow: param a4 as __int64, for speed
+-float __fastcall sub_1000(int a1, int a2, int a3, int a4, int a5)
+-{
+-  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
+-}
++#pragma optimize("t", on)
++float __fastcall sub_1000(int a1, int a2, int a3, __int64 a4, int a5)
++{
++  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
++}
++#pragma optimize("", on)
+== narrow: param a4 as __int64, for size
+-float __fastcall sub_1000(int a1, int a2, int a3, int a4, int a5)
+-{
+-  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
+-}
++#pragma optimize("s", on)
++float __fastcall sub_1000(int a1, int a2, int a3, __int64 a4, int a5)
++{
++  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
++}
++#pragma optimize("", on)
+== narrow: param a5 as unsigned int, not passed along
+-float __fastcall sub_1000(int a1, int a2, int a3, int a4, int a5)
++float __fastcall sub_1000(int a1, int a2, int a3, int a4, unsigned int a5)
+== narrow: param a5 as unsigned int, for speed
+-float __fastcall sub_1000(int a1, int a2, int a3, int a4, int a5)
+-{
+-  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
+-}
++#pragma optimize("t", on)
++float __fastcall sub_1000(int a1, int a2, int a3, int a4, unsigned int a5)
++{
++  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
++}
++#pragma optimize("", on)
+== narrow: param a5 as unsigned int, for size
+-float __fastcall sub_1000(int a1, int a2, int a3, int a4, int a5)
+-{
+-  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
+-}
++#pragma optimize("s", on)
++float __fastcall sub_1000(int a1, int a2, int a3, int a4, unsigned int a5)
++{
++  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
++}
++#pragma optimize("", on)
+== narrow: param a5 as char, not passed along
+-float __fastcall sub_1000(int a1, int a2, int a3, int a4, int a5)
++float __fastcall sub_1000(int a1, int a2, int a3, int a4, char a5)
+== narrow: param a5 as char, for speed
+-float __fastcall sub_1000(int a1, int a2, int a3, int a4, int a5)
+-{
+-  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
+-}
++#pragma optimize("t", on)
++float __fastcall sub_1000(int a1, int a2, int a3, int a4, char a5)
++{
++  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
++}
++#pragma optimize("", on)
+== narrow: param a5 as char, for size
+-float __fastcall sub_1000(int a1, int a2, int a3, int a4, int a5)
+-{
+-  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
+-}
++#pragma optimize("s", on)
++float __fastcall sub_1000(int a1, int a2, int a3, int a4, char a5)
++{
++  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
++}
++#pragma optimize("", on)
+== narrow: param a5 as unsigned __int8, not passed along
+-float __fastcall sub_1000(int a1, int a2, int a3, int a4, int a5)
++float __fastcall sub_1000(int a1, int a2, int a3, int a4, unsigned __int8 a5)
+== narrow: param a5 as unsigned __int8, for speed
+-float __fastcall sub_1000(int a1, int a2, int a3, int a4, int a5)
+-{
+-  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
+-}
++#pragma optimize("t", on)
++float __fastcall sub_1000(int a1, int a2, int a3, int a4, unsigned __int8 a5)
++{
++  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
++}
++#pragma optimize("", on)
+== narrow: param a5 as unsigned __int8, for size
+-float __fastcall sub_1000(int a1, int a2, int a3, int a4, int a5)
+-{
+-  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
+-}
++#pragma optimize("s", on)
++float __fastcall sub_1000(int a1, int a2, int a3, int a4, unsigned __int8 a5)
++{
++  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
++}
++#pragma optimize("", on)
+== narrow: param a5 as bool, not passed along
+-float __fastcall sub_1000(int a1, int a2, int a3, int a4, int a5)
++float __fastcall sub_1000(int a1, int a2, int a3, int a4, bool a5)
+== narrow: param a5 as bool, for speed
+-float __fastcall sub_1000(int a1, int a2, int a3, int a4, int a5)
+-{
+-  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
+-}
++#pragma optimize("t", on)
++float __fastcall sub_1000(int a1, int a2, int a3, int a4, bool a5)
++{
++  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
++}
++#pragma optimize("", on)
+== narrow: param a5 as bool, for size
+-float __fastcall sub_1000(int a1, int a2, int a3, int a4, int a5)
+-{
+-  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
+-}
++#pragma optimize("s", on)
++float __fastcall sub_1000(int a1, int a2, int a3, int a4, bool a5)
++{
++  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
++}
++#pragma optimize("", on)
+== narrow: param a5 as __int64, not passed along
+-float __fastcall sub_1000(int a1, int a2, int a3, int a4, int a5)
++float __fastcall sub_1000(int a1, int a2, int a3, int a4, __int64 a5)
+== narrow: param a5 as __int64, for speed
+-float __fastcall sub_1000(int a1, int a2, int a3, int a4, int a5)
+-{
+-  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
+-}
++#pragma optimize("t", on)
++float __fastcall sub_1000(int a1, int a2, int a3, int a4, __int64 a5)
++{
++  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
++}
++#pragma optimize("", on)
+== narrow: param a5 as __int64, for size
+-float __fastcall sub_1000(int a1, int a2, int a3, int a4, int a5)
+-{
+-  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
+-}
++#pragma optimize("s", on)
++float __fastcall sub_1000(int a1, int a2, int a3, int a4, __int64 a5)
++{
++  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
++}
++#pragma optimize("", on)
+@ tail-scope
+== ret: return char
+-__int64 __fastcall sub_1000(__int64 a1)
++char __fastcall sub_1000(__int64 a1)
+== ret: return unsigned __int8
+-__int64 __fastcall sub_1000(__int64 a1)
++unsigned __int8 __fastcall sub_1000(__int64 a1)
+== ret: return __int16
+-__int64 __fastcall sub_1000(__int64 a1)
++__int16 __fastcall sub_1000(__int64 a1)
+== ret: return unsigned __int16
+-__int64 __fastcall sub_1000(__int64 a1)
++unsigned __int16 __fastcall sub_1000(__int64 a1)
+== ret: return int
+-__int64 __fastcall sub_1000(__int64 a1)
++int __fastcall sub_1000(__int64 a1)
+== ret: return unsigned int
+-__int64 __fastcall sub_1000(__int64 a1)
++unsigned int __fastcall sub_1000(__int64 a1)
+== ret: return unsigned __int64
+-__int64 __fastcall sub_1000(__int64 a1)
++unsigned __int64 __fastcall sub_1000(__int64 a1)
+== local: param a1 as char
+-__int64 __fastcall sub_1000(__int64 a1)
++__int64 __fastcall sub_1000(char a1)
+== local: param a1 as unsigned __int8
+-__int64 __fastcall sub_1000(__int64 a1)
++__int64 __fastcall sub_1000(unsigned __int8 a1)
+== local: param a1 as __int16
+-__int64 __fastcall sub_1000(__int64 a1)
++__int64 __fastcall sub_1000(__int16 a1)
+== local: param a1 as unsigned __int16
+-__int64 __fastcall sub_1000(__int64 a1)
++__int64 __fastcall sub_1000(unsigned __int16 a1)
+== local: param a1 as int
+-__int64 __fastcall sub_1000(__int64 a1)
++__int64 __fastcall sub_1000(int a1)
+== local: param a1 as unsigned int
+-__int64 __fastcall sub_1000(__int64 a1)
++__int64 __fastcall sub_1000(unsigned int a1)
+== local: param a1 as unsigned __int64
+-__int64 __fastcall sub_1000(__int64 a1)
++__int64 __fastcall sub_1000(unsigned __int64 a1)
+== local: local v1 as char
+-  int v1;
++  char v1;
+== local: local v1 as unsigned __int8
+-  int v1;
++  unsigned __int8 v1;
+== local: local v1 as __int16
+-  int v1;
++  __int16 v1;
+== local: local v1 as unsigned __int16
+-  int v1;
++  unsigned __int16 v1;
+== local: local v1 as unsigned int
+-  int v1;
++  unsigned int v1;
+== local: local v1 as __int64
+-  int v1;
++  __int64 v1;
+== local: local v1 as unsigned __int64
+-  int v1;
++  unsigned __int64 v1;
+== tail-scope: end out-parameter lifetime before tail return
+-  int v1;
+-
+-  *(float *)&v1 = 0.0f;
+-  sub_2000(a1, (_DWORD *)(&v1));
+-  return sub_3000(a1, (double)*(float *)&v1);
++  float rm_tail_value;
++  {
++    int v1;
++
++    *(float *)&v1 = 0.0f;
++    sub_2000(a1, (_DWORD *)(&v1));
++    rm_tail_value = *(float *)&v1;
++  }
++  return sub_3000(a1, (double)rm_tail_value);
+== cast: L6 sub_2000 arg 1 as (char)
+-  sub_2000(a1, (_DWORD *)(&v1));
++  sub_2000((char)(a1), (_DWORD *)(&v1));
+== cast: L6 sub_2000 arg 1 as (unsigned __int8)
+-  sub_2000(a1, (_DWORD *)(&v1));
++  sub_2000((unsigned __int8)(a1), (_DWORD *)(&v1));
+== cast: L6 sub_2000 arg 1 as (__int16)
+-  sub_2000(a1, (_DWORD *)(&v1));
++  sub_2000((__int16)(a1), (_DWORD *)(&v1));
+== cast: L6 sub_2000 arg 1 as (unsigned __int16)
+-  sub_2000(a1, (_DWORD *)(&v1));
++  sub_2000((unsigned __int16)(a1), (_DWORD *)(&v1));
+== cast: L6 sub_2000 arg 1 as (int)
+-  sub_2000(a1, (_DWORD *)(&v1));
++  sub_2000((int)(a1), (_DWORD *)(&v1));
+== cast: L6 sub_2000 arg 1 as (unsigned int)
+-  sub_2000(a1, (_DWORD *)(&v1));
++  sub_2000((unsigned int)(a1), (_DWORD *)(&v1));
+== cast: L6 sub_2000 arg 1 as (__int64)
+-  sub_2000(a1, (_DWORD *)(&v1));
++  sub_2000((__int64)(a1), (_DWORD *)(&v1));
+== cast: L6 sub_2000 arg 1 as (unsigned __int64)
+-  sub_2000(a1, (_DWORD *)(&v1));
++  sub_2000((unsigned __int64)(a1), (_DWORD *)(&v1));
+== cast: L7 sub_3000 arg 1 as (char)
+-  return sub_3000(a1, (double)*(float *)&v1);
++  return sub_3000((char)(a1), (double)*(float *)&v1);
+== cast: L7 sub_3000 arg 1 as (unsigned __int8)
+-  return sub_3000(a1, (double)*(float *)&v1);
++  return sub_3000((unsigned __int8)(a1), (double)*(float *)&v1);
+== cast: L7 sub_3000 arg 1 as (__int16)
+-  return sub_3000(a1, (double)*(float *)&v1);
++  return sub_3000((__int16)(a1), (double)*(float *)&v1);
+== cast: L7 sub_3000 arg 1 as (unsigned __int16)
+-  return sub_3000(a1, (double)*(float *)&v1);
++  return sub_3000((unsigned __int16)(a1), (double)*(float *)&v1);
+== cast: L7 sub_3000 arg 1 as (int)
+-  return sub_3000(a1, (double)*(float *)&v1);
++  return sub_3000((int)(a1), (double)*(float *)&v1);
+== cast: L7 sub_3000 arg 1 as (unsigned int)
+-  return sub_3000(a1, (double)*(float *)&v1);
++  return sub_3000((unsigned int)(a1), (double)*(float *)&v1);
+== cast: L7 sub_3000 arg 1 as (__int64)
+-  return sub_3000(a1, (double)*(float *)&v1);
++  return sub_3000((__int64)(a1), (double)*(float *)&v1);
+== cast: L7 sub_3000 arg 1 as (unsigned __int64)
+-  return sub_3000(a1, (double)*(float *)&v1);
++  return sub_3000((unsigned __int64)(a1), (double)*(float *)&v1);
+== cast: L7 sub_3000 arg 2 as (char)
+-  return sub_3000(a1, (double)*(float *)&v1);
++  return sub_3000(a1, (char)((double)*(float *)&v1));
+== cast: L7 sub_3000 arg 2 as (unsigned __int8)
+-  return sub_3000(a1, (double)*(float *)&v1);
++  return sub_3000(a1, (unsigned __int8)((double)*(float *)&v1));
+== cast: L7 sub_3000 arg 2 as (__int16)
+-  return sub_3000(a1, (double)*(float *)&v1);
++  return sub_3000(a1, (__int16)((double)*(float *)&v1));
+== cast: L7 sub_3000 arg 2 as (unsigned __int16)
+-  return sub_3000(a1, (double)*(float *)&v1);
++  return sub_3000(a1, (unsigned __int16)((double)*(float *)&v1));
+== cast: L7 sub_3000 arg 2 as (int)
+-  return sub_3000(a1, (double)*(float *)&v1);
++  return sub_3000(a1, (int)((double)*(float *)&v1));
+== cast: L7 sub_3000 arg 2 as (unsigned int)
+-  return sub_3000(a1, (double)*(float *)&v1);
++  return sub_3000(a1, (unsigned int)((double)*(float *)&v1));
+== cast: L7 sub_3000 arg 2 as (__int64)
+-  return sub_3000(a1, (double)*(float *)&v1);
++  return sub_3000(a1, (__int64)((double)*(float *)&v1));
+== cast: L7 sub_3000 arg 2 as (unsigned __int64)
+-  return sub_3000(a1, (double)*(float *)&v1);
++  return sub_3000(a1, (unsigned __int64)((double)*(float *)&v1));
+== reorder: swap L5-5 with L6-6
+-  *(float *)&v1 = 0.0f;
+-  sub_2000(a1, (_DWORD *)(&v1));
++  sub_2000(a1, (_DWORD *)(&v1));
++  *(float *)&v1 = 0.0f;
+@ varargs
+== local: param a1 as char
+-void __fastcall sub_1000(__int64 a1, __int64 a2)
++void __fastcall sub_1000(char a1, __int64 a2)
+== local: param a1 as unsigned __int8
+-void __fastcall sub_1000(__int64 a1, __int64 a2)
++void __fastcall sub_1000(unsigned __int8 a1, __int64 a2)
+== local: param a1 as __int16
+-void __fastcall sub_1000(__int64 a1, __int64 a2)
++void __fastcall sub_1000(__int16 a1, __int64 a2)
+== local: param a1 as unsigned __int16
+-void __fastcall sub_1000(__int64 a1, __int64 a2)
++void __fastcall sub_1000(unsigned __int16 a1, __int64 a2)
+== local: param a1 as int
+-void __fastcall sub_1000(__int64 a1, __int64 a2)
++void __fastcall sub_1000(int a1, __int64 a2)
+== local: param a1 as unsigned int
+-void __fastcall sub_1000(__int64 a1, __int64 a2)
++void __fastcall sub_1000(unsigned int a1, __int64 a2)
+== local: param a1 as unsigned __int64
+-void __fastcall sub_1000(__int64 a1, __int64 a2)
++void __fastcall sub_1000(unsigned __int64 a1, __int64 a2)
+== cast: L3 sub_2000 arg 1 as (char)
+-  sub_2000(a1);
++  sub_2000((char)(a1));
+== cast: L3 sub_2000 arg 1 as (unsigned __int8)
+-  sub_2000(a1);
++  sub_2000((unsigned __int8)(a1));
+== cast: L3 sub_2000 arg 1 as (__int16)
+-  sub_2000(a1);
++  sub_2000((__int16)(a1));
+== cast: L3 sub_2000 arg 1 as (unsigned __int16)
+-  sub_2000(a1);
++  sub_2000((unsigned __int16)(a1));
+== cast: L3 sub_2000 arg 1 as (int)
+-  sub_2000(a1);
++  sub_2000((int)(a1));
+== cast: L3 sub_2000 arg 1 as (unsigned int)
+-  sub_2000(a1);
++  sub_2000((unsigned int)(a1));
+== cast: L3 sub_2000 arg 1 as (__int64)
+-  sub_2000(a1);
++  sub_2000((__int64)(a1));
+== cast: L3 sub_2000 arg 1 as (unsigned __int64)
+-  sub_2000(a1);
++  sub_2000((unsigned __int64)(a1));
+== narrow: param a2 as int, not passed along
+-void __fastcall sub_1000(__int64 a1, __int64 a2)
++void __fastcall sub_1000(__int64 a1, int a2)
+== narrow: param a2 as int, for speed
+-void __fastcall sub_1000(__int64 a1, __int64 a2)
+-{
+-  sub_2000(a1);
+-}
++#pragma optimize("t", on)
++void __fastcall sub_1000(__int64 a1, int a2)
++{
++  sub_2000(a1);
++}
++#pragma optimize("", on)
+== narrow: param a2 as int, for size
+-void __fastcall sub_1000(__int64 a1, __int64 a2)
+-{
+-  sub_2000(a1);
+-}
++#pragma optimize("s", on)
++void __fastcall sub_1000(__int64 a1, int a2)
++{
++  sub_2000(a1);
++}
++#pragma optimize("", on)
+== narrow: param a2 as unsigned int, not passed along
+-void __fastcall sub_1000(__int64 a1, __int64 a2)
++void __fastcall sub_1000(__int64 a1, unsigned int a2)
+== narrow: param a2 as unsigned int, for speed
+-void __fastcall sub_1000(__int64 a1, __int64 a2)
+-{
+-  sub_2000(a1);
+-}
++#pragma optimize("t", on)
++void __fastcall sub_1000(__int64 a1, unsigned int a2)
++{
++  sub_2000(a1);
++}
++#pragma optimize("", on)
+== narrow: param a2 as unsigned int, for size
+-void __fastcall sub_1000(__int64 a1, __int64 a2)
+-{
+-  sub_2000(a1);
+-}
++#pragma optimize("s", on)
++void __fastcall sub_1000(__int64 a1, unsigned int a2)
++{
++  sub_2000(a1);
++}
++#pragma optimize("", on)
+== narrow: param a2 as char, not passed along
+-void __fastcall sub_1000(__int64 a1, __int64 a2)
++void __fastcall sub_1000(__int64 a1, char a2)
+== narrow: param a2 as char, for speed
+-void __fastcall sub_1000(__int64 a1, __int64 a2)
+-{
+-  sub_2000(a1);
+-}
++#pragma optimize("t", on)
++void __fastcall sub_1000(__int64 a1, char a2)
++{
++  sub_2000(a1);
++}
++#pragma optimize("", on)
+== narrow: param a2 as char, for size
+-void __fastcall sub_1000(__int64 a1, __int64 a2)
+-{
+-  sub_2000(a1);
+-}
++#pragma optimize("s", on)
++void __fastcall sub_1000(__int64 a1, char a2)
++{
++  sub_2000(a1);
++}
++#pragma optimize("", on)
+== narrow: param a2 as unsigned __int8, not passed along
+-void __fastcall sub_1000(__int64 a1, __int64 a2)
++void __fastcall sub_1000(__int64 a1, unsigned __int8 a2)
+== narrow: param a2 as unsigned __int8, for speed
+-void __fastcall sub_1000(__int64 a1, __int64 a2)
+-{
+-  sub_2000(a1);
+-}
++#pragma optimize("t", on)
++void __fastcall sub_1000(__int64 a1, unsigned __int8 a2)
++{
++  sub_2000(a1);
++}
++#pragma optimize("", on)
+== narrow: param a2 as unsigned __int8, for size
+-void __fastcall sub_1000(__int64 a1, __int64 a2)
+-{
+-  sub_2000(a1);
+-}
++#pragma optimize("s", on)
++void __fastcall sub_1000(__int64 a1, unsigned __int8 a2)
++{
++  sub_2000(a1);
++}
++#pragma optimize("", on)
+== narrow: param a2 as bool, not passed along
+-void __fastcall sub_1000(__int64 a1, __int64 a2)
++void __fastcall sub_1000(__int64 a1, bool a2)
+== narrow: param a2 as bool, for speed
+-void __fastcall sub_1000(__int64 a1, __int64 a2)
+-{
+-  sub_2000(a1);
+-}
++#pragma optimize("t", on)
++void __fastcall sub_1000(__int64 a1, bool a2)
++{
++  sub_2000(a1);
++}
++#pragma optimize("", on)
+== narrow: param a2 as bool, for size
+-void __fastcall sub_1000(__int64 a1, __int64 a2)
+-{
+-  sub_2000(a1);
+-}
++#pragma optimize("s", on)
++void __fastcall sub_1000(__int64 a1, bool a2)
++{
++  sub_2000(a1);
++}
++#pragma optimize("", on)
+== varargs: takes ... after 1 parameters
+-void __fastcall sub_1000(__int64 a1, __int64 a2)
++void __fastcall sub_1000(__int64 a1, ...)
+== varargs: takes ... after 2 parameters
+-void __fastcall sub_1000(__int64 a1, __int64 a2)
++void __fastcall sub_1000(__int64 a1, __int64 a2, ...)
+@ boolean
+== ret: return char
+-int __fastcall sub_1000(__int64 a1)
++char __fastcall sub_1000(__int64 a1)
+== ret: return unsigned __int8
+-int __fastcall sub_1000(__int64 a1)
++unsigned __int8 __fastcall sub_1000(__int64 a1)
+== ret: return __int16
+-int __fastcall sub_1000(__int64 a1)
++__int16 __fastcall sub_1000(__int64 a1)
+== ret: return unsigned __int16
+-int __fastcall sub_1000(__int64 a1)
++unsigned __int16 __fastcall sub_1000(__int64 a1)
+== ret: return unsigned int
+-int __fastcall sub_1000(__int64 a1)
++unsigned int __fastcall sub_1000(__int64 a1)
+== ret: return __int64
+-int __fastcall sub_1000(__int64 a1)
++__int64 __fastcall sub_1000(__int64 a1)
+== ret: return unsigned __int64
+-int __fastcall sub_1000(__int64 a1)
++unsigned __int64 __fastcall sub_1000(__int64 a1)
+== local: param a1 as char
+-int __fastcall sub_1000(__int64 a1)
++int __fastcall sub_1000(char a1)
+== local: param a1 as unsigned __int8
+-int __fastcall sub_1000(__int64 a1)
++int __fastcall sub_1000(unsigned __int8 a1)
+== local: param a1 as __int16
+-int __fastcall sub_1000(__int64 a1)
++int __fastcall sub_1000(__int16 a1)
+== local: param a1 as unsigned __int16
+-int __fastcall sub_1000(__int64 a1)
++int __fastcall sub_1000(unsigned __int16 a1)
+== local: param a1 as int
+-int __fastcall sub_1000(__int64 a1)
++int __fastcall sub_1000(int a1)
+== local: param a1 as unsigned int
+-int __fastcall sub_1000(__int64 a1)
++int __fastcall sub_1000(unsigned int a1)
+== local: param a1 as unsigned __int64
+-int __fastcall sub_1000(__int64 a1)
++int __fastcall sub_1000(unsigned __int64 a1)
+== local: local v1 as char
+-  int v1;
++  char v1;
+== local: local v1 as unsigned __int8
+-  int v1;
++  unsigned __int8 v1;
+== local: local v1 as __int16
+-  int v1;
++  __int16 v1;
+== local: local v1 as unsigned __int16
+-  int v1;
++  unsigned __int16 v1;
+== local: local v1 as unsigned int
+-  int v1;
++  unsigned int v1;
+== local: local v1 as __int64
+-  int v1;
++  __int64 v1;
+== local: local v1 as unsigned __int64
+-  int v1;
++  unsigned __int64 v1;
+== reorder: swap L5-5 with L6-7
+-  v1 = 0;
+-  if ( *(_DWORD *)(a1 + 4) > 7 )
+-    v1 = 1;
++  if ( *(_DWORD *)(a1 + 4) > 7 )
++    v1 = 1;
++  v1 = 0;
+== bool: return boolean condition directly
+-  int v1;
+-
+-  v1 = 0;
+-  if ( *(_DWORD *)(a1 + 4) > 7 )
+-    v1 = 1;
+-  return v1;
++
++  return (*(_DWORD *)(a1 + 4) > 7) ? 1 : 0;
+@ exits
+== ret: return char
+-__int64 __fastcall sub_1000(__int64 a1)
++char __fastcall sub_1000(__int64 a1)
+== ret: return unsigned __int8
+-__int64 __fastcall sub_1000(__int64 a1)
++unsigned __int8 __fastcall sub_1000(__int64 a1)
+== ret: return __int16
+-__int64 __fastcall sub_1000(__int64 a1)
++__int16 __fastcall sub_1000(__int64 a1)
+== ret: return unsigned __int16
+-__int64 __fastcall sub_1000(__int64 a1)
++unsigned __int16 __fastcall sub_1000(__int64 a1)
+== ret: return int
+-__int64 __fastcall sub_1000(__int64 a1)
++int __fastcall sub_1000(__int64 a1)
+== ret: return unsigned int
+-__int64 __fastcall sub_1000(__int64 a1)
++unsigned int __fastcall sub_1000(__int64 a1)
+== ret: return unsigned __int64
+-__int64 __fastcall sub_1000(__int64 a1)
++unsigned __int64 __fastcall sub_1000(__int64 a1)
+== local: param a1 as char
+-__int64 __fastcall sub_1000(__int64 a1)
++__int64 __fastcall sub_1000(char a1)
+== local: param a1 as unsigned __int8
+-__int64 __fastcall sub_1000(__int64 a1)
++__int64 __fastcall sub_1000(unsigned __int8 a1)
+== local: param a1 as __int16
+-__int64 __fastcall sub_1000(__int64 a1)
++__int64 __fastcall sub_1000(__int16 a1)
+== local: param a1 as unsigned __int16
+-__int64 __fastcall sub_1000(__int64 a1)
++__int64 __fastcall sub_1000(unsigned __int16 a1)
+== local: param a1 as int
+-__int64 __fastcall sub_1000(__int64 a1)
++__int64 __fastcall sub_1000(int a1)
+== local: param a1 as unsigned int
+-__int64 __fastcall sub_1000(__int64 a1)
++__int64 __fastcall sub_1000(unsigned int a1)
+== local: param a1 as unsigned __int64
+-__int64 __fastcall sub_1000(__int64 a1)
++__int64 __fastcall sub_1000(unsigned __int64 a1)
+== local: local v1 as char
+-  __int64 v1;
++  char v1;
+== local: local v1 as unsigned __int8
+-  __int64 v1;
++  unsigned __int8 v1;
+== local: local v1 as __int16
+-  __int64 v1;
++  __int16 v1;
+== local: local v1 as unsigned __int16
+-  __int64 v1;
++  unsigned __int16 v1;
+== local: local v1 as int
+-  __int64 v1;
++  int v1;
+== local: local v1 as unsigned int
+-  __int64 v1;
++  unsigned int v1;
+== local: local v1 as unsigned __int64
+-  __int64 v1;
++  unsigned __int64 v1;
+== ret: L11 return v1 for 0
+-  return 0;
++  return v1;
+== cast: L5 sub_2000 arg 1 as (char)
+-  v1 = sub_2000(a1, (__int64)(sub_3000(a1)));
++  v1 = sub_2000((char)(a1), (__int64)(sub_3000(a1)));
+== cast: L5 sub_2000 arg 1 as (unsigned __int8)
+-  v1 = sub_2000(a1, (__int64)(sub_3000(a1)));
++  v1 = sub_2000((unsigned __int8)(a1), (__int64)(sub_3000(a1)));
+== cast: L5 sub_2000 arg 1 as (__int16)
+-  v1 = sub_2000(a1, (__int64)(sub_3000(a1)));
++  v1 = sub_2000((__int16)(a1), (__int64)(sub_3000(a1)));
+== cast: L5 sub_2000 arg 1 as (unsigned __int16)
+-  v1 = sub_2000(a1, (__int64)(sub_3000(a1)));
++  v1 = sub_2000((unsigned __int16)(a1), (__int64)(sub_3000(a1)));
+== cast: L5 sub_2000 arg 1 as (int)
+-  v1 = sub_2000(a1, (__int64)(sub_3000(a1)));
++  v1 = sub_2000((int)(a1), (__int64)(sub_3000(a1)));
+== cast: L5 sub_2000 arg 1 as (unsigned int)
+-  v1 = sub_2000(a1, (__int64)(sub_3000(a1)));
++  v1 = sub_2000((unsigned int)(a1), (__int64)(sub_3000(a1)));
+== cast: L5 sub_2000 arg 1 as (__int64)
+-  v1 = sub_2000(a1, (__int64)(sub_3000(a1)));
++  v1 = sub_2000((__int64)(a1), (__int64)(sub_3000(a1)));
+== cast: L5 sub_2000 arg 1 as (unsigned __int64)
+-  v1 = sub_2000(a1, (__int64)(sub_3000(a1)));
++  v1 = sub_2000((unsigned __int64)(a1), (__int64)(sub_3000(a1)));
+== cast: L5 sub_2000 arg 2 as (char)
+-  v1 = sub_2000(a1, (__int64)(sub_3000(a1)));
++  v1 = sub_2000(a1, (char)((__int64)(sub_3000(a1))));
+== cast: L5 sub_2000 arg 2 as (unsigned __int8)
+-  v1 = sub_2000(a1, (__int64)(sub_3000(a1)));
++  v1 = sub_2000(a1, (unsigned __int8)((__int64)(sub_3000(a1))));
+== cast: L5 sub_2000 arg 2 as (__int16)
+-  v1 = sub_2000(a1, (__int64)(sub_3000(a1)));
++  v1 = sub_2000(a1, (__int16)((__int64)(sub_3000(a1))));
+== cast: L5 sub_2000 arg 2 as (unsigned __int16)
+-  v1 = sub_2000(a1, (__int64)(sub_3000(a1)));
++  v1 = sub_2000(a1, (unsigned __int16)((__int64)(sub_3000(a1))));
+== cast: L5 sub_2000 arg 2 as (int)
+-  v1 = sub_2000(a1, (__int64)(sub_3000(a1)));
++  v1 = sub_2000(a1, (int)((__int64)(sub_3000(a1))));
+== cast: L5 sub_2000 arg 2 as (unsigned int)
+-  v1 = sub_2000(a1, (__int64)(sub_3000(a1)));
++  v1 = sub_2000(a1, (unsigned int)((__int64)(sub_3000(a1))));
+== cast: L5 sub_2000 arg 2 as (__int64)
+-  v1 = sub_2000(a1, (__int64)(sub_3000(a1)));
++  v1 = sub_2000(a1, (__int64)((__int64)(sub_3000(a1))));
+== cast: L5 sub_2000 arg 2 as (unsigned __int64)
+-  v1 = sub_2000(a1, (__int64)(sub_3000(a1)));
++  v1 = sub_2000(a1, (unsigned __int64)((__int64)(sub_3000(a1))));
+== cast: L5 sub_3000 arg 1 as (char)
+-  v1 = sub_2000(a1, (__int64)(sub_3000(a1)));
++  v1 = sub_2000(a1, (__int64)(sub_3000((char)(a1))));
+== cast: L5 sub_3000 arg 1 as (unsigned __int8)
+-  v1 = sub_2000(a1, (__int64)(sub_3000(a1)));
++  v1 = sub_2000(a1, (__int64)(sub_3000((unsigned __int8)(a1))));
+== cast: L5 sub_3000 arg 1 as (__int16)
+-  v1 = sub_2000(a1, (__int64)(sub_3000(a1)));
++  v1 = sub_2000(a1, (__int64)(sub_3000((__int16)(a1))));
+== cast: L5 sub_3000 arg 1 as (unsigned __int16)
+-  v1 = sub_2000(a1, (__int64)(sub_3000(a1)));
++  v1 = sub_2000(a1, (__int64)(sub_3000((unsigned __int16)(a1))));
+== cast: L5 sub_3000 arg 1 as (int)
+-  v1 = sub_2000(a1, (__int64)(sub_3000(a1)));
++  v1 = sub_2000(a1, (__int64)(sub_3000((int)(a1))));
+== cast: L5 sub_3000 arg 1 as (unsigned int)
+-  v1 = sub_2000(a1, (__int64)(sub_3000(a1)));
++  v1 = sub_2000(a1, (__int64)(sub_3000((unsigned int)(a1))));
+== cast: L5 sub_3000 arg 1 as (__int64)
+-  v1 = sub_2000(a1, (__int64)(sub_3000(a1)));
++  v1 = sub_2000(a1, (__int64)(sub_3000((__int64)(a1))));
+== cast: L5 sub_3000 arg 1 as (unsigned __int64)
+-  v1 = sub_2000(a1, (__int64)(sub_3000(a1)));
++  v1 = sub_2000(a1, (__int64)(sub_3000((unsigned __int64)(a1))));
+== rule: L6 swap v1 != 0
+-  if ( v1 != 0 )
++  if ( 0 != v1 )
+== cast: L8 sub_4000 arg 1 as (char)
+-    sub_4000(v1);
++    sub_4000((char)(v1));
+== cast: L8 sub_4000 arg 1 as (unsigned __int8)
+-    sub_4000(v1);
++    sub_4000((unsigned __int8)(v1));
+== cast: L8 sub_4000 arg 1 as (__int16)
+-    sub_4000(v1);
++    sub_4000((__int16)(v1));
+== cast: L8 sub_4000 arg 1 as (unsigned __int16)
+-    sub_4000(v1);
++    sub_4000((unsigned __int16)(v1));
+== cast: L8 sub_4000 arg 1 as (int)
+-    sub_4000(v1);
++    sub_4000((int)(v1));
+== cast: L8 sub_4000 arg 1 as (unsigned int)
+-    sub_4000(v1);
++    sub_4000((unsigned int)(v1));
+== cast: L8 sub_4000 arg 1 as (__int64)
+-    sub_4000(v1);
++    sub_4000((__int64)(v1));
+== cast: L8 sub_4000 arg 1 as (unsigned __int64)
+-    sub_4000(v1);
++    sub_4000((unsigned __int64)(v1));
+== exit: L11 one return of v1
+-    return v1;
+-  }
+-  return 0;
++  }
++  return v1;
+== exit: L11 one return, v1 = 0 otherwise
+-    return v1;
+-  }
+-  return 0;
++  }
++  else v1 = 0;
++  return v1;
+@ one-exit
+== ret: return char
+-int __fastcall sub_1000(_DWORD *a1)
++char __fastcall sub_1000(_DWORD *a1)
+== ret: return unsigned __int8
+-int __fastcall sub_1000(_DWORD *a1)
++unsigned __int8 __fastcall sub_1000(_DWORD *a1)
+== ret: return __int16
+-int __fastcall sub_1000(_DWORD *a1)
++__int16 __fastcall sub_1000(_DWORD *a1)
+== ret: return unsigned __int16
+-int __fastcall sub_1000(_DWORD *a1)
++unsigned __int16 __fastcall sub_1000(_DWORD *a1)
+== ret: return unsigned int
+-int __fastcall sub_1000(_DWORD *a1)
++unsigned int __fastcall sub_1000(_DWORD *a1)
+== ret: return __int64
+-int __fastcall sub_1000(_DWORD *a1)
++__int64 __fastcall sub_1000(_DWORD *a1)
+== ret: return unsigned __int64
+-int __fastcall sub_1000(_DWORD *a1)
++unsigned __int64 __fastcall sub_1000(_DWORD *a1)
+== local: local v1 as char
+-  int v1;
++  char v1;
+== local: local v1 as unsigned __int8
+-  int v1;
++  unsigned __int8 v1;
+== local: local v1 as __int16
+-  int v1;
++  __int16 v1;
+== local: local v1 as unsigned __int16
+-  int v1;
++  unsigned __int16 v1;
+== local: local v1 as unsigned int
+-  int v1;
++  unsigned int v1;
+== local: local v1 as __int64
+-  int v1;
++  __int64 v1;
+== local: local v1 as unsigned __int64
+-  int v1;
++  unsigned __int64 v1;
+== rule: L5 swap a1 == 3
+-  if ( *a1 == 3 )
++  if ( *3 == a1 )
+== cast: L8 sub_2000 arg 1 as (char)
+-    v1 = sub_2000(a1);
++    v1 = sub_2000((char)(a1));
+== cast: L8 sub_2000 arg 1 as (unsigned __int8)
+-    v1 = sub_2000(a1);
++    v1 = sub_2000((unsigned __int8)(a1));
+== cast: L8 sub_2000 arg 1 as (__int16)
+-    v1 = sub_2000(a1);
++    v1 = sub_2000((__int16)(a1));
+== cast: L8 sub_2000 arg 1 as (unsigned __int16)
+-    v1 = sub_2000(a1);
++    v1 = sub_2000((unsigned __int16)(a1));
+== cast: L8 sub_2000 arg 1 as (int)
+-    v1 = sub_2000(a1);
++    v1 = sub_2000((int)(a1));
+== cast: L8 sub_2000 arg 1 as (unsigned int)
+-    v1 = sub_2000(a1);
++    v1 = sub_2000((unsigned int)(a1));
+== cast: L8 sub_2000 arg 1 as (__int64)
+-    v1 = sub_2000(a1);
++    v1 = sub_2000((__int64)(a1));
+== cast: L8 sub_2000 arg 1 as (unsigned __int64)
+-    v1 = sub_2000(a1);
++    v1 = sub_2000((unsigned __int64)(a1));
+== ifelse: L5 invert if/else
+-  if ( *a1 == 3 )
+-    v1 = 4;
+-  else
+-    v1 = sub_2000(a1);
++  if ( *a1 != 3 )
++    v1 = sub_2000(a1);
++  else
++    v1 = 4;
+== exit: L5 return from both branches
+-    v1 = 4;
+-  else
+-    v1 = sub_2000(a1);
+-  return v1;
++    return 4;
++  return sub_2000(a1);
+@ loop
+== local: local v1 as char
+-  __int64 v1;
++  char v1;
+== local: local v1 as unsigned __int8
+-  __int64 v1;
++  unsigned __int8 v1;
+== local: local v1 as __int16
+-  __int64 v1;
++  __int16 v1;
+== local: local v1 as unsigned __int16
+-  __int64 v1;
++  unsigned __int16 v1;
+== local: local v1 as int
+-  __int64 v1;
++  int v1;
+== local: local v1 as unsigned int
+-  __int64 v1;
++  unsigned int v1;
+== local: local v1 as unsigned __int64
+-  __int64 v1;
++  unsigned __int64 v1;
+== rule: L5 swap a1 != a2
+-  for ( v1 = 0; a1 != a2; ++v1 )
++  for ( v1 = 0; a2 != a1; ++v1 )
+== loop: L5 end of the loop not counted
+-  for ( v1 = 0; a1 != a2; ++v1 )
++  for ( v1 = 0; ((__int64)a1 ^ (__int64)a2) != 0; ++v1 )
+== global: abs()
+-{
+-  __int64 v1;
+-
+-  for ( v1 = 0; a1 != a2; ++v1 )
+-    *a1++ = (v1 ^ (v1 >> 0x1F)) - (v1 >> 0x1F);
++int __cdecl abs(int);
++{
++  __int64 v1;
++
++  for ( v1 = 0; a1 != a2; ++v1 )
++    *a1++ = abs(v1);
+== global: v1 as int (loop counter)
+-  __int64 v1;
++  int v1;
+@ scope
+== ret: return char
+-RM_EHA __int64 __fastcall sub_1000(__int64 a1)
++RM_EHA char __fastcall sub_1000(__int64 a1)
+== ret: return unsigned __int8
+-RM_EHA __int64 __fastcall sub_1000(__int64 a1)
++RM_EHA unsigned __int8 __fastcall sub_1000(__int64 a1)
+== ret: return __int16
+-RM_EHA __int64 __fastcall sub_1000(__int64 a1)
++RM_EHA __int16 __fastcall sub_1000(__int64 a1)
+== ret: return unsigned __int16
+-RM_EHA __int64 __fastcall sub_1000(__int64 a1)
++RM_EHA unsigned __int16 __fastcall sub_1000(__int64 a1)
+== ret: return int
+-RM_EHA __int64 __fastcall sub_1000(__int64 a1)
++RM_EHA int __fastcall sub_1000(__int64 a1)
+== ret: return unsigned int
+-RM_EHA __int64 __fastcall sub_1000(__int64 a1)
++RM_EHA unsigned int __fastcall sub_1000(__int64 a1)
+== ret: return unsigned __int64
+-RM_EHA __int64 __fastcall sub_1000(__int64 a1)
++RM_EHA unsigned __int64 __fastcall sub_1000(__int64 a1)
+== local: param a1 as char
+-RM_EHA __int64 __fastcall sub_1000(__int64 a1)
++RM_EHA __int64 __fastcall sub_1000(char a1)
+== local: param a1 as unsigned __int8
+-RM_EHA __int64 __fastcall sub_1000(__int64 a1)
++RM_EHA __int64 __fastcall sub_1000(unsigned __int8 a1)
+== local: param a1 as __int16
+-RM_EHA __int64 __fastcall sub_1000(__int64 a1)
++RM_EHA __int64 __fastcall sub_1000(__int16 a1)
+== local: param a1 as unsigned __int16
+-RM_EHA __int64 __fastcall sub_1000(__int64 a1)
++RM_EHA __int64 __fastcall sub_1000(unsigned __int16 a1)
+== local: param a1 as int
+-RM_EHA __int64 __fastcall sub_1000(__int64 a1)
++RM_EHA __int64 __fastcall sub_1000(int a1)
+== local: param a1 as unsigned int
+-RM_EHA __int64 __fastcall sub_1000(__int64 a1)
++RM_EHA __int64 __fastcall sub_1000(unsigned int a1)
+== local: param a1 as unsigned __int64
+-RM_EHA __int64 __fastcall sub_1000(__int64 a1)
++RM_EHA __int64 __fastcall sub_1000(unsigned __int64 a1)
+== local: local v1 as char
+-  __int64 v1;
++  char v1;
+== local: local v1 as unsigned __int8
+-  __int64 v1;
++  unsigned __int8 v1;
+== local: local v1 as __int16
+-  __int64 v1;
++  __int16 v1;
+== local: local v1 as unsigned __int16
+-  __int64 v1;
++  unsigned __int16 v1;
+== local: local v1 as int
+-  __int64 v1;
++  int v1;
+== local: local v1 as unsigned int
+-  __int64 v1;
++  unsigned int v1;
+== local: local v1 as unsigned __int64
+-  __int64 v1;
++  unsigned __int64 v1;
+== cast: L5 sub_2000 arg 1 as (char)
+-  v1 = sub_2000(a1);
++  v1 = sub_2000((char)(a1));
+== cast: L5 sub_2000 arg 1 as (unsigned __int8)
+-  v1 = sub_2000(a1);
++  v1 = sub_2000((unsigned __int8)(a1));
+== cast: L5 sub_2000 arg 1 as (__int16)
+-  v1 = sub_2000(a1);
++  v1 = sub_2000((__int16)(a1));
+== cast: L5 sub_2000 arg 1 as (unsigned __int16)
+-  v1 = sub_2000(a1);
++  v1 = sub_2000((unsigned __int16)(a1));
+== cast: L5 sub_2000 arg 1 as (int)
+-  v1 = sub_2000(a1);
++  v1 = sub_2000((int)(a1));
+== cast: L5 sub_2000 arg 1 as (unsigned int)
+-  v1 = sub_2000(a1);
++  v1 = sub_2000((unsigned int)(a1));
+== cast: L5 sub_2000 arg 1 as (__int64)
+-  v1 = sub_2000(a1);
++  v1 = sub_2000((__int64)(a1));
+== cast: L5 sub_2000 arg 1 as (unsigned __int64)
+-  v1 = sub_2000(a1);
++  v1 = sub_2000((unsigned __int64)(a1));
+== cast: L6 sub_3000 arg 1 as (char)
+-  sub_3000(v1);
++  sub_3000((char)(v1));
+== cast: L6 sub_3000 arg 1 as (unsigned __int8)
+-  sub_3000(v1);
++  sub_3000((unsigned __int8)(v1));
+== cast: L6 sub_3000 arg 1 as (__int16)
+-  sub_3000(v1);
++  sub_3000((__int16)(v1));
+== cast: L6 sub_3000 arg 1 as (unsigned __int16)
+-  sub_3000(v1);
++  sub_3000((unsigned __int16)(v1));
+== cast: L6 sub_3000 arg 1 as (int)
+-  sub_3000(v1);
++  sub_3000((int)(v1));
+== cast: L6 sub_3000 arg 1 as (unsigned int)
+-  sub_3000(v1);
++  sub_3000((unsigned int)(v1));
+== cast: L6 sub_3000 arg 1 as (__int64)
+-  sub_3000(v1);
++  sub_3000((__int64)(v1));
+== cast: L6 sub_3000 arg 1 as (unsigned __int64)
+-  sub_3000(v1);
++  sub_3000((unsigned __int64)(v1));
+== rule: L7 swap v1 != 0
+-  if ( v1 != 0 )
++  if ( 0 != v1 )
+== reorder: swap L5-5 with L6-6
+-  v1 = sub_2000(a1);
+-  sub_3000(v1);
++  sub_3000(v1);
++  v1 = sub_2000(a1);
+== reorder: swap L6-6 with L7-8
+-  sub_3000(v1);
+-  if ( v1 != 0 )
+-    sub_4000(v1);
++  if ( v1 != 0 )
++    sub_4000(v1);
++  sub_3000(v1);
+== scope: L5-5 in a C++ scope
+-  v1 = sub_2000(a1);
++  { struct rm_scope_0 { ~rm_scope_0() { _ReadWriteBarrier(); } } rm_scope_0_;
++  v1 = sub_2000(a1);
++  }
+== scope: L5-6 in a C++ scope
+-  v1 = sub_2000(a1);
+-  sub_3000(v1);
++  { struct rm_scope_0 { ~rm_scope_0() { _ReadWriteBarrier(); } } rm_scope_0_;
++  v1 = sub_2000(a1);
++  sub_3000(v1);
++  }
+== scope: L6-6 in a C++ scope
+-  sub_3000(v1);
++  { struct rm_scope_0 { ~rm_scope_0() { _ReadWriteBarrier(); } } rm_scope_0_;
++  sub_3000(v1);
++  }
+== scope: L8 in a C++ scope
+-    sub_4000(v1);
++    { struct rm_scope_0 { ~rm_scope_0() { _ReadWriteBarrier(); } } rm_scope_0_;
++    sub_4000(v1);
++    }
+== scope: L9 return in a C++ scope
+-  return sub_5000(a1);
++  { struct rm_scope_0 { ~rm_scope_0() { _ReadWriteBarrier(); } } rm_scope_0_; return sub_5000(a1); }
+== scope: a C++ object holding a1
++  struct rm_hold_0 { void *volatile p; ~rm_hold_0() { _ReadWriteBarrier(); } } rm_hold_0_ = { (void *)(a1) };
+== scope: L5 a C++ object holding v1
++  struct rm_hold_0 { void *volatile p; ~rm_hold_0() { _ReadWriteBarrier(); } } rm_hold_0_ = { (void *)(v1) };
+@ vectors
+== local: param a2 as char
+-void __fastcall sub_1000(_UNKNOWN *a1, __int64 a2)
++void __fastcall sub_1000(_UNKNOWN *a1, char a2)
+== local: param a2 as unsigned __int8
+-void __fastcall sub_1000(_UNKNOWN *a1, __int64 a2)
++void __fastcall sub_1000(_UNKNOWN *a1, unsigned __int8 a2)
+== local: param a2 as __int16
+-void __fastcall sub_1000(_UNKNOWN *a1, __int64 a2)
++void __fastcall sub_1000(_UNKNOWN *a1, __int16 a2)
+== local: param a2 as unsigned __int16
+-void __fastcall sub_1000(_UNKNOWN *a1, __int64 a2)
++void __fastcall sub_1000(_UNKNOWN *a1, unsigned __int16 a2)
+== local: param a2 as int
+-void __fastcall sub_1000(_UNKNOWN *a1, __int64 a2)
++void __fastcall sub_1000(_UNKNOWN *a1, int a2)
+== local: param a2 as unsigned int
+-void __fastcall sub_1000(_UNKNOWN *a1, __int64 a2)
++void __fastcall sub_1000(_UNKNOWN *a1, unsigned int a2)
+== local: param a2 as unsigned __int64
+-void __fastcall sub_1000(_UNKNOWN *a1, __int64 a2)
++void __fastcall sub_1000(_UNKNOWN *a1, unsigned __int64 a2)
+== cast: L5 _mm_storeu_ps arg 2 as (char)
+-  _mm_storeu_ps((float *)(a1 + 0x20), _mm_loadu_ps((const float *)(a2 + 0x20)));
++  _mm_storeu_ps((float *)(a1 + 0x20), (char)(_mm_loadu_ps((const float *)(a2 + 0x20))));
+== cast: L5 _mm_storeu_ps arg 2 as (unsigned __int8)
+-  _mm_storeu_ps((float *)(a1 + 0x20), _mm_loadu_ps((const float *)(a2 + 0x20)));
++  _mm_storeu_ps((float *)(a1 + 0x20), (unsigned __int8)(_mm_loadu_ps((const float *)(a2 + 0x20))));
+== cast: L5 _mm_storeu_ps arg 2 as (__int16)
+-  _mm_storeu_ps((float *)(a1 + 0x20), _mm_loadu_ps((const float *)(a2 + 0x20)));
++  _mm_storeu_ps((float *)(a1 + 0x20), (__int16)(_mm_loadu_ps((const float *)(a2 + 0x20))));
+== cast: L5 _mm_storeu_ps arg 2 as (unsigned __int16)
+-  _mm_storeu_ps((float *)(a1 + 0x20), _mm_loadu_ps((const float *)(a2 + 0x20)));
++  _mm_storeu_ps((float *)(a1 + 0x20), (unsigned __int16)(_mm_loadu_ps((const float *)(a2 + 0x20))));
+== cast: L5 _mm_storeu_ps arg 2 as (int)
+-  _mm_storeu_ps((float *)(a1 + 0x20), _mm_loadu_ps((const float *)(a2 + 0x20)));
++  _mm_storeu_ps((float *)(a1 + 0x20), (int)(_mm_loadu_ps((const float *)(a2 + 0x20))));
+== cast: L5 _mm_storeu_ps arg 2 as (unsigned int)
+-  _mm_storeu_ps((float *)(a1 + 0x20), _mm_loadu_ps((const float *)(a2 + 0x20)));
++  _mm_storeu_ps((float *)(a1 + 0x20), (unsigned int)(_mm_loadu_ps((const float *)(a2 + 0x20))));
+== cast: L5 _mm_storeu_ps arg 2 as (__int64)
+-  _mm_storeu_ps((float *)(a1 + 0x20), _mm_loadu_ps((const float *)(a2 + 0x20)));
++  _mm_storeu_ps((float *)(a1 + 0x20), (__int64)(_mm_loadu_ps((const float *)(a2 + 0x20))));
+== cast: L5 _mm_storeu_ps arg 2 as (unsigned __int64)
+-  _mm_storeu_ps((float *)(a1 + 0x20), _mm_loadu_ps((const float *)(a2 + 0x20)));
++  _mm_storeu_ps((float *)(a1 + 0x20), (unsigned __int64)(_mm_loadu_ps((const float *)(a2 + 0x20))));
+== cast: L6 _mm_storeu_ps arg 2 as (char)
+-  _mm_storeu_ps((float *)(a1 + 0x30), _mm_loadu_ps((const float *)(a2 + 0x30)));
++  _mm_storeu_ps((float *)(a1 + 0x30), (char)(_mm_loadu_ps((const float *)(a2 + 0x30))));
+== cast: L6 _mm_storeu_ps arg 2 as (unsigned __int8)
+-  _mm_storeu_ps((float *)(a1 + 0x30), _mm_loadu_ps((const float *)(a2 + 0x30)));
++  _mm_storeu_ps((float *)(a1 + 0x30), (unsigned __int8)(_mm_loadu_ps((const float *)(a2 + 0x30))));
+== cast: L6 _mm_storeu_ps arg 2 as (__int16)
+-  _mm_storeu_ps((float *)(a1 + 0x30), _mm_loadu_ps((const float *)(a2 + 0x30)));
++  _mm_storeu_ps((float *)(a1 + 0x30), (__int16)(_mm_loadu_ps((const float *)(a2 + 0x30))));
+== cast: L6 _mm_storeu_ps arg 2 as (unsigned __int16)
+-  _mm_storeu_ps((float *)(a1 + 0x30), _mm_loadu_ps((const float *)(a2 + 0x30)));
++  _mm_storeu_ps((float *)(a1 + 0x30), (unsigned __int16)(_mm_loadu_ps((const float *)(a2 + 0x30))));
+== cast: L6 _mm_storeu_ps arg 2 as (int)
+-  _mm_storeu_ps((float *)(a1 + 0x30), _mm_loadu_ps((const float *)(a2 + 0x30)));
++  _mm_storeu_ps((float *)(a1 + 0x30), (int)(_mm_loadu_ps((const float *)(a2 + 0x30))));
+== cast: L6 _mm_storeu_ps arg 2 as (unsigned int)
+-  _mm_storeu_ps((float *)(a1 + 0x30), _mm_loadu_ps((const float *)(a2 + 0x30)));
++  _mm_storeu_ps((float *)(a1 + 0x30), (unsigned int)(_mm_loadu_ps((const float *)(a2 + 0x30))));
+== cast: L6 _mm_storeu_ps arg 2 as (__int64)
+-  _mm_storeu_ps((float *)(a1 + 0x30), _mm_loadu_ps((const float *)(a2 + 0x30)));
++  _mm_storeu_ps((float *)(a1 + 0x30), (__int64)(_mm_loadu_ps((const float *)(a2 + 0x30))));
+== cast: L6 _mm_storeu_ps arg 2 as (unsigned __int64)
+-  _mm_storeu_ps((float *)(a1 + 0x30), _mm_loadu_ps((const float *)(a2 + 0x30)));
++  _mm_storeu_ps((float *)(a1 + 0x30), (unsigned __int64)(_mm_loadu_ps((const float *)(a2 + 0x30))));
+== cast: L10 _mm_storeu_si128 arg 2 as (char)
+-  _mm_storeu_si128((__m128i *)a1, _mm_castps_si128(v2));
++  _mm_storeu_si128((__m128i *)a1, (char)(_mm_castps_si128(v2)));
+== cast: L10 _mm_storeu_si128 arg 2 as (unsigned __int8)
+-  _mm_storeu_si128((__m128i *)a1, _mm_castps_si128(v2));
++  _mm_storeu_si128((__m128i *)a1, (unsigned __int8)(_mm_castps_si128(v2)));
+== cast: L10 _mm_storeu_si128 arg 2 as (__int16)
+-  _mm_storeu_si128((__m128i *)a1, _mm_castps_si128(v2));
++  _mm_storeu_si128((__m128i *)a1, (__int16)(_mm_castps_si128(v2)));
+== cast: L10 _mm_storeu_si128 arg 2 as (unsigned __int16)
+-  _mm_storeu_si128((__m128i *)a1, _mm_castps_si128(v2));
++  _mm_storeu_si128((__m128i *)a1, (unsigned __int16)(_mm_castps_si128(v2)));
+== cast: L10 _mm_storeu_si128 arg 2 as (int)
+-  _mm_storeu_si128((__m128i *)a1, _mm_castps_si128(v2));
++  _mm_storeu_si128((__m128i *)a1, (int)(_mm_castps_si128(v2)));
+== cast: L10 _mm_storeu_si128 arg 2 as (unsigned int)
+-  _mm_storeu_si128((__m128i *)a1, _mm_castps_si128(v2));
++  _mm_storeu_si128((__m128i *)a1, (unsigned int)(_mm_castps_si128(v2)));
+== cast: L10 _mm_storeu_si128 arg 2 as (__int64)
+-  _mm_storeu_si128((__m128i *)a1, _mm_castps_si128(v2));
++  _mm_storeu_si128((__m128i *)a1, (__int64)(_mm_castps_si128(v2)));
+== cast: L10 _mm_storeu_si128 arg 2 as (unsigned __int64)
+-  _mm_storeu_si128((__m128i *)a1, _mm_castps_si128(v2));
++  _mm_storeu_si128((__m128i *)a1, (unsigned __int64)(_mm_castps_si128(v2)));
+== cast: L10 _mm_castps_si128 arg 1 as (char)
+-  _mm_storeu_si128((__m128i *)a1, _mm_castps_si128(v2));
++  _mm_storeu_si128((__m128i *)a1, _mm_castps_si128((char)(v2)));
+== cast: L10 _mm_castps_si128 arg 1 as (unsigned __int8)
+-  _mm_storeu_si128((__m128i *)a1, _mm_castps_si128(v2));
++  _mm_storeu_si128((__m128i *)a1, _mm_castps_si128((unsigned __int8)(v2)));
+== cast: L10 _mm_castps_si128 arg 1 as (__int16)
+-  _mm_storeu_si128((__m128i *)a1, _mm_castps_si128(v2));
++  _mm_storeu_si128((__m128i *)a1, _mm_castps_si128((__int16)(v2)));
+== cast: L10 _mm_castps_si128 arg 1 as (unsigned __int16)
+-  _mm_storeu_si128((__m128i *)a1, _mm_castps_si128(v2));
++  _mm_storeu_si128((__m128i *)a1, _mm_castps_si128((unsigned __int16)(v2)));
+== cast: L10 _mm_castps_si128 arg 1 as (int)
+-  _mm_storeu_si128((__m128i *)a1, _mm_castps_si128(v2));
++  _mm_storeu_si128((__m128i *)a1, _mm_castps_si128((int)(v2)));
+== cast: L10 _mm_castps_si128 arg 1 as (unsigned int)
+-  _mm_storeu_si128((__m128i *)a1, _mm_castps_si128(v2));
++  _mm_storeu_si128((__m128i *)a1, _mm_castps_si128((unsigned int)(v2)));
+== cast: L10 _mm_castps_si128 arg 1 as (__int64)
+-  _mm_storeu_si128((__m128i *)a1, _mm_castps_si128(v2));
++  _mm_storeu_si128((__m128i *)a1, _mm_castps_si128((__int64)(v2)));
+== cast: L10 _mm_castps_si128 arg 1 as (unsigned __int64)
+-  _mm_storeu_si128((__m128i *)a1, _mm_castps_si128(v2));
++  _mm_storeu_si128((__m128i *)a1, _mm_castps_si128((unsigned __int64)(v2)));
+== simd: L5 share vector-store destination with following call
+-  _mm_storeu_ps((float *)(a1 + 0x20), _mm_loadu_ps((const float *)(a2 + 0x20)));
+-  _mm_storeu_ps((float *)(a1 + 0x30), _mm_loadu_ps((const float *)(a2 + 0x30)));
+-  sub_2000((_QWORD *)(a1), (_UNKNOWN *)(a1 + 0x20));
++  _UNKNOWN *rm_store_dst_5 = (a1 + 0x20); _mm_storeu_ps((float *)rm_store_dst_5, _mm_loadu_ps((const float *)(a2 + 0x20)));
++  _mm_storeu_ps((float *)(rm_store_dst_5 + 0x10), _mm_loadu_ps((const float *)(a2 + 0x30)));
++  sub_2000((_QWORD *)(a1), (_UNKNOWN *)rm_store_dst_5);
+== simd: L8 separate aligned-buffer load from output stores
+-  v2 = _mm_loadu_ps((const float *)v1);
++  v2 = _mm_loadu_ps((const float *)v1); _ReadWriteBarrier();
+== hoist: L5 hoist arg 2
+-  _mm_storeu_ps((float *)(a1 + 0x20), _mm_loadu_ps((const float *)(a2 + 0x20)));
++  { __int64 rm_t = (__int64)(_mm_loadu_ps((const float *)(a2 + 0x20))); _mm_storeu_ps((float *)(a1 + 0x20), rm_t); }
+== hoist: L6 hoist arg 2
+-  _mm_storeu_ps((float *)(a1 + 0x30), _mm_loadu_ps((const float *)(a2 + 0x30)));
++  { __int64 rm_t = (__int64)(_mm_loadu_ps((const float *)(a2 + 0x30))); _mm_storeu_ps((float *)(a1 + 0x30), rm_t); }
+== hoist: L10 hoist arg 2
+-  _mm_storeu_si128((__m128i *)a1, _mm_castps_si128(v2));
++  { __int64 rm_t = (__int64)(_mm_castps_si128(v2)); _mm_storeu_si128((__m128i *)a1, rm_t); }
+== reorder: swap L5-5 with L6-6
+-  _mm_storeu_ps((float *)(a1 + 0x20), _mm_loadu_ps((const float *)(a2 + 0x20)));
+-  _mm_storeu_ps((float *)(a1 + 0x30), _mm_loadu_ps((const float *)(a2 + 0x30)));
++  _mm_storeu_ps((float *)(a1 + 0x30), _mm_loadu_ps((const float *)(a2 + 0x30)));
++  _mm_storeu_ps((float *)(a1 + 0x20), _mm_loadu_ps((const float *)(a2 + 0x20)));
+== reorder: swap L6-6 with L7-7
+-  _mm_storeu_ps((float *)(a1 + 0x30), _mm_loadu_ps((const float *)(a2 + 0x30)));
+-  sub_2000((_QWORD *)(a1), (_UNKNOWN *)(a1 + 0x20));
++  sub_2000((_QWORD *)(a1), (_UNKNOWN *)(a1 + 0x20));
++  _mm_storeu_ps((float *)(a1 + 0x30), _mm_loadu_ps((const float *)(a2 + 0x30)));
+== reorder: swap L7-7 with L8-8
+-  sub_2000((_QWORD *)(a1), (_UNKNOWN *)(a1 + 0x20));
+-  v2 = _mm_loadu_ps((const float *)v1);
++  v2 = _mm_loadu_ps((const float *)v1);
++  sub_2000((_QWORD *)(a1), (_UNKNOWN *)(a1 + 0x20));
+== reorder: swap L8-8 with L9-9
+-  v2 = _mm_loadu_ps((const float *)v1);
+-  *a2 = 1;
++  *a2 = 1;
++  v2 = _mm_loadu_ps((const float *)v1);
+== reorder: swap L9-9 with L10-10
+-  *a2 = 1;
+-  _mm_storeu_si128((__m128i *)a1, _mm_castps_si128(v2));
++  _mm_storeu_si128((__m128i *)a1, _mm_castps_si128(v2));
++  *a2 = 1;
+== narrow: param a2 as int, not passed along
+-void __fastcall sub_1000(_UNKNOWN *a1, __int64 a2)
++void __fastcall sub_1000(_UNKNOWN *a1, int a2)
+== narrow: param a2 as int, for speed
+-void __fastcall sub_1000(_UNKNOWN *a1, __int64 a2)
+-{
+-  __RM_ALIGN_16 _BYTE v1[16];
+-
+-  _mm_storeu_ps((float *)(a1 + 0x20), _mm_loadu_ps((const float *)(a2 + 0x20)));
+-  _mm_storeu_ps((float *)(a1 + 0x30), _mm_loadu_ps((const float *)(a2 + 0x30)));
+-  sub_2000((_QWORD *)(a1), (_UNKNOWN *)(a1 + 0x20));
+-  v2 = _mm_loadu_ps((const float *)v1);
+-  *a2 = 1;
+-  _mm_storeu_si128((__m128i *)a1, _mm_castps_si128(v2));
+-}
++#pragma optimize("t", on)
++void __fastcall sub_1000(_UNKNOWN *a1, int a2)
++{
++  __RM_ALIGN_16 _BYTE v1[16];
++
++  _mm_storeu_ps((float *)(a1 + 0x20), _mm_loadu_ps((const float *)(a2 + 0x20)));
++  _mm_storeu_ps((float *)(a1 + 0x30), _mm_loadu_ps((const float *)(a2 + 0x30)));
++  sub_2000((_QWORD *)(a1), (_UNKNOWN *)(a1 + 0x20));
++  v2 = _mm_loadu_ps((const float *)v1);
++  *a2 = 1;
++  _mm_storeu_si128((__m128i *)a1, _mm_castps_si128(v2));
++}
++#pragma optimize("", on)
+== narrow: param a2 as int, for size
+-void __fastcall sub_1000(_UNKNOWN *a1, __int64 a2)
+-{
+-  __RM_ALIGN_16 _BYTE v1[16];
+-
+-  _mm_storeu_ps((float *)(a1 + 0x20), _mm_loadu_ps((const float *)(a2 + 0x20)));
+-  _mm_storeu_ps((float *)(a1 + 0x30), _mm_loadu_ps((const float *)(a2 + 0x30)));
+-  sub_2000((_QWORD *)(a1), (_UNKNOWN *)(a1 + 0x20));
+-  v2 = _mm_loadu_ps((const float *)v1);
+-  *a2 = 1;
+-  _mm_storeu_si128((__m128i *)a1, _mm_castps_si128(v2));
+-}
++#pragma optimize("s", on)
++void __fastcall sub_1000(_UNKNOWN *a1, int a2)
++{
++  __RM_ALIGN_16 _BYTE v1[16];
++
++  _mm_storeu_ps((float *)(a1 + 0x20), _mm_loadu_ps((const float *)(a2 + 0x20)));
++  _mm_storeu_ps((float *)(a1 + 0x30), _mm_loadu_ps((const float *)(a2 + 0x30)));
++  sub_2000((_QWORD *)(a1), (_UNKNOWN *)(a1 + 0x20));
++  v2 = _mm_loadu_ps((const float *)v1);
++  *a2 = 1;
++  _mm_storeu_si128((__m128i *)a1, _mm_castps_si128(v2));
++}
++#pragma optimize("", on)
+== narrow: param a2 as unsigned int, not passed along
+-void __fastcall sub_1000(_UNKNOWN *a1, __int64 a2)
++void __fastcall sub_1000(_UNKNOWN *a1, unsigned int a2)
+== narrow: param a2 as unsigned int, for speed
+-void __fastcall sub_1000(_UNKNOWN *a1, __int64 a2)
+-{
+-  __RM_ALIGN_16 _BYTE v1[16];
+-
+-  _mm_storeu_ps((float *)(a1 + 0x20), _mm_loadu_ps((const float *)(a2 + 0x20)));
+-  _mm_storeu_ps((float *)(a1 + 0x30), _mm_loadu_ps((const float *)(a2 + 0x30)));
+-  sub_2000((_QWORD *)(a1), (_UNKNOWN *)(a1 + 0x20));
+-  v2 = _mm_loadu_ps((const float *)v1);
+-  *a2 = 1;
+-  _mm_storeu_si128((__m128i *)a1, _mm_castps_si128(v2));
+-}
++#pragma optimize("t", on)
++void __fastcall sub_1000(_UNKNOWN *a1, unsigned int a2)
++{
++  __RM_ALIGN_16 _BYTE v1[16];
++
++  _mm_storeu_ps((float *)(a1 + 0x20), _mm_loadu_ps((const float *)(a2 + 0x20)));
++  _mm_storeu_ps((float *)(a1 + 0x30), _mm_loadu_ps((const float *)(a2 + 0x30)));
++  sub_2000((_QWORD *)(a1), (_UNKNOWN *)(a1 + 0x20));
++  v2 = _mm_loadu_ps((const float *)v1);
++  *a2 = 1;
++  _mm_storeu_si128((__m128i *)a1, _mm_castps_si128(v2));
++}
++#pragma optimize("", on)
+== narrow: param a2 as unsigned int, for size
+-void __fastcall sub_1000(_UNKNOWN *a1, __int64 a2)
+-{
+-  __RM_ALIGN_16 _BYTE v1[16];
+-
+-  _mm_storeu_ps((float *)(a1 + 0x20), _mm_loadu_ps((const float *)(a2 + 0x20)));
+-  _mm_storeu_ps((float *)(a1 + 0x30), _mm_loadu_ps((const float *)(a2 + 0x30)));
+-  sub_2000((_QWORD *)(a1), (_UNKNOWN *)(a1 + 0x20));
+-  v2 = _mm_loadu_ps((const float *)v1);
+-  *a2 = 1;
+-  _mm_storeu_si128((__m128i *)a1, _mm_castps_si128(v2));
+-}
++#pragma optimize("s", on)
++void __fastcall sub_1000(_UNKNOWN *a1, unsigned int a2)
++{
++  __RM_ALIGN_16 _BYTE v1[16];
++
++  _mm_storeu_ps((float *)(a1 + 0x20), _mm_loadu_ps((const float *)(a2 + 0x20)));
++  _mm_storeu_ps((float *)(a1 + 0x30), _mm_loadu_ps((const float *)(a2 + 0x30)));
++  sub_2000((_QWORD *)(a1), (_UNKNOWN *)(a1 + 0x20));
++  v2 = _mm_loadu_ps((const float *)v1);
++  *a2 = 1;
++  _mm_storeu_si128((__m128i *)a1, _mm_castps_si128(v2));
++}
++#pragma optimize("", on)
+== narrow: param a2 as char, not passed along
+-void __fastcall sub_1000(_UNKNOWN *a1, __int64 a2)
++void __fastcall sub_1000(_UNKNOWN *a1, char a2)
+== narrow: param a2 as char, for speed
+-void __fastcall sub_1000(_UNKNOWN *a1, __int64 a2)
+-{
+-  __RM_ALIGN_16 _BYTE v1[16];
+-
+-  _mm_storeu_ps((float *)(a1 + 0x20), _mm_loadu_ps((const float *)(a2 + 0x20)));
+-  _mm_storeu_ps((float *)(a1 + 0x30), _mm_loadu_ps((const float *)(a2 + 0x30)));
+-  sub_2000((_QWORD *)(a1), (_UNKNOWN *)(a1 + 0x20));
+-  v2 = _mm_loadu_ps((const float *)v1);
+-  *a2 = 1;
+-  _mm_storeu_si128((__m128i *)a1, _mm_castps_si128(v2));
+-}
++#pragma optimize("t", on)
++void __fastcall sub_1000(_UNKNOWN *a1, char a2)
++{
++  __RM_ALIGN_16 _BYTE v1[16];
++
++  _mm_storeu_ps((float *)(a1 + 0x20), _mm_loadu_ps((const float *)(a2 + 0x20)));
++  _mm_storeu_ps((float *)(a1 + 0x30), _mm_loadu_ps((const float *)(a2 + 0x30)));
++  sub_2000((_QWORD *)(a1), (_UNKNOWN *)(a1 + 0x20));
++  v2 = _mm_loadu_ps((const float *)v1);
++  *a2 = 1;
++  _mm_storeu_si128((__m128i *)a1, _mm_castps_si128(v2));
++}
++#pragma optimize("", on)
+== narrow: param a2 as char, for size
+-void __fastcall sub_1000(_UNKNOWN *a1, __int64 a2)
+-{
+-  __RM_ALIGN_16 _BYTE v1[16];
+-
+-  _mm_storeu_ps((float *)(a1 + 0x20), _mm_loadu_ps((const float *)(a2 + 0x20)));
+-  _mm_storeu_ps((float *)(a1 + 0x30), _mm_loadu_ps((const float *)(a2 + 0x30)));
+-  sub_2000((_QWORD *)(a1), (_UNKNOWN *)(a1 + 0x20));
+-  v2 = _mm_loadu_ps((const float *)v1);
+-  *a2 = 1;
+-  _mm_storeu_si128((__m128i *)a1, _mm_castps_si128(v2));
+-}
++#pragma optimize("s", on)
++void __fastcall sub_1000(_UNKNOWN *a1, char a2)
++{
++  __RM_ALIGN_16 _BYTE v1[16];
++
++  _mm_storeu_ps((float *)(a1 + 0x20), _mm_loadu_ps((const float *)(a2 + 0x20)));
++  _mm_storeu_ps((float *)(a1 + 0x30), _mm_loadu_ps((const float *)(a2 + 0x30)));
++  sub_2000((_QWORD *)(a1), (_UNKNOWN *)(a1 + 0x20));
++  v2 = _mm_loadu_ps((const float *)v1);
++  *a2 = 1;
++  _mm_storeu_si128((__m128i *)a1, _mm_castps_si128(v2));
++}
++#pragma optimize("", on)
+== narrow: param a2 as unsigned __int8, not passed along
+-void __fastcall sub_1000(_UNKNOWN *a1, __int64 a2)
++void __fastcall sub_1000(_UNKNOWN *a1, unsigned __int8 a2)
+== narrow: param a2 as unsigned __int8, for speed
+-void __fastcall sub_1000(_UNKNOWN *a1, __int64 a2)
+-{
+-  __RM_ALIGN_16 _BYTE v1[16];
+-
+-  _mm_storeu_ps((float *)(a1 + 0x20), _mm_loadu_ps((const float *)(a2 + 0x20)));
+-  _mm_storeu_ps((float *)(a1 + 0x30), _mm_loadu_ps((const float *)(a2 + 0x30)));
+-  sub_2000((_QWORD *)(a1), (_UNKNOWN *)(a1 + 0x20));
+-  v2 = _mm_loadu_ps((const float *)v1);
+-  *a2 = 1;
+-  _mm_storeu_si128((__m128i *)a1, _mm_castps_si128(v2));
+-}
++#pragma optimize("t", on)
++void __fastcall sub_1000(_UNKNOWN *a1, unsigned __int8 a2)
++{
++  __RM_ALIGN_16 _BYTE v1[16];
++
++  _mm_storeu_ps((float *)(a1 + 0x20), _mm_loadu_ps((const float *)(a2 + 0x20)));
++  _mm_storeu_ps((float *)(a1 + 0x30), _mm_loadu_ps((const float *)(a2 + 0x30)));
++  sub_2000((_QWORD *)(a1), (_UNKNOWN *)(a1 + 0x20));
++  v2 = _mm_loadu_ps((const float *)v1);
++  *a2 = 1;
++  _mm_storeu_si128((__m128i *)a1, _mm_castps_si128(v2));
++}
++#pragma optimize("", on)
+== narrow: param a2 as unsigned __int8, for size
+-void __fastcall sub_1000(_UNKNOWN *a1, __int64 a2)
+-{
+-  __RM_ALIGN_16 _BYTE v1[16];
+-
+-  _mm_storeu_ps((float *)(a1 + 0x20), _mm_loadu_ps((const float *)(a2 + 0x20)));
+-  _mm_storeu_ps((float *)(a1 + 0x30), _mm_loadu_ps((const float *)(a2 + 0x30)));
+-  sub_2000((_QWORD *)(a1), (_UNKNOWN *)(a1 + 0x20));
+-  v2 = _mm_loadu_ps((const float *)v1);
+-  *a2 = 1;
+-  _mm_storeu_si128((__m128i *)a1, _mm_castps_si128(v2));
+-}
++#pragma optimize("s", on)
++void __fastcall sub_1000(_UNKNOWN *a1, unsigned __int8 a2)
++{
++  __RM_ALIGN_16 _BYTE v1[16];
++
++  _mm_storeu_ps((float *)(a1 + 0x20), _mm_loadu_ps((const float *)(a2 + 0x20)));
++  _mm_storeu_ps((float *)(a1 + 0x30), _mm_loadu_ps((const float *)(a2 + 0x30)));
++  sub_2000((_QWORD *)(a1), (_UNKNOWN *)(a1 + 0x20));
++  v2 = _mm_loadu_ps((const float *)v1);
++  *a2 = 1;
++  _mm_storeu_si128((__m128i *)a1, _mm_castps_si128(v2));
++}
++#pragma optimize("", on)
+== narrow: param a2 as bool, not passed along
+-void __fastcall sub_1000(_UNKNOWN *a1, __int64 a2)
++void __fastcall sub_1000(_UNKNOWN *a1, bool a2)
+== narrow: param a2 as bool, for speed
+-void __fastcall sub_1000(_UNKNOWN *a1, __int64 a2)
+-{
+-  __RM_ALIGN_16 _BYTE v1[16];
+-
+-  _mm_storeu_ps((float *)(a1 + 0x20), _mm_loadu_ps((const float *)(a2 + 0x20)));
+-  _mm_storeu_ps((float *)(a1 + 0x30), _mm_loadu_ps((const float *)(a2 + 0x30)));
+-  sub_2000((_QWORD *)(a1), (_UNKNOWN *)(a1 + 0x20));
+-  v2 = _mm_loadu_ps((const float *)v1);
+-  *a2 = 1;
+-  _mm_storeu_si128((__m128i *)a1, _mm_castps_si128(v2));
+-}
++#pragma optimize("t", on)
++void __fastcall sub_1000(_UNKNOWN *a1, bool a2)
++{
++  __RM_ALIGN_16 _BYTE v1[16];
++
++  _mm_storeu_ps((float *)(a1 + 0x20), _mm_loadu_ps((const float *)(a2 + 0x20)));
++  _mm_storeu_ps((float *)(a1 + 0x30), _mm_loadu_ps((const float *)(a2 + 0x30)));
++  sub_2000((_QWORD *)(a1), (_UNKNOWN *)(a1 + 0x20));
++  v2 = _mm_loadu_ps((const float *)v1);
++  *a2 = 1;
++  _mm_storeu_si128((__m128i *)a1, _mm_castps_si128(v2));
++}
++#pragma optimize("", on)
+== narrow: param a2 as bool, for size
+-void __fastcall sub_1000(_UNKNOWN *a1, __int64 a2)
+-{
+-  __RM_ALIGN_16 _BYTE v1[16];
+-
+-  _mm_storeu_ps((float *)(a1 + 0x20), _mm_loadu_ps((const float *)(a2 + 0x20)));
+-  _mm_storeu_ps((float *)(a1 + 0x30), _mm_loadu_ps((const float *)(a2 + 0x30)));
+-  sub_2000((_QWORD *)(a1), (_UNKNOWN *)(a1 + 0x20));
+-  v2 = _mm_loadu_ps((const float *)v1);
+-  *a2 = 1;
+-  _mm_storeu_si128((__m128i *)a1, _mm_castps_si128(v2));
+-}
++#pragma optimize("s", on)
++void __fastcall sub_1000(_UNKNOWN *a1, bool a2)
++{
++  __RM_ALIGN_16 _BYTE v1[16];
++
++  _mm_storeu_ps((float *)(a1 + 0x20), _mm_loadu_ps((const float *)(a2 + 0x20)));
++  _mm_storeu_ps((float *)(a1 + 0x30), _mm_loadu_ps((const float *)(a2 + 0x30)));
++  sub_2000((_QWORD *)(a1), (_UNKNOWN *)(a1 + 0x20));
++  v2 = _mm_loadu_ps((const float *)v1);
++  *a2 = 1;
++  _mm_storeu_si128((__m128i *)a1, _mm_castps_si128(v2));
++}
++#pragma optimize("", on)

@@ -119,6 +119,45 @@ void AddVerbsWhole(std::vector<VerbDoc>& v) {
         "reverseme recomp1 reach_tag_test.exe out/rtt 0x141489010 --cand fix.c --lines --behave\n",
         "bytecmp behavecmp msvcbuild",
         "all (needs the MSVC toolchain: cl under wine)"});
+    v.push_back({"autofix", "", "whole",
+        "change a function's C, edit by edit, until MSVC compiles it to the original's bytes",
+        "reverseme autofix <module> <emit dir> <va>... [--quick | --review] [--jobs N] [--budget-s N]\n"
+        "reverseme autofix <module> <emit dir> --rows rows.json [--quick | --review] [--resume] [--list]\n"
+        "reverseme autofix <module> [<emit dir>] --show-edits F.c --lines a-b [--listing F]\n",
+        "<emit dir>   an emit --target msvc tree that msvcbuild has built (as for recomp1)\n"
+        "<va>         functions to work on\n",
+        "--rows F       take the functions from bytecmp's / behavecmp's rows.json: those that are not byte-exact but behave like\n"
+        "               the original, at least --min-sim similar (default 0.9) and at most --max-insns long (default 200).\n"
+        "               With --quick every function that is not byte-exact. From 200 functions on, the whole module is first\n"
+        "               built once under the other optimisation goal, and what that alone fixes comes first\n"
+        "--quick        go by the number of matching bytes, and check behaviour once, on the result (normally: after every step).\n"
+        "               Also puts back the C of earlier results that turned out not to behave like the original\n"
+        "--review       only functions not shown to behave like the original (of --vas-file, when given), each until one\n"
+        "               version does, however far its bytes are\n"
+        "--vas-file F   addresses, one per line\n"
+        "--resume       skip functions <out-dir>/summary.jsonl has a result for, unless their C changed since\n"
+        "--limit N      at most N functions\n"
+        "--list         print the functions it would take and stop\n"
+        "--jobs N, -j   functions at once (default 1): each worker runs one cl at a time\n"
+        "--budget-s N   stop searching a function after this many seconds (default 600)\n"
+        "--no-pairs     single edits only; --pair-pool N (24) and --max-pairs N (200) size the search for two edits at once\n"
+        "--no-behave    do not check behaviour at all\n"
+        "--out-dir D    where the results go (default <emit dir>/autovar, with --quick or --review <emit dir>/autovar-quick)\n"
+        "--show-edits F the edits it would try for lines a-b of the function in F, as diffs, without compiling. --listing: that\n"
+        "               piece's instructions as recomp1 --lines prints them; some edits are only made when they ask for one\n",
+        "Each function is recompiled and its difference from the original split into pieces, each tied to the C lines behind it\n"
+        "(recomp1 --lines). For the first piece every known edit of those lines is made and compiled: return, local, parameter\n"
+        "and call types, casts, operand and statement order, inverted branches, other spellings of stores, range checks, loops\n"
+        "and returns, C++ scopes, the optimisation goal. The best one that makes progress stays, then the next piece; when no\n"
+        "single edit helps, two at once. The tree's source is not changed: the desktop app applies results, or copy <VA>.c.\n",
+        "Progress per function, and a line `[autofix-result] {json}` when one is finished.\n"
+        "<out-dir>/<VA>.c        the best C, <VA>.start.c what the search started from\n"
+        "<out-dir>/<VA>.json     verdict, edits and matching bytes before and after, each step taken, or the error\n"
+        "<out-dir>/summary.jsonl every result, one line each\n",
+        "reverseme autofix mylib.dll work/mylib 0x180012340\n"
+        "reverseme autofix mylib.dll work/mylib --rows work/mylib/build/rows.json --quick --resume --jobs 8\n",
+        "recomp1 bytecmp behavecmp rebuild",
+        "all (needs the MSVC toolchain: cl under wine)"});
     v.push_back({"ptrfeat", "", "whole",
         "data-section pointer candidates with their features, the hand rule's decision and (with a .reloc) the true label",
         "reverseme ptrfeat <module> [--out F.tsv] [--rebase B]\n",

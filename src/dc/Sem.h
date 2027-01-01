@@ -170,11 +170,25 @@ struct SemEngineDel { void operator()(SemEngine* e) const; };
 using SemEnginePtr = std::unique_ptr<SemEngine, SemEngineDel>;
 SemEnginePtr NewSemEngine();
 
+// `func --check --vars`: the variable places (LineMap::vars) against a run. The machine side reads each place at every
+// instruction it executes; dc's side records every value assigned to each variable.
+struct SemVars {
+    struct At { int var; char kind; int64_t n; uint32_t size; };
+    std::map<uint64_t, std::vector<At>> at;                     // instruction -> the places it has
+    struct Seen { uint64_t ip; int var; uint64_t lo, hi; uint32_t size; char kind; int64_t n; };
+    std::vector<Seen> seen;                                     // machine, in order
+    std::map<int, int> varOf;                                   // web -> variable
+    std::map<int, std::vector<std::pair<uint64_t, uint64_t>>> given;   // variable -> the values assigned, in order
+    std::set<int> undef;                                        // variables given an undefined value (nothing to compare)
+};
+
 struct SemOptions {
+    SemVars* vars = nullptr;
     SemEngine* engine = nullptr;  // machine runs: reuse this emulator (null: a new one for the run)
     int seeds = 8;
     uint64_t maxSteps = 200000;   // instructions (machine) / statements (dc); calls are capped at 400
     bool verbose = false;
+    bool checkVars = false;       // SemCheck: the places of the printed variables too
     bool noRetBySummary = false;
     bool coverage = false;        // record SemRun::pcs
     bool cmplog = false;          // record SemRun::cmps / jccs / wild
@@ -198,6 +212,7 @@ struct SemOptions {
 
 struct SemResult {
     int runs = 0, compared = 0, mismatched = 0;
+    size_t varReads = 0, varWrong = 0, varPlaces = 0, varNames = 0;   // SemOptions::checkVars
     double coverage = -1;           // SemCheckRebuilt: share of the original's instructions the compared seeds executed
     std::string verdict;            // "ok", "MISMATCH", "uncheckable"
     std::string why;                // uncheckable reason (most common)

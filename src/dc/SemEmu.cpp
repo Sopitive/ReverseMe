@@ -657,6 +657,16 @@ struct Emu {
         const bool leaves = !e->o.outJumps.empty() && e->o.outJumps.count(e->prevIp) && e->W_inImage(e, addr);
         if (leaves || (!e->inFn(addr) && !e->adoptChunk(addr) && !e->followAdopt(addr))) { e->ev = Ev::Tail; e->evAddr = addr; e->U.emu_stop(e->uc); return; }
         auto it = e->insns.find(addr);
+        if (e->o.vars && e->followStack.empty()) {
+            auto v = e->o.vars->at.find(addr);
+            if (v != e->o.vars->at.end() && e->o.vars->seen.size() < 400000) for (auto& a : v->second) {
+                uint64_t x[2] = {};
+                if (a.kind == 'r') x[0] = e->rr(kGpr[a.n & 15]);
+                else if (a.kind == 'x') e->xr((int)a.n, x);
+                else { x[0] = e->rdq(e->rr(R_RSP) + (uint64_t)a.n); if (a.size > 8) x[1] = e->rdq(e->rr(R_RSP) + (uint64_t)a.n + 8); }
+                e->o.vars->seen.push_back({ addr, a.var, x[0], x[1], a.size, a.kind, a.n });
+            }
+        }
         if (e->o.coverage && e->followStack.empty()) {
             if (it->second.run != e->E.runs) { it->second.run = e->E.runs; e->R.pcs.insert(addr); }
             if (it->second.fcmp && !e->R.nanSeen)   // any NaN in the xmm registers at a float compare (/fp:fast leaves its result open)

@@ -33,8 +33,18 @@ pub struct Stats {
     pub insns_mapped: usize,
 }
 
+/// A printed variable and where its value is: for instructions in [from, to) (RVAs), a register or `[rsp+38]`.
+#[derive(Clone, Debug, Default)]
+pub struct MapVar { pub name: String, pub ty: String, pub size: usize, pub float: bool, pub param: bool, pub mem: bool, pub at: Vec<(u64, u64, String, usize)> }
+
+impl MapVar {
+    /// Where it is at an instruction, and how many of its low bytes are there (0: all).
+    pub fn place(&self, rva: u64) -> Option<(&str, usize)> { self.at.iter().find(|a| rva >= a.0 && rva < a.1).map(|a| (a.2.as_str(), a.3)) }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct LineMap {
+    pub vars: Vec<MapVar>,
     pub lines: Vec<MapLine>,
     pub rev: HashMap<u64, RevEntry>,
     /// Sorted keys of `rev`, for nearest-address lookups.
@@ -93,6 +103,15 @@ pub fn parse(text: &str, image_base: u64) -> Result<LineMap, String> {
                     let lines: Vec<usize> = e["l"].as_array().map(|a| a.iter().filter_map(|x| x.as_u64().map(|x| x as usize - 1)).collect()).unwrap_or_default();
                     let primary = e["p"].as_u64().map(|x| x as usize - 1).unwrap_or_else(|| lines.first().copied().unwrap_or(0));
                     m.rev.insert(va.wrapping_sub(image_base), RevEntry { primary, lines, kind: e["k"].as_str().and_then(|k| k.chars().next()).unwrap_or('m') });
+                }
+            }
+            Some("vars") => {
+                for x in v["vars"].as_array().into_iter().flatten() {
+                    m.vars.push(MapVar {
+                        name: x["name"].as_str().unwrap_or("").into(), ty: x["type"].as_str().unwrap_or("").into(), size: x["size"].as_u64().unwrap_or(0) as usize,
+                        float: x["float"].as_bool().unwrap_or(false), param: x["param"].as_bool().unwrap_or(false), mem: x["mem"].as_bool().unwrap_or(false),
+                        at: x["at"].as_array().map(|a| a.iter().filter_map(|r| Some((hexv(&r[0])?.wrapping_sub(image_base), hexv(&r[1])?.wrapping_sub(image_base), r[2].as_str()?.to_string(), r[3].as_u64().unwrap_or(0) as usize))).collect()).unwrap_or_default(),
+                    });
                 }
             }
             _ => {}

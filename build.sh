@@ -290,6 +290,7 @@ CXX_TUS=(
   "$SRC/dc/Dc.cpp"
   "$SRC/dc/Bridge.cpp"
   "$SRC/dc/LineMapJson.cpp"
+  "$SRC/dc/VarLoc.cpp"
   "$SRC/DisJson.cpp"
   "$SRC/dc/SemInterp.cpp"
   "$SRC/dc/SemEmu.cpp"
@@ -309,6 +310,10 @@ CXX_TUS=(
   "$SRC/emit/EmitGroups.cpp"
   "$SRC/emit/EmitWrite.cpp"
   "$SRC/emit/EmitInlined.cpp"
+  "$SRC/crash/CrashReport.cpp"
+  "$SRC/autofix/Variants.cpp"
+  "$SRC/autofix/Tree.cpp"
+  "$SRC/autofix/Search.cpp"
   "$SRC/emit/EmitMsvc.cpp"
   "$SRC/emit/EmitManifest.cpp"
   "$SRC/emit/EmitData.cpp"
@@ -359,6 +364,8 @@ CXX_TUS=(
   "$SRC"/elf/*.cpp
   # PDB (Microsoft MSF) reader: native type/symbol/line decode (src/pdb, docs/release/PDB.md)
   "$SRC"/pdb/*.cpp
+  # Unity IL2CPP: global-metadata.dat and its tables in the program (docs/release/IL2CPP.md)
+  "$SRC"/il2cpp/*.cpp
   # RPC / ALPC / COM-RPC interface recovery (src/rpc, docs/release/RPC.md)
   "$SRC"/rpc/*.cpp
   # ETW manifests / TraceLogging and kernel-driver analysis (src/etw, src/driver, src/pex; docs/release/ETW.md, DRIVER.md)

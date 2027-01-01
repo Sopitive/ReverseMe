@@ -1,0 +1,175 @@
+@ types lines 6-6
+- L6   mov edx, 0x38
+- L6   xor r8d, r8d
+~ L6   call rax                   | cmp dword ptr [rcx], 5
+@@
+void __fastcall callee_a(_QWORD *p, int n);
+unsigned int __fastcall sub_1000(_QWORD *a1, unsigned int a2, __int64 a3)
+{
+  int v1;
+
+  v1 = (*(int (__fastcall **)(__int64, int))(*a1 + 8))(a1, a2);
+  callee_a(a1, (unsigned int)(v1 - 3) > 5);
+  if ( (*(_BYTE *)(a1 + 4) & 0x80) != 0 )
+    return v1 & 0xFFFFFF00 | 1;
+  return v1 & 0xFFFFFF00;
+}
+@ stores lines 5-9
+- L5   mov dword ptr [rcx], 0
++ L5                              | mov qword ptr [rcx], rax
+- L6   mov dword ptr [rcx + 4], 0 | and dword ptr [rcx + 4], 0
+~ L6   mov dword ptr [rcx + 4], 0 | and dword ptr [rcx + 4], 0
+@@
+void __fastcall sub_1000(_DWORD *a1, __int64 a2)
+{
+  int v1;
+
+  *a1 = 0;
+  a1[1] = 0;
+  *(_DWORD *)(a2 + 8) = 0x12345678;
+  *(_BYTE *)(a2 + 12) = 1;
+  *(_DWORD *)(a2 + 16) = 0;
+}
+@ speed lines 3-4
+@@
+void __fastcall sub_1000(__int64 a1)
+{
+  *(_DWORD *)(a1 + 8) = 1;
+  *(_QWORD *)(a1 + 16) = 2;
+}
+@ compare lines 5-5
+- L5   cmp eax, dword ptr [rdx]
+@@
+int __fastcall sub_1000(_DWORD *a1, _DWORD *a2)
+{
+  int v1;
+
+  if ( *a1 == *a2 )
+    return 1;
+  else
+    return 0;
+}
+@ fence lines 6-6
+- L6   lock or dword ptr [rsp], 0
++ L6                              | lock or dword ptr [rsp + 0x30], 0 = v1
+@@
+void __fastcall sub_1000(__int64 a1)
+{
+  int v1;
+  int v2;
+
+  _InterlockedOr((volatile long *)&v1, 0);
+  *(_DWORD *)a1 = 1;
+}
+@ double-varargs lines 4-4
+- L4   movq rdx, xmm1
+@@
+void log_line(const char *f, ...);
+void __fastcall sub_1000(float a1)
+{
+  log_line("%f", COERCE_UNSIGNED_INT64((double)a1));
+}
+@ stack-float lines 3-3
+- L3   movss xmm0, dword ptr [rsp + 0x28] = a5
+@@
+float __fastcall sub_1000(int a1, int a2, int a3, int a4, int a5)
+{
+  return COERCE_FLOAT(a5) + COERCE_FLOAT(*(_DWORD *)(a1 + 4));
+}
+@ tail-scope lines 5-7
+- L7   jmp T
++ L7                              | call T
++ L7                              | ret
+@@
+__int64 __fastcall sub_1000(__int64 a1)
+{
+  int v1;
+
+  *(float *)&v1 = 0.0f;
+  sub_2000(a1, (_DWORD *)(&v1));
+  return sub_3000(a1, (double)*(float *)&v1);
+}
+@ varargs lines 3-3
+- L1   mov qword ptr [rsp + 0x10], rdx
+- L1   mov qword ptr [rsp + 0x18], r8
+- L1   mov qword ptr [rsp + 0x20], r9
+@@
+void __fastcall sub_1000(__int64 a1, __int64 a2)
+{
+  sub_2000(a1);
+}
+@ boolean lines 5-8
+@@
+int __fastcall sub_1000(__int64 a1)
+{
+  int v1;
+
+  v1 = 0;
+  if ( *(_DWORD *)(a1 + 4) > 7 )
+    v1 = 1;
+  return v1;
+}
+@ exits lines 5-9
++ L5                              | cmp dword ptr [rcx], 0
+@@
+__int64 __fastcall sub_1000(__int64 a1)
+{
+  __int64 v1;
+
+  v1 = sub_2000(a1, (__int64)(sub_3000(a1)));
+  if ( v1 != 0 )
+  {
+    sub_4000(v1);
+    return v1;
+  }
+  return 0;
+}
+@ one-exit lines 5-9
+@@
+int __fastcall sub_1000(_DWORD *a1)
+{
+  int v1;
+
+  if ( *a1 == 3 )
+    v1 = 4;
+  else
+    v1 = sub_2000(a1);
+  return v1;
+}
+@ loop lines 5-6
+@@
+void __fastcall sub_1000(__int64 *a1, __int64 *a2)
+{
+  __int64 v1;
+
+  for ( v1 = 0; a1 != a2; ++v1 )
+    *a1++ = (v1 ^ (v1 >> 0x1F)) - (v1 >> 0x1F);
+}
+@ scope lines 3-5
+- L1   mov qword ptr [rsp + 0x20], 0xfffffffffffffffe
+- L4   nop 
+- L4   mov qword ptr [rsp + 0x28], rcx
+@@
+RM_EHA __int64 __fastcall sub_1000(__int64 a1)
+{
+  __int64 v1;
+
+  v1 = sub_2000(a1);
+  sub_3000(v1);
+  if ( v1 != 0 )
+    sub_4000(v1);
+  return sub_5000(a1);
+}
+@ vectors lines 5-8
+@@
+void __fastcall sub_1000(_UNKNOWN *a1, __int64 a2)
+{
+  __RM_ALIGN_16 _BYTE v1[16];
+
+  _mm_storeu_ps((float *)(a1 + 0x20), _mm_loadu_ps((const float *)(a2 + 0x20)));
+  _mm_storeu_ps((float *)(a1 + 0x30), _mm_loadu_ps((const float *)(a2 + 0x30)));
+  sub_2000((_QWORD *)(a1), (_UNKNOWN *)(a1 + 0x20));
+  v2 = _mm_loadu_ps((const float *)v1);
+  *a2 = 1;
+  _mm_storeu_si128((__m128i *)a1, _mm_castps_si128(v2));
+}

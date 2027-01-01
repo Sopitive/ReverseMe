@@ -120,12 +120,15 @@ struct Summary {
     uint8_t retHva = 0;              // __vectorcall HVA result: this many __m128 rows in xmm0.. (2..4; 0 = not one; retSize 16, retFloat)
     bool noReturn = false;
     bool retPtr = false;             // returns a pointer (PtrParams.cpp; printing only)
+    bool retPair = false;            // returns a second word in rdx (Rust; RetUse.h ReturnsPair)
     bool variadic = false;           // `...` after params (va_start over the home slots)
     uint32_t clobbers = 0xFFFFFFFFu;  // volatile registers the callee may change (bit r = gpr r, 16+x = xmm x)
     std::string thunkName;           // pure `jmp [__imp_X]` thunk: the import X it forwards to, so callers
                                      // print `X(...)` (e.g. memset/memcpy) instead of the thunk's sub_ name
 };
 using SummaryFn = std::function<const Summary*(uint32_t rva)>;
+// The variables something really needs: a call's candidate arguments (before ResolveCalls) do not count.
+std::vector<char> RealUses(const Function& fn);
 // Right after BuildSSA: classify each call's candidate argument values.
 void ClassifyCallArgs(Function& fn);
 // Turn every call statement into `dst = Call(target, args...)` using callee

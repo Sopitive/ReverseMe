@@ -406,7 +406,7 @@ fn auto_panel(ui: &mut Ui, st: &RecompState, acts: &mut Vec<Action>) {
                 Some(Err(e)) if a.library && !e.contains("cancelled") => ("Library source could not be matched", p.bad),
                 None if a.review => ("Searching the review queue\u{2026}", p.text_strong),
                 None if a.quick => ("Quick auto-fix searching\u{2026}", p.text_strong),
-                None => ("Auto-fix (autovar) searching\u{2026}", p.text_strong),
+                None => ("Auto-fix searching\u{2026}", p.text_strong),
                 Some(Ok(())) => ("Auto-fix finished", p.good),
                 Some(Err(e)) if e.contains("cancelled") => ("Auto-fix cancelled", p.warn),
                 Some(Err(_)) => ("Auto-fix failed", p.bad),
@@ -578,7 +578,7 @@ fn detail(ui: &mut Ui, p: &Pal, base: u64, st: &mut RecompState, acts: &mut Vec<
         }
         if can_auto {   // autovar: search C variants that make this function match, for a person to apply
             ui.add_space(10.0);
-            widgets::section(ui, "Auto-fix (autovar)");
+            widgets::section(ui, "Auto-fix");
             ui.label(RichText::new("Searches type and idiom variants of this function's C for one that recompiles closer to the original (it compiles candidates and keeps what helps; no model). Apply puts the result in the source and rechecks this function.").color(p.muted).small());
             ui.add_space(4.0);
             // the result is worth applying when autovar found something better than the current C
@@ -588,17 +588,17 @@ fn detail(ui: &mut Ui, p: &Pal, base: u64, st: &mut RecompState, acts: &mut Vec<
                 if auto_busy {
                     ui.spinner();
                     ui.label(RichText::new("searching\u{2026}").color(p.muted));
-                } else if ui.add(widgets::primary(ui.ctx(), if auto_res.is_some() { "Try auto-fix again" } else { "Try auto-fix" })).on_hover_text("Run autovar on this function (up to ~3 minutes). Your source is not changed until you Apply.").clicked() {
+                } else if ui.add(widgets::primary(ui.ctx(), if auto_res.is_some() { "Try auto-fix again" } else { "Try auto-fix" })).on_hover_text("Try known edits of this function's C (up to ~3 minutes). Your source is not changed until you Apply.").clicked() {
                     acts.push(Action::Recomp(RecompAct::AutoFix(rva)));
                 }
                 if let Some(res) = &auto_res {
                     if applicable && !res.applied {
                         let b = ui.add_enabled(!run_busy && !auto_busy && !rechecking, widgets::primary(ui.ctx(), "Apply"))
-                            .on_hover_text("Replace this function's C in its source file with autovar's version (kept as a hand edit in edits/, so a full re-run keeps it), then compile and compare just this function: its result and the bar update in seconds")
+                            .on_hover_text("Replace this function's C in its source file with auto-fix's version (kept as a hand edit in edits/, so a full re-run keeps it), then compile and compare just this function: its result and the bar update in seconds")
                             .on_disabled_hover_text("Wait for the running check / search to finish");
                         if b.clicked() { acts.push(Action::Recomp(RecompAct::ApplyAutoFix(rva))); }
                     }
-                    if res.c_path.is_some() && ui.button("Open result C").on_hover_text("Open the C autovar produced").clicked() {
+                    if res.c_path.is_some() && ui.button("Open result C").on_hover_text("Open the C auto-fix produced").clicked() {
                         acts.push(Action::Recomp(RecompAct::OpenAutoFixC(rva)));
                     }
                 }
@@ -607,7 +607,7 @@ fn detail(ui: &mut Ui, p: &Pal, base: u64, st: &mut RecompState, acts: &mut Vec<
                 let col = if !res.error.is_empty() { p.bad } else if res.matched() { p.good } else if res.improved() { p.typ } else { p.muted };
                 ui.label(RichText::new(res.summary()).color(col).small());
                 if res.applied {
-                    ui.label(RichText::new("\u{2713} Applied: the source uses autovar's version (edits/ keeps it). Delete edits/<RVA>.c to go back.").color(p.good).small());
+                    ui.label(RichText::new("\u{2713} Applied: the source uses auto-fix's version (edits/ keeps it). Delete edits/<RVA>.c to go back.").color(p.good).small());
                 }
             }
         }

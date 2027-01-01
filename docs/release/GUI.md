@@ -13,7 +13,8 @@ or run `reverseme-gui [file]` directly. You can also drop a .exe/.dll on the win
 1. Open a file (button, drag-and-drop, recent list, or "Open sample"). The first open builds
    the analysis index (progress bar); later opens are instant.
 2. The **Start** page lists good places to begin: exports, the most-called unnamed helpers,
-   notable strings, imported DLLs.
+   notable strings, imported DLLs. For a Unity game (its `global-metadata.dat` is next to it) also
+   **Load C# names**: classes, methods, fields and texts by name ([IL2CPP.md](IL2CPP.md)).
 3. Press **Ctrl+Shift+F**, type in the function filter, use the arrow keys and press Enter. The centre shows readable C.
    Click any coloured name to jump to it; Alt+Left goes back.
 4. Press **N** on a name to rename it. Names are saved through `reverseme names/tag`.
@@ -384,8 +385,7 @@ step: functions decompiled out of the module's total, source files compiled out 
 and *Show output* for the live log. **Cancel** stops the running step and every process it started. When it finishes, the
 results load and the folder is remembered for the module. **Build settings** (next to Run check): the compiler (MSVC is the only
 way to byte-exact against an MSVC original; clang always works), the cl to run (a wine wrapper such as `~/tools/msvc/cl.sh`,
-found automatically), the toolset version (match the original's: 14.16 for Reach and Halo Wars), cl flags, Python (one with
-`capstone` installed, for the registers-only check), parallel jobs, and where results go (default: the app's data folder,
+found automatically), the toolset version (match the original's: 14.16 for Reach and Halo Wars), cl flags, parallel jobs, and where results go (default: the app's data folder,
 `recompile/<module>`). It lists anything missing before you can run.
 
 **Editing and building**: edit the recovered source in your own IDE: *Open project* (Visual Studio) or *Open folder* (any editor; `compile_commands.json`
@@ -395,13 +395,13 @@ stale). *Rebuild & check* compiles the source as it is now, compares it, and run
 (no decompile, no emit: seconds instead of minutes). *Build DLL* compiles and links `build/rebuilt/<module>`;
 *Show DLL in folder* when it is done.
 
-**Auto-fix** (needs Python): *Quick auto-fix* tries other ways to write the C of every function that is not byte-exact, the
+**Auto-fix**: *Quick auto-fix* tries other ways to write the C of every function that is not byte-exact, the
 likely wins first. A better version goes into `src/` as soon as it is found, once it is byte-exact, or closer and still
 behaves the same, and the tiles and the list move with it. The version it replaced stays in `edits/`. A function you edit
 while it runs is left as you wrote it. *Cancel* keeps what was found.
 
 *Super quick: review queue only* skips everything that is already right. It takes the functions in the review queue, checks each
-one again first, and searches it only until a version behaves the same as the original, even if fewer of its bytes match.
+one again first, and searches it only until a version behaves the same as the original, even if fewer of its bytes match. From a terminal: `reverseme autofix`.
 
 **Library source**: much of a program can be libraries whose real source exists. *Library source...* lists the libraries found
 in the module. *Match* compiles their source with the compilers the original was built with (its Rich header names them),

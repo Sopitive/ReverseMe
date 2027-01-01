@@ -60,7 +60,7 @@ std::string ImportRetCType(const std::string& name);
 std::string ImportFloatParams(const std::string& name);
 // `func --check`: semantic differential check (machine code under Unicorn vs dc's IR).
 // verdict: 0 ok, 1 mismatch, 2 uncheckable, -1 error. report = one line + detail lines.
-int SemCheck(const std::string& pePath, uint32_t rva, int seeds, bool verbose, std::string& report);
+int SemCheck(const std::string& pePath, uint32_t rva, int seeds, bool verbose, std::string& report, bool vars = false);   // vars: the places of the printed variables too
 // `emulate`: run the original bytes of one function under Unicorn in dc's seeded world (Sem.h), with chosen
 // registers, memory and call results. Calls are not entered: each is recorded and returns a seeded (or the
 // chosen) value. False with err when the function can't be analysed or Unicorn isn't available.

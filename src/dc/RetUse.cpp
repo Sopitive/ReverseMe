@@ -35,6 +35,8 @@ struct DI {
     bool wrIntPart = false;
     bool wrIntLow = false;      // al / ax written (not ah): a narrow result built over whatever rax held
     int8_t leaSlot = -1;        // `lea rcx/rdx/r8/r9, [rip+X]` or `[rsp+X]`: an address goes into that argument register
+    bool flags = false;         // ... and computes flags, which may be all it is there for (`or dl, al; je`)
+    bool setRdx = false;        // an instruction whose purpose is to put something in rdx (not a multiplication's upper half, not a pop)
     uint8_t argWr = 0;          // bit k: argument register k (rcx rdx r8 r9) is written
     uint8_t argRd = 0;          // bit k: argument register k is read (a zero idiom reads nothing)
     uint8_t argWrW[4] = {0,0,0,0};   // the width argument register k is written with (1 dl, 2 dx, 4 edx, 8 rdx); 0 = not written
@@ -239,6 +241,9 @@ bool Decoder::decode(uint32_t rva, DI& d) {
             if (r != 0xFFFFFFFFu && im_.isExec(r)) d.ref = r;
         }
     }
+    d.setRdx = x.op_count >= 1 && x.operands[0].type == X86_OP_REG && argSlot(x.operands[0].reg) == 1 && (x.operands[0].access & CS_AC_WRITE) && !(x.op_count == 1 && (in.id == X86_INS_MUL || in.id == X86_INS_IMUL || in.id == X86_INS_POP)) &&
+               in.id != X86_INS_XCHG && in.id != X86_INS_XADD;
+    d.flags = !zero && x.eflags && (x.eflags & (X86_EFLAGS_MODIFY_ZF | X86_EFLAGS_RESET_ZF | X86_EFLAGS_UNDEFINED_ZF));
     bool imm = x.op_count == 1 && x.operands[0].type == X86_OP_IMM;
     if (in.id == X86_INS_CALL) { d.k = imm ? IK::Call : IK::CallInd; if (imm) d.target = toRva((uint64_t)x.operands[0].imm); }
     else if (in.id == X86_INS_JMP) { d.k = imm ? IK::Jmp : IK::JmpInd; if (imm) d.target = toRva((uint64_t)x.operands[0].imm); }
@@ -268,6 +273,18 @@ struct SeenSet {
     }
 };
 
+bool RustIn(const Image& im) {   // (g_modMu held)
+    static std::unordered_map<const Image*, bool> known; auto it = known.find(&im); if (it != known.end()) return it->second;
+    bool hit = false;
+    if (!im.be) for (auto& s : im.secs) {
+        if (s.exec() || hit) continue;
+        const uint32_t n = std::min(s.vsize, s.rawsize); if (!n || !im.valid(s.va, n)) continue;
+        const std::string_view t((const char*)im.ptr(s.va), n);
+        for (const char* p : { "library/core/src/", "library/std/src/", "library/alloc/src/", "library\\core\\src\\", "library\\std\\src\\", "library\\alloc\\src\\" }) if (t.find(p) != t.npos) { hit = true; break; }
+    }
+    return known[&im] = hit;
+}
+
 // The whole-module state: function entries, call sites, escaped addresses, then the fixpoint.
 struct Mod {
     const Image& im;
@@ -279,6 +296,7 @@ struct Mod {
     std::unordered_set<uint32_t> loadInit;         // functions in a long pure fn-ptr table walked indirectly (CRT _initterm init/term): they run at LOAD, so keep their signature void
     std::vector<Site> sites;
     std::unordered_map<uint32_t, int> hvaRows;   // HvaRowsRead, filled on first use
+    const bool rust = RustIn(im); bool havePairs = false; std::unordered_set<uint32_t> pairs, asked; std::vector<Site> rdxSets;   // ReturnsPair; writes of rdx (caller, -, next ip)
     std::unordered_set<uint32_t> called;           // targets of a direct call or tail jump
     std::unordered_set<uint64_t> argPtr;           // (callee << 2 | slot): some caller puts an address in that argument register
     std::unordered_set<uint64_t> argSet;           // (callee << 2 | slot): some caller writes that argument register before the call
@@ -334,6 +352,7 @@ struct Mod {
     }
     void scanInsn(uint32_t root, uint32_t at, const DI& d, std::vector<uint32_t>& work, std::vector<uint32_t>& more) {
         if (d.ref != 0xFFFFFFFFu) escaped.insert(d.ref);
+        if (rust && d.setRdx) rdxSets.push_back({ root, d.flags, at + d.size });
         if (d.wrInt || d.wrIntPart || d.k == IK::Call || d.k == IK::CallInd) writesRax.insert(root);
         if (d.k == IK::Other && (d.wrInt || d.wrIntPart || d.wrFlt))
             defs[root].push_back({ at + d.size, (uint8_t)((d.wrInt || d.wrIntPart ? U_INT : 0) | (d.wrFlt ? U_FLT : 0)) });
@@ -459,6 +478,7 @@ struct Mod {
     uint8_t readsAtOnce(const Site& s);
     uint8_t entryXmm(uint32_t f);     // xmm0..3 (bits 0..3) a function reads on entry before writing them
     std::unordered_map<uint32_t, uint8_t> entryXmm_;
+    uint8_t rdxFlow(const Site& s); bool rdxResult(const Site& s) { return walkRdx(s, true, s.callee != 0) == 2; } uint8_t walkRdx(const Site& s, bool set, bool straight); bool entryReadsRdx(uint32_t f);   // ReturnsPair
     uint8_t hvaFlow(const Site& s);   // xmm1..3 (bits 0..2) the caller reads after the call before rewriting them
     void solve();
 };
@@ -484,7 +504,7 @@ void Mod::discover() {
     }
     // pass 1 finds every call / tail target; pass 2, with the entry set complete, records sites and edges
     for (int pass = 0; pass < 2; ++pass) {
-        sites.clear(); dep.clear(); tailDep.clear(); argPtr.clear(); argSet.clear(); siteN.clear(); argFresh.clear(); argNarrow[0].clear(); argNarrow[1].clear(); argNarrow[2].clear(); argExact[0].clear(); argExact[1].clear(); argExact[2].clear(); argExt[0].clear(); argExt[1].clear(); argByte.clear(); stkNarrow[0].clear(); stkNarrow[1].clear(); sixArgs.clear(); argX4.clear(); argX8.clear(); escaped.clear(); writesRax.clear(); writesXmm.clear(); paramMovNarrow.clear(); paramExtNarrow.clear();
+        sites.clear(); rdxSets.clear(); dep.clear(); tailDep.clear(); argPtr.clear(); argSet.clear(); siteN.clear(); argFresh.clear(); argNarrow[0].clear(); argNarrow[1].clear(); argNarrow[2].clear(); argExact[0].clear(); argExact[1].clear(); argExact[2].clear(); argExt[0].clear(); argExt[1].clear(); argByte.clear(); stkNarrow[0].clear(); stkNarrow[1].clear(); sixArgs.clear(); argX4.clear(); argX8.clear(); escaped.clear(); writesRax.clear(); writesXmm.clear(); paramMovNarrow.clear(); paramExtNarrow.clear();
         std::vector<uint32_t> work(entries.begin(), entries.end());
         while (!work.empty()) { uint32_t r = work.back(); work.pop_back(); scanFunction(r, work); }
     }
@@ -969,6 +989,101 @@ int HvaRowsRead(const Image& im, uint32_t rva) {
     }
     it = m.hvaRows.find(rva);
     return it == m.hvaRows.end() ? 0 : it->second;
+}
+
+// What becomes of rdx after a call: 1 the caller reads it, 2 it is still there when the caller returns, and rax with it (the pair is
+// handed on whole). `set`: after an instruction that wrote rdx: any call or jump away takes it as an argument, and rax does not
+// matter. `straight`: ... whose flags may be what it was for: no branch may follow.
+uint8_t Mod::rdxFlow(const Site& s) { return walkRdx(s, false, false); }
+uint8_t Mod::walkRdx(const Site& s, bool set, bool straight) {
+    uint8_t out = 0; std::unordered_set<uint32_t> seen; std::vector<uint32_t> st{ s.next }; size_t budget = 2000; DI d; bool raxGone = false;   // (on any path so far: only makes "handed on" rarer)
+    while (!st.empty() && budget) {
+        uint32_t a = st.back(); st.pop_back();
+        while (budget && seen.insert(a).second) {
+            --budget;
+            if (!dec.at(a, d)) break;
+            if ((d.argRd & 2) || (straight && d.k == IK::Jcc)) return 1;
+            if (d.k == IK::Ret) { if (!raxGone) out |= 2; break; }
+            if (set && (d.k == IK::Call || d.k == IK::CallInd || d.k == IK::JmpInd || (d.k == IK::Jmp && (d.target == 0xFFFFFFFFu || !owns(s.caller, d.target))))) return 1;
+            if (!set && (d.wrInt || d.wrIntPart)) raxGone = true;
+            // (a register handed on untouched to a function that reads it on entry is an argument made of the result)
+            if (d.k == IK::Call && d.target != 0xFFFFFFFFu && !IsChkstk(im, d.target)) { if (entryReadsRdx(d.target)) return 1; break; }
+            if (d.k == IK::CallInd || d.k == IK::Stop || d.k == IK::JmpInd || (d.k == IK::Call && d.target == 0xFFFFFFFFu)) break;
+            if (d.argWr & 2) break;
+            if (d.k == IK::Jmp) { if (d.target == 0xFFFFFFFFu || !owns(s.caller, d.target)) break; a = d.target; continue; }
+            if (d.k == IK::Jcc && d.target != 0xFFFFFFFFu && owns(s.caller, d.target)) st.push_back(d.target);
+            a += d.size;
+        }
+    }
+    return out;
+}
+bool Mod::entryReadsRdx(uint32_t f) {   // on the straight way in, before anything is called
+    DI d; for (uint32_t a = f, k = 0; k < 40 && dec.at(a, d); ++k, a += d.size) {
+        if (d.argRd & 2) return true;
+        if ((d.argWr & 2) || (d.k != IK::Other && !(d.k == IK::Call && IsChkstk(im, d.target)))) return false;
+    }
+    return false;
+}
+
+bool HasRust(const Image& im) { std::lock_guard<std::mutex> lk(g_modMu); return RustIn(im); }
+
+std::string RustLocation(const Image& im, uint32_t rva) {
+    if ((rva & 7) || !im.valid(rva, 24)) return "";
+    const uint64_t p = im.u64(rva), n = im.u64(rva + 8), lc = im.u64(rva + 16); const uint32_t line = (uint32_t)lc, col = (uint32_t)(lc >> 32), at = im.vaToRva(p);
+    if (at == 0xFFFFFFFFu || n < 4 || n > 1024 || !line || line > 1000000 || !col || col > 10000 || !im.valid(at, (uint32_t)n)) return "";
+    std::string s((const char*)im.ptr(at), (size_t)n); if (s.compare(s.size() - 3, 3, ".rs") != 0) return "";
+    for (unsigned char c : s) if (c < 0x20 || c == 0x7F) return "";
+    if (const size_t cut = s.find_last_of("/\\"); cut != s.npos) s = s.substr(cut + 1);
+    if (s.find("*/") != s.npos) return "";
+    return s + ":" + std::to_string(line) + ":" + std::to_string(col);
+}
+
+// library/core/src/fmt/mod.rs: pieces of text with their length in front, places for arguments (0xC0 | which fields follow), 0 at the end.
+bool RustTemplate(const Image& im, uint32_t rva, std::string& out) {
+    out.clear(); bool text = false, place = false;
+    for (uint32_t at = rva; out.size() < 4096 && im.isReadOnlyData(at) && im.valid(at, 3);) {
+        const uint8_t n = im.img[at++];
+        if (!n) return text && place;
+        if (n > 0x80 && n < 0xC0) return false;
+        if (n >= 0xC0) { at += (n & 1 ? 4 : 0) + (n & 2 ? 2 : 0) + (n & 4 ? 2 : 0) + (n & 8 ? 2 : 0); out += "{}"; place = true; continue; }
+        uint32_t len = n; if (n == 0x80) { len = im.img[at] | im.img[at + 1] << 8; at += 2; }
+        if (!len || !im.valid(at, len)) return false;
+        for (uint32_t i = 0, more = 0; i < len; ++i) {
+            const uint8_t c = im.img[at + i];
+            if (more ? (c & 0xC0) != 0x80 : c == 0x7F || (c < 0x20 && c != '\n' && c != '\t' && c != '\r') || (c >= 0x80 && (c < 0xC2 || c > 0xF4))) return false;
+            more = more ? more - 1 : c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : c >= 0xC2 ? 1 : 0; if (i + 1 == len && more) return false;
+        }
+        out.append((const char*)im.ptr(at), len); at += len; text = true;
+    }
+    return false;
+}
+
+bool ReturnsPair(const Image& im, uint32_t rva) {
+    if (!HasRust(im)) return false;
+    std::lock_guard<std::mutex> lk(g_modMu);
+    Mod& m = ModFor(im);
+    static const bool trace = getenv("REVERSEME_DC_TRACE") != nullptr;
+    if (!m.havePairs) {
+        std::unordered_map<uint32_t, std::vector<uint32_t>> gives;   // caller -> the callees whose rdx it hands on
+        std::vector<uint32_t> work; auto mark = [&](uint32_t f, const char* why, uint32_t at) { if (!m.pairs.insert(f).second) return; work.push_back(f); if (trace) fprintf(stderr, "[dc] pair 0x%X %s 0x%X\n", f, why, at); };
+        for (auto& st : m.sites) { const uint8_t r = m.rdxFlow(st); if (r & 1) mark(st.callee, "read after the call before", st.next); else if (r & 2) gives[st.caller].push_back(st.callee); }
+        // no compiler writes a register for nothing: a value put in rdx that nothing reads before the function returns is a result
+        // (what is only called through a trait's table has no caller to ask)
+        for (auto& w : m.rdxSets) if (!m.pairs.count(w.caller) && m.rdxResult(w)) mark(w.caller, "set before", w.next);
+        for (auto& [f, to] : m.tailDep) { auto& g = gives[f]; g.insert(g.end(), to.begin(), to.end()); }
+        while (!work.empty()) { const uint32_t f = work.back(); work.pop_back(); auto g = gives.find(f); if (g != gives.end()) for (uint32_t c : g->second) mark(c, "handed on by", f); }
+        m.havePairs = true;
+    }
+    if (!m.pairs.count(rva) && !m.isEntry(rva) && !im.pdataAt(rva) && m.asked.insert(rva).second) {   // a leaf without unwind data that nothing calls directly
+        std::unordered_set<uint32_t> seen; std::vector<uint32_t> st{ rva }; DI d; size_t left = 400;
+        while (!st.empty() && left) { uint32_t a = st.back(); st.pop_back();
+            while (left && seen.insert(a).second && m.dec.at(a, d)) { --left;
+                if (d.setRdx && m.rdxResult({ rva, d.flags, a + d.size })) { m.pairs.insert(rva); left = 0; break; }
+                if (d.k == IK::Ret || d.k == IK::Stop || d.k == IK::JmpInd) break;
+                if ((d.k == IK::Jcc || d.k == IK::Jmp) && d.target != 0xFFFFFFFFu && m.owns(rva, d.target)) st.push_back(d.target);
+                if (d.k == IK::Jmp) break; a += d.size; } }
+    }
+    return m.pairs.count(rva) != 0;
 }
 
 bool ArgPtrEvidence(const Image& im, uint32_t rva, int slot) {

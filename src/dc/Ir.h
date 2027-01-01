@@ -268,6 +268,7 @@ struct Function {
     bool retIntUnread = false, retFltUnread = false;   // RetUse.h: no caller reads rax / xmm0 (a void return)
     bool retIntNarrow = false;                         // RetUse.h: every caller reads eax at most (an int return)
     const struct Summary* importSig = nullptr;          // a pure `jmp [__imp_X]` thunk to an import with a known prototype (ImportSummary): its parameters
+    bool retPair = false;                              // RetUse.h ReturnsPair: the result is rax and rdx (Rust); each return is `__results(a, b)`
     int retHvaRows = 0;                                // RetUse.h HvaRowsRead: callers read xmm0..xmm(n-1) as the result (n = 2..4)
     uint8_t retHva = 0;                                // InferSignature: the return is an HVA of this many rows (0 = not one)
     int hvaParam = -1;                                 // InferSignature: the slot of a __vectorcall HVA parameter (-1 = none)
@@ -302,6 +303,9 @@ struct Function {
     // Lift facts for the semantic checker (Sem.cpp): the decoded instruction
     // ranges of the live blocks and the call sites the lifter treats as noreturn.
     std::vector<std::pair<uint64_t, uint64_t>> liftRanges;
+    bool wantSp = false;                 // Lift: fill spAt
+    std::map<uint64_t, int64_t> spAt;    // instruction -> rsp before it, relative to rsp at entry
+    std::set<uint64_t> repAt;           // (with wantSp) the repeated string instructions
     std::set<uint64_t> noRetCallSites;
     // Devirtualised call sites (Devirt.cpp): call ip -> "Class::vfN" ("" when the vtable has no RTTI)
     std::map<uint64_t, std::string> devirt;

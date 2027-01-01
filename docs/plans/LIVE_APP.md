@@ -75,11 +75,18 @@ back into the same store, so both programs show them; nothing in the static GUI 
    c. **C-level values:** while stopped, the value of the current piece of the C line and of the function's
       arguments (from the decompiled prototype and the calling convention); a watch list re-evaluated at every stop;
       the return value after step out.
+      **Done (2026-12-31):** the function's parameters by name with the values of this call (at its first instruction, or
+      anywhere in it when the way there was recorded), and its local variables: the line map carries which register or
+      stack slot holds each one at each instruction (src/dc/VarLoc.cpp).
    d. **Log a function without writing a hook:** "Log calls to this function" from the CPU / C view -- a log
       breakpoint whose text comes from the decompiled prototype (arguments by name), plus the return value, with
       hit counts; the existing `trace` / `instrument` verbs for the cases that need more.
    e. **What ran:** coverage of a function or module as executed lines in the C view (one-shot breakpoints on the
       static basic blocks: near full speed), and "run until a condition holds".
+   f. **Done (2026-12-31): recording and stepping backwards:** every step of the thread is kept (registers, memory with the
+      bytes from before); back by instruction, over calls, by C line, to a breakpoint; Record goes on by itself;
+      where a value came from, through copies, with C lines; the Trace tab. What people ask of debuggers and why this
+      came first: docs/DEBUGGER_RESEARCH.md. Open: recording into other modules, several threads.
 6. **Later / only if needed:** .CT import (address entries and AA scripts, no Lua) for shared Cheat Engine tables;
    References served from the static index when the module matches its file.
 7. **Windows backend:** the agent DLL behind the same server protocol.

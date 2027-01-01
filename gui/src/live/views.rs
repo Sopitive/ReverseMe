@@ -368,7 +368,7 @@ pub fn callstack_tab(ui: &mut egui::Ui, l: &mut Live) {
 /// References: string references, calls into other modules, or every use of a constant / address, in one module.
 pub fn refs_tab(ui: &mut egui::Ui, l: &mut Live) {
     let p = pal(ui.ctx());
-    if l.views.ref_module.is_empty() { l.views.ref_module = l.proc_name.clone(); }
+    if l.views.ref_module.is_empty() { l.views.ref_module = l.main_module().map(|m| m.0).unwrap_or_else(|| l.proc_name.clone()); }
     if l.views.ref_kind.is_empty() { l.views.ref_kind = "strings".into(); }
     let mods: Vec<String> = l.modules.iter().map(|m| m.0.clone()).collect();
     let mut start = false;
@@ -427,7 +427,7 @@ pub fn refs_tab(ui: &mut egui::Ui, l: &mut Live) {
 /// goes now) and the names the ReverseMe store has for it. Double-click: the code (an import: its target).
 pub fn symbols_tab(ui: &mut egui::Ui, l: &mut Live) {
     let p = pal(ui.ctx());
-    if l.views.sym_module.is_empty() && !l.proc_name.is_empty() { let m = l.proc_name.clone(); l.load_symbols(&m); }
+    if l.views.sym_module.is_empty() && !l.proc_name.is_empty() { let m = l.main_module().map(|m| m.0).unwrap_or_else(|| l.proc_name.clone()); l.load_symbols(&m); }
     if l.views.sym_kind.is_empty() { l.views.sym_kind = "all".into(); }
     let mono = egui::TextStyle::Monospace;
     let mut pick: Option<String> = None;

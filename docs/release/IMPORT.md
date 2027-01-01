@@ -18,6 +18,8 @@ file, `rm-import-v1` (JSON, section 3): an extractor script writes it, the impor
 | IDA, and you renamed locals or commented the pseudocode in Hex-Rays | add `--idalib` (needs the `idapro` Python package); or `import-script ida` in the GUI, then `--from file` |
 | IDA without idalib (just the GUI) | `reverseme import-script ida --out ida_export.py`, run it in IDA (File > Script file...), then `reverseme import mylib.dll --from file mylib.dll.i64.rm-import.json` |
 | Ghidra (headless or GUI) | `reverseme import mylib.dll --from ghidra proj.gpr mylib.dll` or `reverseme import-script ghidra`, run it in the Script Manager, then `--from file` |
+| A PDB | `reverseme import mylib.dll --from pdb mylib.pdb` |
+| A Unity game (IL2CPP) | `reverseme il2cpp GameAssembly.dll --apply`, the same as `import GameAssembly.dll --from il2cpp` ([IL2CPP.md](IL2CPP.md)) |
 
 Start with `--dry-run`: it prints every count and writes nothing.
 

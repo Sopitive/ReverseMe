@@ -1,5 +1,6 @@
 // dc/Dc.cpp — pipeline driver, callee summary cache, lifter self-check.
 #include "dc/Dc.h"
+#include "dc/VarLoc.h"
 #include "types/Db.h"   // typeDb->tlsType()/userTls() for the readable TLS-block-collapse gate
 #include "dc/Lift.h"
 #include "dc/RetUse.h"
@@ -75,7 +76,9 @@ Decompiler::Decompiler(std::shared_ptr<Image> im) : im_(std::move(im)) { if (im_
 
 bool Decompiler::analyze(uint32_t rva, Function& fn, std::string& err, int depth, bool top, const Inspection* inspect, std::string* snapshot, LineMap* map) {
     if (im_->be) return AnalyzePpc(*this, *im_, rva, fn, err, depth);   // Xbox 360 (PowerPC) image
+    fn.wantSp = map != nullptr;
     if (go) return AnalyzeGo(*this, *im_, *go, rva, fn, err, [&](const char* name) {
+        if (map && std::string(name) == "ssa") map->track = CaptureVars(fn);
         if (!inspect) return;
         for (const auto& activity : inspect->workflow) if (activity.stage == name) activity.visit(fn);
         if (snapshot && inspect->stage == name && inspect->stage != "final") *snapshot = FormatIr(fn, map);
@@ -103,7 +106,8 @@ bool Decompiler::analyze(uint32_t rva, Function& fn, std::string& err, int depth
     prof::Mark pm;
     pm("lift");
     // a __vectorcall HVA result: the rows callers read (RetUse; the same module scan the void rule uses)
-    { static bool off = getenv("REVERSEME_DC_NO_RETUSE") != nullptr; if (!off) env.retRows = HvaRowsRead(*im_, rva); }
+    { static bool off = getenv("REVERSEME_DC_NO_RETUSE") != nullptr; if (!off) env.retRows = HvaRowsRead(*im_, rva);
+      env.retPair = fn.retPair = !off && !VoidUnreadReturns() && ReturnsPair(*im_, rva); }   // (C has no way to say it)
     env.keepCookie = showCookie_ && top;      // keep /GS visible only for the top (displayed) function
     static const bool noTry = getenv("REVERSEME_DC_NO_TRY") != nullptr;   // (ablation)
     env.tries = VoidUnreadReturns() && !noTry && !withoutTries_.count(rva);
@@ -123,7 +127,8 @@ bool Decompiler::analyze(uint32_t rva, Function& fn, std::string& err, int depth
     ThreadFlagBranches(fn);
     ConvertStackSlots(fn, [&](uint32_t t) { return summary(t, depth - 1); }, true);   // (callee extents size the frame objects passed to them)
     pm("ssa");
-    BuildSSA(fn); UndefLiveInMerges(fn); stage("ssa");
+    BuildSSA(fn); if (map) map->track = CaptureVars(fn);
+    UndefLiveInMerges(fn); stage("ssa");
     pm("classifycalls+devirt");
     ClassifyCallArgs(fn);
     { DevirtEnv denv; denv.facts = facts_.get(); denv.obs = obsSink_; denv.rewrite = top;
@@ -208,6 +213,7 @@ bool Decompiler::analyze(uint32_t rva, Function& fn, std::string& err, int depth
         EhFrame eh;
         if (!off && !VoidUnreadReturns() && EhFrameReads(*im_, rva, eh) && DropDeadFrameStores(fn, *im_, eh)) Optimize(fn);
     }
+    if (!VoidUnreadReturns() && HasRust(*im_)) NameSizedStrings(fn, *im_);
     // Pruning unused returns and simplifying scalar merges can remove the last
     // whole-register use of an XMM parameter. Summarize its surviving reads.
     for (auto& p : fn.params) RefineLaneParam(fn, p);
@@ -271,7 +277,7 @@ static std::string ImportThunkTarget(const Function& fn) {
     return name;
 }
 static Summary FromFn(const Function& fn) {
-    Summary s; s.known = true; s.params = fn.params; s.retSize = fn.retSize; s.retFloat = fn.retFloat; s.retHva = fn.retHva;
+    Summary s; s.known = true; s.params = fn.params; s.retSize = fn.retSize; s.retFloat = fn.retFloat; s.retHva = fn.retHva; s.retPair = fn.retPair;
     s.noReturn = fn.noReturn; s.retPtr = fn.retPtr; s.clobbers = fn.clobberMask; s.variadic = fn.variadic;
     s.ctorVt = fn.ctorVt; s.retVt = fn.retVt;
     std::string imp = ImportThunkTarget(fn);
@@ -293,7 +299,7 @@ static Summary FromFn(const Function& fn) {
 // Everything a caller's analysis reads from a summary: arity and kinds, return, noreturn, clobbers.
 static bool SameSummary(const Summary& a, const Summary& b) {
     if (a.known != b.known || a.params.size() != b.params.size() || a.retSize != b.retSize || a.retFloat != b.retFloat ||
-        a.variadic != b.variadic || a.noReturn != b.noReturn || a.retPtr != b.retPtr || a.clobbers != b.clobbers ||
+        a.variadic != b.variadic || a.noReturn != b.noReturn || a.retPtr != b.retPtr || a.retPair != b.retPair || a.clobbers != b.clobbers ||
         a.ctorVt != b.ctorVt || a.retVt != b.retVt) return false;
     for (size_t i = 0; i < a.params.size(); ++i)
         if (a.params[i].isFloat != b.params[i].isFloat || a.params[i].size != b.params[i].size || a.params[i].unread != b.params[i].unread ||

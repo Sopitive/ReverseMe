@@ -9,15 +9,15 @@ Full user guide and shortcut list: [`docs/release/GUI.md`](../docs/release/GUI.m
 
 ## Crash dumps
 
-Open **File → Crash dumps → Watch folder** to monitor new or updated Windows minidumps while the GUI is running. **Analyze dump** opens an existing capture in its own report tab. Manual results and errors appear in that tab. Watched dumps produce notifications and leave the active tab selected. Both use Python 3 and the configured ReverseMe CLI locally. **Choose module folder** supplies the game's executables and DLLs. For x64 images the analyzer checks the PE timestamp and image size before mapping the fault instruction to decompiled C. **Open latest watched dump** opens its report. Each report shows the failed operation, available register and address evidence, recovered stack, and decompiled function. Linux also supports desktop notifications through `notify-send`.
+Open **File → Crash dumps → Watch folder** to monitor new or updated Windows minidumps while the GUI is running. **Analyze dump** opens an existing capture in its own report tab. Manual results and errors appear in that tab. Watched dumps produce notifications and leave the active tab selected. Both run `reverseme crashreport` locally. **Choose module folder** supplies the game's executables and DLLs. For x64 images the analyzer checks the PE timestamp and image size before mapping the fault instruction to decompiled C. **Open latest watched dump** opens its report. Each report shows the failed operation, available register and address evidence, recovered stack, and decompiled function. Linux also supports desktop notifications through `notify-send`.
 
 For MCC captures, open `UE4Minidump.dmp` in its original crash folder so the analyzer can read the accompanying Unreal report. The report quotes the engine’s fatal error when present. If unwinding stops at the fault, a matching engine stack can supply the immediate caller.
 
 The activity model checks function names, protocol strings, and diagnostic messages against labeled examples. The report follows the unwound callers and shows the evidence for each inferred role. It uses the selected project’s annotations and verifies each module file before decompiling. A second model can use confirmed diagnoses from your project. Record a labeled case, then select the resulting JSONL under **Use known crash cases**. A match is reported as a previous diagnosis.
 
 ```sh
-python3 tools/crash/describe.py --rm ./build/reverseme --dump confirmed.dmp --label "Frame count was zero during startup" >> cases.jsonl
-python3 tools/crash/describe.py --rm ./build/reverseme --watch ./CrashDumps --modules ./bin --cases cases.jsonl --notify
+./build/reverseme crashreport confirmed.dmp --label "Frame count was zero during startup" >> cases.jsonl
+./build/reverseme crashreport --watch ./CrashDumps --modules ./bin --cases cases.jsonl --notify
 ```
 
 ## Build

@@ -90,8 +90,8 @@ fn results(core: &mut Core, text: &str) -> Vec<Item> {
                 }
             }
         }
-        if tl.is_empty() || "import from ida ghidra database".contains(tl.as_str()) || tl.contains("import") {
-            out.push(item("Import symbols (IDA / Ghidra / PDB / map)...", "names, types, prototypes and comments from a database, PDB or linker map", vec![Action::ShowImport]));
+        if tl.is_empty() || "import from ida ghidra database unity il2cpp".contains(tl.as_str()) || tl.contains("import") {
+            out.push(item("Import symbols (IDA / Ghidra / PDB / map / Unity)...", "names, types, prototypes and comments from a database, PDB or linker map", vec![Action::ShowImport]));
             out.push(item("Shared names (pool)...", "push names to a pool folder, or take the names a pool has for this module's code (like Lumina)", vec![Action::Pool(crate::app::pool::PoolAct::Show)]));
         }
         if tl.is_empty() || "reload from disk sync refresh".contains(tl.as_str()) {

@@ -1369,8 +1369,9 @@ int RunRecomp1Verb(const std::string& pePath, const std::string& module, const s
     // one translation unit: every candidate, renamed, with C linkage like the tree's (prelude.h's extern "C"). A candidate
     // the compiler names in an error (`cand<k>(line): error`) is set aside and the rest compile again, so one broken
     // candidate does not fail the batch
-    char tn[48]; snprintf(tn, sizeof tn, "r1_%llX", (unsigned long long)va);
+    char tn[64]; snprintf(tn, sizeof tn, "r1_%llX_%ld", (unsigned long long)va, (long)getpid());   // (another process may be at the same function)
     fs::path obj = w / "obj" / (std::string(tn) + ".obj"), log = w / "obj" / (std::string(tn) + ".log");
+    struct Scratch { std::vector<fs::path> files; ~Scratch() { std::error_code e; for (auto& f : files) fs::remove(f, e); } } scratch{ { obj, log, w / "src" / (std::string(tn) + ".c") } };
     std::vector<std::string> cerr(cands.size());
     std::vector<char> active(cands.size(), 1);
     std::map<std::string, CoffFn> got;

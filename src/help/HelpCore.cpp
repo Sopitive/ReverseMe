@@ -425,6 +425,7 @@ static const char* VerbKeywords(const char* verb) {
         {"team", "team collaborate collaboration share sync shared names server members idb teams lumina multi user"},
         {"team-server", "team server collaboration host self-hosted members users tokens roles"},
         {"pool", "shared names share team lumina bsim database names across builds binaries patch library port transfer collaborate"},
+        {"il2cpp", "unity il2cpp game c# csharp gameassembly global-metadata.dat metadata classes methods fields offsets dumper"},
         {"go", "golang go binary pclntab stripped function names goroutine runtime gosym types structs interfaces itab source lines"},
         {"rust", "rust rustc cargo crate crates versions dependencies panic location source file line stripped"},
         {"lua", "lua luac luajit bytecode script game disassemble 5.1 5.2 5.3 5.4 5.5"},

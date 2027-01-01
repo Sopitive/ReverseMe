@@ -77,16 +77,17 @@ impl Core {
             self.crash_event(tab, serde_json::json!({"error":"Select the ReverseMe executable in Settings first"}));
             return;
         };
-        let mut cmd = Command::new(if cfg!(windows) { "python" } else { "python3" });
+        let mut cmd = Command::new(&be.env.exe);
         crate::rm::proc::configure(&mut cmd, &be.env);
-        cmd.args(["-u", "-c", include_str!("../../../tools/crash/describe.py"), "--rm"])
-            .arg(&be.env.exe).arg(if watch { "--watch" } else { "--dump" }).arg(&path)
+        cmd.arg("crashreport");
+        if watch { cmd.arg("--watch"); }
+        cmd.arg(&path)
             .stdout(Stdio::piped()).stderr(Stdio::piped());
         if let Some(dir) = &self.crash_watch.modules { cmd.arg("--modules").arg(dir); }
         if watch && cfg!(target_os = "linux") { cmd.arg("--notify"); }
         if let Some(cases) = &self.crash_watch.cases { cmd.arg("--cases").arg(cases); }
         match cmd.spawn() {
-            Err(e) => self.crash_event(tab, serde_json::json!({"error":format!("Could not start the Python 3 dump analyzer: {e}")})),
+            Err(e) => self.crash_event(tab, serde_json::json!({"error":format!("Could not start reverseme crashreport: {e}")})),
             Ok(mut child) => {
                 let (tx, events) = mpsc::channel();
                 let stdout = child.stdout.take().unwrap();

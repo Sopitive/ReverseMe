@@ -1,6 +1,7 @@
 // dc/EmitExpr.cpp — expressions to C text (Hex-Rays-like conventions:
 // `*(_DWORD *)(a1 + 16)`, `qword_1412345678`, `sub_14...(a, b)`, LOBYTE-style
 // helpers for partial values, COERCE_FLOAT for register-class moves).
+#include "dc/RetUse.h"
 #include "dc/EmitC.h"
 #include "types/Db.h"
 #include <cmath>
@@ -206,6 +207,7 @@ std::vector<std::string> CPrinter::recordStrings(uint32_t rva) const {
     // pointers at 8-aligned addresses only, it printed as a bare address with no text)
     const uint32_t ps = im.be ? 4 : 8;
     if (!im.isReadOnlyData(rva) || (rva & (ps - 1))) return out;
+    if (HasRust(im)) if (std::string at = RustLocation(im, rva); !at.empty()) return { at };
     int fields = 0;   // pointer fields read (the empty ones included: where the line number follows)
     for (int i = 0; i < 4; ++i) {
         uint64_t p = ps == 4 ? im.u32(rva + ps * i) : im.u64(rva + ps * i);
@@ -655,7 +657,7 @@ std::string CPrinter::exprP(const EP& e, int& prec, bool fl) {
     case Op::Global: {
         uint32_t r = (uint32_t)e->k; std::string str;
         if (dec.image().isExec(r)) return fnName(r);
-        if (dec.image().isReadOnlyData(r) && !noStrLit && !dec.go) {   // (Go text has no terminators: GoAbi.cpp NameStrings)
+        if (dec.image().isReadOnlyData(r) && !noStrLit && !dec.go) {   // (Go text has no terminators: GoAbi.cpp NameSizedStrings)
             // Compilable output names the original object, never a literal: a literal is a COPY (another address,
             // another size), and bytes that merely read as text are often a table -- sub_18024F7C0 walked a table of
             // four dwords whose first bytes are `30 00`, emitted as `(_DWORD *)"0"`: the rebuild read past a 2-byte
@@ -663,6 +665,7 @@ std::string CPrinter::exprP(const EP& e, int& prec, bool fl) {
             auto note = [](std::string q) { for (size_t i; (i = q.find("*/")) != std::string::npos;) q.replace(i, 2, "*\\/"); return q; };
             if (castArgs && dec.image().asciiAt(r, str)) { prec = P_UNARY; return "(char *)&" + dataName(r, 0) + " /* " + note(QuoteC(str, false)) + " */"; }
             if (castArgs && dec.image().wideAt(r, str)) { prec = P_UNARY; return "(_WORD *)&" + dataName(r, 0) + " /* " + note(QuoteC(str, true)) + " */"; }
+            if (!castArgs && HasRust(dec.image()) && RustTemplate(dec.image(), r, str)) return QuoteC(str, false);
             if (dec.image().asciiAt(r, str)) return QuoteC(str, false);
             if (dec.image().wideAt(r, str)) return QuoteC(str, true);
         }
@@ -899,7 +902,7 @@ std::string CPrinter::exprP(const EP& e, int& prec, bool fl) {
     }
     case Op::Intrin: {
         std::string n = e->name; if (!n.empty() && n[0] == '!') n = n.substr(1);
-        if (n[0] == '"') { prec = P_POST; return n; }   // a Go string constant (GoAbi.cpp NameStrings)
+        if (n[0] == '"') { prec = P_POST; return n; }   // a Go string constant (GoAbi.cpp NameSizedStrings)
         // The bit-scan helpers accept 64 bits. Keep a word or dword operand
         // unsigned at its machine width before the helper widens it.
         if ((n == "__bsr" || n == "__bsf") && A.size() == 1 && (e->size == 2 || e->size == 4)) {

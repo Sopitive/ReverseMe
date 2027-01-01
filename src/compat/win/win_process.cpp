@@ -203,7 +203,7 @@ std::vector<int> RunAllRedirected(const std::vector<std::vector<std::string>>& c
     return rc;
 }
 
-bool SpawnPiped(const std::vector<std::string>& argv, Child& c) {
+bool SpawnPiped(const std::vector<std::string>& argv, Child& c, bool quiet) {
     fflush(stdout); fflush(stderr);
     SECURITY_ATTRIBUTES sa{ sizeof sa, nullptr, TRUE };
     HANDLE inR, inW, outR, outW;
@@ -212,7 +212,7 @@ bool SpawnPiped(const std::vector<std::string>& argv, Child& c) {
     SetHandleInformation(inW, HANDLE_FLAG_INHERIT, 0);      // our ends stay ours
     SetHandleInformation(outR, HANDLE_FLAG_INHERIT, 0);
     STARTUPINFOW si{}; si.cb = sizeof si; si.dwFlags = STARTF_USESTDHANDLES;
-    si.hStdInput = inR; si.hStdOutput = outW; si.hStdError = Dup(GetStdHandle(STD_ERROR_HANDLE));
+    si.hStdInput = inR; si.hStdOutput = outW; si.hStdError = quiet ? NulHandle(true) : Dup(GetStdHandle(STD_ERROR_HANDLE));
     PROCESS_INFORMATION pi{};
     auto cmd = CmdLine(argv);
     BOOL ok = CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, TRUE, 0, nullptr, nullptr, &si, &pi);
