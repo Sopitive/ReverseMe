@@ -170,6 +170,13 @@ on the same engine, any program that links the same library. `--fuzzy` also matc
 differently, as guesses. A pool is a plain folder (`--pool DIR`, `REVERSEME_POOL`): share it through git or a
 network drive. See `docs/POOL.md`.
 
+### Unity games
+
+`il2cpp <GameAssembly.dll>` reads a Unity game whose C# was compiled to native code: every class with its fields and
+offsets, every method with its address, every text (Unity 2017.1 to 6000.6; Windows builds). `--types`, `--funcs` and
+`--strings` list them, `--match` narrows; `--apply` stores the names, prototypes and class layouts so that the decompiled
+code reads `this->health` and `Player::Hit(damage)`. Games that encrypt their metadata are not read. See `docs/IL2CPP.md`.
+
 ### Go programs
 
 `go <file>` reads the Go runtime's own symbol table, which survives stripping: Go version, main module and

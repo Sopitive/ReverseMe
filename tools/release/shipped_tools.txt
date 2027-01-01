@@ -71,6 +71,3 @@ tools/sdk/recipes/xz.json
 tools/sdk/recipes/yaml-cpp.json
 tools/sdk/recipes/zlib.json
 tools/sdk/recipes/zstd.json
-tools/edit_model/autovar.py
-tools/edit_model/localfix.py
-tools/permute/region.py

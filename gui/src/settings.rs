@@ -58,7 +58,6 @@ pub struct RecompBuild {
     /// cl flags; empty = `msvcbuild`'s defaults.
     pub msvc_flags: String,
     pub clang: String,
-    pub python: String,
     pub jobs: usize,
     /// Where each module's results go (<root>/<module>); empty = the app's data folder.
     pub out_root: String,
@@ -76,7 +75,6 @@ impl Default for RecompBuild {
             msvc_ver_auto: false,
             msvc_flags: String::new(),
             clang: "clang".into(),
-            python: if cfg!(windows) { "python".into() } else { "python3".into() },
             jobs: (cores / 2).clamp(2, 8),
             out_root: String::new(),
         }

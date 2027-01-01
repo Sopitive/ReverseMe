@@ -6,6 +6,7 @@
 // One thread owns every call to the system (both kernels tie a debuggee to the thread that attached it); the server's threads
 // post commands and wait for their answers. Breakpoints are complete before they are armed: kind, address, condition,
 // log text, action, one-shot -- add() checks the condition and the log text and refuses a broken one.
+#include "live/Record.h"
 #include <atomic>
 #ifndef _WIN32
 #include <sys/ptrace.h>
@@ -28,6 +29,8 @@ namespace liveos { struct SpawnArgs; }
 #endif
 struct user_regs_struct;     // DebugInt.h
 struct user_fpregs_struct;
+
+namespace liveexpr { struct Env; }
 
 namespace livedbg {
 
@@ -96,6 +99,28 @@ public:
     // A stopped thread's integer registers in the x64 unwind numbering (rax rcx rdx rbx rsp rbp rsi rdi r8..r15) and rip.
     bool rawRegs(int tid, uint64_t regs[16], uint64_t& rip, uint64_t& gsBase, int& usedTid, std::string& err);
 
+    // ---- recording and stepping backwards (DebugRec.cpp) ----
+    // Every step of the shown thread is kept, and what ran between two stops is one step whose memory changes are not
+    // known. record() goes on stepping by itself: code in [lo, hi) (0, 0: all) instruction by instruction, calls out of
+    // it run freely. It ends at a breakpoint, pause(), after `max` instructions, or when the function returns.
+    // While a recorded moment is shown the program itself stays where it stopped: registers, memory, the call stack and
+    // expressions answer for that moment, nothing can be changed, and the step commands move inside the recording.
+    std::string record(uint64_t max, uint64_t lo, uint64_t hi, bool untilReturn);
+    std::string recordClear();
+    // into | over | out | run (to a breakpoint) | to (the last time at addr) | leave (over, until rip is outside the
+    // ranges: the previous C line) | begin (over, while still inside them: the start of this C line)
+    using Ranges = std::vector<std::pair<uint64_t, uint64_t>>;
+    std::string back(const std::string& kind, uint64_t addr, const Ranges& in);
+    std::string recordGoto(uint64_t pos);               // the size of the recording = now
+    std::string recordList(uint64_t from, uint64_t count);
+    // Where the value in a register, or in memory, came from: the instruction that wrote it, and on through copies.
+    std::string origin(const std::string& reg, uint64_t addr, int size);
+    // What the function at `start` was called with, while the shown thread is inside it: the registers and stack slots of
+    // the Windows x64 convention as they were at its first instruction.
+    std::string entryValues(uint64_t start);
+    bool inPast() const { return viewPos_ >= 0; }
+    void memoryEdited();                                       // the user changed memory: the recording has not seen it
+
     // ---- exceptions ----
     // Faults (from signals: access violation, illegal instruction, the program's int3 ...) reach the program at
     // ntdll!KiUserExceptionDispatcher with the CONTEXT and EXCEPTION_RECORD on the stack. Software exceptions
@@ -124,7 +149,8 @@ public:
     void note(const std::string& line) { pushLog(line); }
 
     // Thread-safe, without the debugger thread: memory as the program sees it (int3 bytes replaced by the originals).
-    void overlay(uint64_t addr, uint8_t* buf, size_t n);
+    // While a recorded moment is shown: as it was then; the answer is how many of the bytes are not certain.
+    size_t overlay(uint64_t addr, uint8_t* buf, size_t n);
     bool attached() const { return pid_ != 0; }
     // Is one of our software breakpoints (an int3 we wrote) inside [addr, addr+n)? Thread-safe.
     bool swBpIn(uint64_t addr, size_t n);
@@ -135,7 +161,7 @@ public:
 private:
     struct Th { int tid = 0; bool stopped = false; int pending = -1; int resumeSig = 0; uint64_t backAt = 0, order = 0; };   // backAt: put back onto the breakpoint whose hit was queued; order: of the queued stops
     uint64_t queued_ = 0;
-    enum class State { Detached, Running, Stopped, Exited };
+    enum class State { Detached, Running, Stopped, Exited, Recording };   // Recording: stopped, but the debugger keeps stepping
 
     std::string post(std::function<std::string()> f);
     void loop();
@@ -149,7 +175,9 @@ private:
     void contThread(int tid, int sig);
     bool stepOne(int tid, std::string& why);
     void stepOverBpAt(int tid);
-    bool placeTemp(uint64_t at, int forTid);
+    bool placeTemp(uint64_t at, int forTid, uint64_t sp = 0);
+    bool condition(Bp& b, const liveexpr::Env& env);
+    liveexpr::Env envOf(const user_regs_struct& r);
     std::string outLoop(int t);
     bool insert(Bp& b);
     void remove(Bp& b);
@@ -188,7 +216,30 @@ private:
     int nextId_ = 1;
     std::mutex bpMu_;              // bps_ inserted / orig, for overlay() from other threads
     // internal one-shot "run to here" breakpoint (step over a call, run to cursor, step out)
-    uint64_t tempAddr_ = 0; int tempTid_ = 0; bool tempInserted_ = false; uint8_t tempOrig_ = 0;
+    uint64_t tempAddr_ = 0; int tempTid_ = 0; uint64_t tempSp_ = 0; bool tempInserted_ = false; uint8_t tempOrig_ = 0;
+    // the recording: changed on the debugger thread only, under bpMu_ (overlay() reads it from others)
+    enum class Ran { No, Call, Leave, Free };          // what ran since the last recorded step
+    Recording rec_;
+    std::atomic<int64_t> viewPos_{-1};                 // the position shown, -1 = now
+    RegBlock view_;
+    Ran ran_ = Ran::No, tempRan_ = Ran::Free;
+    bool recOn_ = false, recUntilRet_ = false, recFirst_ = false; int recDepth_ = 0;
+    uint64_t recLeft_ = 0, recLo_ = 0, recHi_ = 0;
+    bool readBlock(int tid, RegBlock& b, bool xmm);
+    void catchUp(int tid);                             // a step for what happened since the last one, a new recording for a new thread
+    bool recStep(int tid, std::string& why);
+    void recordSome();
+    void recordDone(const std::string& reason);
+    void recordReset();
+    InsnInfo* recInsn(uint64_t rip);
+    void recheckCode();
+    bool pastOf(int tid) const { return viewPos_ >= 0 && tid == rec_.tid(); }
+    std::string show(uint64_t pos, const std::string& reason);
+    std::string forward(const std::string& kind, uint64_t addr);
+    Bp* recordedStop(uint64_t pos);
+    bool viewRegs(int tid, user_regs_struct& r);
+    bool viewFp(int tid, user_fpregs_struct& f);
+    std::string recJson();
     // step out: keep stepping this thread until a ret has run
     int outTid_ = 0; uint64_t outSteps_ = 0;
     std::set<int> suspended_;

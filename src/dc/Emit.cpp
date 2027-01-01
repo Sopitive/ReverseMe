@@ -1,6 +1,7 @@
 // dc/Emit.cpp — function-level C emission: out-of-SSA, structuring, then
 // signature + declarations + statements in Hex-Rays layout.
 #include "dc/EmitC.h"
+#include "dc/VarLoc.h"
 #include "dc/RetUse.h"   // CallersEndWithInt3 (the __declspec(noreturn) evidence)
 #include "dc/Prof.h"
 #include "types/Db.h"
@@ -1352,7 +1353,9 @@ std::string EmitC(Decompiler& d, Function& fn, const DecompileOptions& o) {
     if (o.compilable && !sehScopes.empty() && !o.lineMap) WrapSehScopes(P, fn, sehScopes, bodyText, out.ents);
     if (o.lineMap) {
         LineMap& lm = *o.lineMap;
+        const std::shared_ptr<VarTrack> track = lm.track;
         lm = LineMap();
+        if (track) ResolveVars(*track, fn, P, lm);
         lm.entry = fn.base + fn.rva; lm.ranges = fn.liftRanges;
         size_t nh = std::count(head.begin(), head.end(), '\n'), nb = std::count(bodyText.begin(), bodyText.end(), '\n');
         lm.lines.assign(nh, LineMapLine());

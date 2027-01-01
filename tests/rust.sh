@@ -49,6 +49,10 @@ for t in x86_64-unknown-linux-gnu x86_64-unknown-linux-musl x86_64-pc-windows-gn
   r=$(python3 -I "$W/check.py" "$W/j" "$W/app/src/main.rs" - 2>&1) && ok "$t: stripped: lines, crate and version" || { bad "$t: stripped"; echo "$r" | tail -2; }
   v=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["rustc"])' "$W/jf"); [ "$v" = "$REL" ] && ok "$t: compiler $v" || { [ -z "$v" ] && case "$REL" in *-*) true;; *) false;; esac && ok "$t: nightly compiler not named" || bad "$t: compiler '$v', is $REL"; }
 done
+for t in x86_64-pc-windows-gnu x86_64-pc-windows-msvc; do
+  [ -d "$(rustc --print sysroot)/lib/rustlib/$t" ] || continue; L=(); [ $t = x86_64-pc-windows-msvc ] && L=(-C linker=lld-link)
+  mkdir -p "$W/$t"; r=$(python3 -I "$ROOT/tests/rust_abi.py" "$BIN" "$W/$t" $t "${L[@]}" 2>&1); case "$r" in ok*) echo "$r"; pass=$((pass+1));; skip*) echo "$r";; *) bad "$t: decompiler"; echo "$r" | tail -25;; esac
+done
 "$BIN" rust "$BIN" > /dev/null 2>&1 && bad "claimed a C++ program is Rust" || ok "a C++ program is not taken for Rust"
 head -c 3000 "$W/bin" > "$W/cut"; "$BIN" rust "$W/cut" > /dev/null 2>&1; [ $? = 2 ] && ok "a cut-off file is refused" || bad "a cut-off file"
 echo "rust: $pass passed, $fail failed"; [ $fail = 0 ]

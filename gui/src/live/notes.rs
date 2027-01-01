@@ -32,7 +32,7 @@ impl Live {
         let r = self.call_any("store_set", json!({ "addr": format!("0x{addr:X}"), "kind": kind, "text": text }));
         match r {
             Some(v) if v["ok"].as_bool() == Some(true) => {
-                if let Some(first) = self.dbg.insns.first().map(|i| i.addr) { self.disasm_at(first, 0); }
+                self.disasm_refresh();
                 if kind == "label" { self.dbg.dec = None; self.dbg.dec_fail = None; }   // decompiled again, with the name
                 self.notes.loaded = false;
                 Ok(())

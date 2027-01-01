@@ -28,6 +28,17 @@ struct Env {
     std::function<bool(const std::string&, uint64_t&)> first;
 };
 
+// The message for a name nothing knows. A module's file name gets its own: the usual reason is that the program has not
+// loaded that module (yet), not that the name is wrong.
+inline std::string UnknownName(const std::string& tok) {
+    size_t d = tok.rfind('.');
+    std::string x = d == std::string::npos ? "" : tok.substr(d + 1);
+    for (char& c : x) c = (char)tolower((unsigned char)c);
+    for (const char* m : { "dll", "exe", "sys", "drv", "ocx", "cpl", "ax", "asi", "node", "pyd" })
+        if (x == m) return "module not loaded: " + tok + " (the process has no module of that name right now)";
+    return "unknown name: " + tok + " (not a loaded module, a symbol or a hex number)";
+}
+
 class Parser {
 public:
     Parser(const std::string& s, const Env& e) : s_(s), e_(e) {}
@@ -113,7 +124,7 @@ private:
             if (q == std::string::npos) { err_ = "missing closing quote"; return 0; }
             std::string tok = s_.substr(i_ + 1, q - i_ - 1); i_ = q + 1; uint64_t v = 0;
             if ((e_.first && e_.first(tok, v)) || (e_.name && e_.name(tok, v))) return v;
-            err_ = "unknown name '" + tok + "'"; return 0;
+            err_ = UnknownName(tok); return 0;
         }
         size_t j = i_;
         while (j < s_.size() && (isalnum((unsigned char)s_[j]) || s_[j] == '_' || s_[j] == '.' || s_[j] == '$' || s_[j] == '@')) ++j;
@@ -131,7 +142,7 @@ private:
         bool hex = !h.empty(); for (char c : h) if (!isxdigit((unsigned char)c)) { hex = false; break; }
         if (hex) return strtoull(h.c_str(), nullptr, 16);
         if (e_.name && e_.name(tok, v)) return v;
-        err_ = "unknown name '" + tok + "'";
+        err_ = UnknownName(tok);
         return 0;
     }
 };

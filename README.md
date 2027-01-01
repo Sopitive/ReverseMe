@@ -7,7 +7,7 @@ dumps and can attach to a running process. It needs no IDA or Ghidra, though it 
 ![The desktop app](docs/images/gui.png)
 
 - **Native code:** Windows PE (x64, ARM64, ARMNT), ELF, Mach-O (with Swift and Objective-C), Xbox 360 XEX (PowerPC)
-- **Other formats:** .NET, JVM, WebAssembly, Lua, Hermes and Go metadata
+- **Other formats:** .NET, JVM, WebAssembly, Lua, Hermes, Go and Unity (IL2CPP) metadata
 - **Names:** signature sets, shared name pools, PDB / IDA / Ghidra import, RTTI, a bundled pool of common libraries
 - **Queries:** the whole analysis as SQL, plus `--json` on most commands
 - **Live:** memory, hooks and breakpoints on Linux, Wine/Proton and Windows

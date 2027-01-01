@@ -12,6 +12,9 @@
 #include <intrin.h>
 #include <algorithm>
 #include <cstring>
+#include <atomic>
+#include <memory>
+#include <thread>
 #include <map>
 
 namespace {
@@ -146,21 +149,35 @@ bool Watch(int pid, uint64_t addr, int len, bool rw, const std::set<int>& onlyTi
         return false;
     }
     DebugSetProcessKillOnExit(FALSE);
-    std::map<int, HANDLE> th; int refused = 0;
+    std::map<int, HANDLE> th; int refused = 0; bool ending = false; std::set<int> quiet;   // (switched off)
     const DWORD64 bits = 1ull | ((uint64_t)(rw ? 3 : 1) << 16) | ((uint64_t)(len == 8 ? 2 : len - 1) << 18);
-    auto arm = [&](int tid, bool on) {
-        CONTEXT c; c.ContextFlags = CONTEXT_DEBUG_REGISTERS; HANDLE h = th[tid];
+    auto arm = [addr, bits](HANDLE h, bool on) {
+        CONTEXT c; c.ContextFlags = CONTEXT_DEBUG_REGISTERS;
         if (!h || !GetThreadContext(h, &c)) return false;
         if (on && (c.Dr7 & 3)) return false;   // the program uses the register itself
         c.Dr0 = on ? addr : 0; c.Dr6 = 0; c.Dr7 = (c.Dr7 & ~0xF0003ull) | (on ? bits : 0); c.ContextFlags = CONTEXT_DEBUG_REGISTERS;
         return SetThreadContext(h, &c) != 0;
     };
-    auto add = [&](int tid) {
-        if (!onlyTids.empty() && !onlyTids.count(tid)) return;
-        HANDLE h = OpenThread(THREAD_ALL_ACCESS, FALSE, (DWORD)tid); if (!h) { ++refused; return; }
-        th[tid] = h; if (!arm(tid, true)) { ++refused; CloseHandle(h); th.erase(tid); }
+    // Armed only once the thread the system attaches with is gone: a hit while that one reports leaves the hitting thread stuck
+    // for good under Wine. Threads made later are armed as they are reported.
+    bool started = false, armed = false; int attachTid = 0;
+    auto armOne = [&](int tid, HANDLE h, bool hold = false) {
+        const bool held = hold && SuspendThread(h) != (DWORD)-1, on = arm(h, true);
+        if (held) ResumeThread(h);
+        if (on) th[tid] = h; else { ++refused; CloseHandle(h); }
     };
-    bool started = false, gone = false; uint64_t t0 = NowNs(), n = 0;
+    std::map<int, HANDLE> waiting;
+    auto add = [&](int tid) {
+        if (ending || (!onlyTids.empty() && !onlyTids.count(tid))) return;
+        HANDLE h = OpenThread(THREAD_ALL_ACCESS, FALSE, (DWORD)tid); if (!h) { ++refused; return; }
+        if (armed) armOne(tid, h); else waiting[tid] = h;
+    };
+    auto armAll = [&](bool hold) {
+        armed = true;
+        for (auto& [t, h] : waiting) armOne(t, h, hold);
+        waiting.clear();
+    };
+    bool gone = false; uint64_t t0 = NowNs(), n = 0;
     const uint64_t limit = t0 + 10000000000ull;
     DEBUG_EVENT e;
     auto one = [&](DWORD wait, bool count) {
@@ -169,14 +186,19 @@ bool Watch(int pid, uint64_t addr, int len, bool rw, const std::set<int>& onlyTi
         switch (e.dwDebugEventCode) {
             case CREATE_PROCESS_DEBUG_EVENT: if (e.u.CreateProcessInfo.hFile) CloseHandle(e.u.CreateProcessInfo.hFile); add(tid); break;
             case CREATE_THREAD_DEBUG_EVENT: add(tid); break;
-            case EXIT_THREAD_DEBUG_EVENT: if (th.count(tid)) { CloseHandle(th[tid]); th.erase(tid); } break;
+            case EXIT_THREAD_DEBUG_EVENT:
+                if (th.count(tid)) { CloseHandle(th[tid]); th.erase(tid); }
+                if (waiting.count(tid)) { CloseHandle(waiting[tid]); waiting.erase(tid); }
+                if (started && !armed && tid == attachTid) armAll(false);   // (every thread is stopped while an event is open)
+                break;
             case EXIT_PROCESS_DEBUG_EVENT: gone = true; break;
             case LOAD_DLL_DEBUG_EVENT: if (e.u.LoadDll.hFile) CloseHandle(e.u.LoadDll.hFile); break;
             case EXCEPTION_DEBUG_EVENT: {
                 DWORD code = e.u.Exception.ExceptionRecord.ExceptionCode;
-                if (code == EXCEPTION_BREAKPOINT && !started) { started = true; break; }   // the attach thread's own
+                if (code == EXCEPTION_BREAKPOINT && !started) { started = true; attachTid = tid; if (waiting.count(tid)) { CloseHandle(waiting[tid]); waiting.erase(tid); } break; }   // the attach thread's own
                 how = DBG_EXCEPTION_NOT_HANDLED;
                 if (code != EXCEPTION_SINGLE_STEP || !th.count(tid)) break;
+                if (ending) { arm(th[tid], false); quiet.insert(tid); how = DBG_CONTINUE; break; }   // ours, whatever Dr6 says: it may be cleared by now
                 CONTEXT c; c.ContextFlags = CONTEXT_FULL | CONTEXT_DEBUG_REGISTERS;
                 if (!GetThreadContext(th[tid], &c) || !(c.Dr6 & 1)) break;
                 how = DBG_CONTINUE;
@@ -190,17 +212,31 @@ bool Watch(int pid, uint64_t addr, int len, bool rw, const std::set<int>& onlyTi
         return true;
     };
     while (!started && !gone && NowNs() < limit) one(100, false);
+    for (uint64_t w = NowNs() + 500000000ull; !armed && !gone && NowNs() < w;) one(50, false);
+    if (!armed && !gone) armAll(true);
     bool ok = !th.empty() && !gone;
     if (!ok) err = gone ? "the process ended" : "no thread accepted the breakpoint" + std::string(refused ? " (" + std::to_string(refused) + " refused)" : "");
     if (ok) {
         onStart((int)th.size()); t0 = NowNs();
         while (!gone && !(stop && *stop) && n < maxHits && (double)(NowNs() - t0) / 1e9 < durSec) one(50, true);
     }
-    if (!gone) {   // registers off with every thread held, then what was already on its way
-        std::vector<HANDLE> held; for (auto& [t, h] : th) if (SuspendThread(h) != (DWORD)-1) held.push_back(h);
-        for (auto& [t, h] : th) arm(t, false);
-        for (int i = 0; i < 1000 && !gone && one(15, false); ++i) {}
-        for (HANDLE h : held) ResumeThread(h);
+    if (!gone) {
+        // The program must not get a hit of ours: nobody handles it there, and it ends. A thread that hits now goes off while its
+        // report is open. The others go off on a thread of their own while this one goes on taking reports: a thread that waits
+        // to report a hit gives its registers only once it is answered (Wine). Then what is still on its way; a busy machine
+        // takes its time over that.
+        ending = true;
+        for (uint64_t w = NowNs() + 250000000ull; !gone && quiet.size() < th.size() && NowNs() < w;) one(50, false);
+        struct Off { std::vector<HANDLE> h; std::atomic<bool> done{ false }; };
+        auto off = std::make_shared<Off>();
+        for (auto& [t, h] : th) if (!quiet.count(t)) { HANDLE d = nullptr; if (DuplicateHandle(GetCurrentProcess(), h, GetCurrentProcess(), &d, 0, FALSE, DUPLICATE_SAME_ACCESS)) off->h.push_back(d); }
+        std::thread([off, arm] {
+            for (HANDLE h : off->h) { bool held = SuspendThread(h) != (DWORD)-1; arm(h, false); if (held) ResumeThread(h); CloseHandle(h); }
+            off->done = true;
+        }).detach();
+        const uint64_t until = NowNs() + 5000000000ull;
+        while (!gone && !off->done && NowNs() < until) one(10, false);
+        while (!gone && NowNs() < until && one(150, false)) {}
         if (!gone) DebugActiveProcessStop((DWORD)pid);
     }
     for (auto& [t, h] : th) CloseHandle(h);

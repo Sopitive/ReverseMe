@@ -1,4 +1,4 @@
-// HelpVerbsCrash.cpp -- help entries (category: crash): crash, dumpread, symbolize, symstore.
+// HelpVerbsCrash.cpp -- help entries (category: crash): crash, crashreport, dumpread, symbolize, symstore.
 #include "help/HelpData.h"
 
 namespace rmhelp {
@@ -69,6 +69,29 @@ void AddVerbsCrash(std::vector<VerbDoc>& v) {
         "dumpread symbolize symstore explain func howto:crash-dump",
         "all (Linux also searches Wine/Proton prefixes for dumps)"});
 
+    v.push_back({"crashreport", "", "crash",
+        "a minidump in plain words, as JSON; or every dump that appears in a folder",
+        "reverseme crashreport <dump.dmp> [--modules <dir>]... [--cases F.jsonl] [--label TEXT]\n"
+        "reverseme crashreport --watch <folder> [--modules <dir>]... [--cases F.jsonl] [--notify]\n",
+        "<dump.dmp>  a Windows minidump\n",
+        "--watch <folder>  report each .dmp / .mdmp that is new or changed there, once it has stopped growing; runs until stopped\n"
+        "--modules <dir>   where the program's exe and dlls are (repeatable). A file is used only when its name, time stamp and\n"
+        "                  image size are those in the dump\n"
+        "--cases F         diagnoses made before, one JSON object a line ({signature, cause}); a dump with the same fault, build\n"
+        "                  and access and a caller, instruction or statement in common is reported as that case\n"
+        "--label TEXT      print such a line for this dump, with TEXT as its cause, instead of the report\n"
+        "--notify          with --watch: also a desktop notification (Linux, notify-send)\n",
+        "What `crash` finds, put together: the failed operation, the register that explains it, the decompiled function and the\n"
+        "statement at the fault, the callers and what each seems to do (from names, strings and API calls on that path only), and\n"
+        "for an Unreal game what its own report beside the dump says. The desktop app's crash tabs show this.\n",
+        "One JSON object per dump: summary, notification, interpretation, evidence[], instruction, stack[], route[{site, name,\n"
+        "role, clue, source}], decompiled{module, function, mapped[]}, execution_context, signature, and error when a watched\n"
+        "dump could not be read.\n",
+        "reverseme crashreport crash.dmp --modules ./bin\n"
+        "reverseme crashreport confirmed.dmp --label \"Frame count was zero during startup\" >> cases.jsonl\n"
+        "reverseme crashreport --watch ./CrashDumps --modules ./bin --cases cases.jsonl --notify\n",
+        "crash symbolize",
+        "all"});
     v.push_back({"dumpread", "", "crash",
         "read memory out of a minidump, optionally along a pointer chain",
         "reverseme dumpread <dump.dmp> <VA | module+0xRVA> [size] [--chain off1,off2,...]\n",

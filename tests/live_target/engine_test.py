@@ -11,7 +11,7 @@
 # and store. Builds rmtarget.exe with x86_64-w64-mingw32-gcc into workdir (default a temp dir). Exit 1 on any FAIL.
 import json, subprocess, sys, time, os, tempfile
 import glob, queue, shutil, struct, threading
-PARTS = ["debug", "scripts", "exceptions", "startup", "stripped", "threads", "views", "tools", "agent"]
+PARTS = ["debug", "scripts", "exceptions", "startup", "stripped", "threads", "views", "tools", "record", "record-elf", "agent"]
 args = sys.argv[1:]; PART = None
 if args: args[0] = os.path.abspath(args[0])
 sys.stdout.reconfigure(line_buffering=True)
@@ -20,6 +20,7 @@ S = os.path.abspath(args[1]) if len(args) > 1 else tempfile.mkdtemp(prefix="rm-l
 if not PART:
     run = []
     if not args[0].lower().endswith(".exe"): PARTS.remove("agent")   # the injected agent DLL is the Windows build's
+    else: PARTS.remove("record-elf")   # a Linux program: the Linux build only
     for x in PARTS:
         d = os.path.join(S, "part-" + x); os.makedirs(d, exist_ok=True)
         run.append((x, subprocess.Popen([sys.executable, os.path.abspath(__file__), args[0], d, "--part", x], stdout=open(os.path.join(d, "log.txt"), "w"), stderr=subprocess.STDOUT)))   # a file: a target left behind would hold a pipe open
@@ -468,6 +469,16 @@ if PART == "tools":
     rc, out, er = cli("whowrites", str(pid), CNT, "8", "--dur", "2")
     check("whowrites: one writer, main's store of the counter, with the values", rc == 0 and "by 1 distinct writer" in out and "mov" in out and "wrote:" in out, (rc, out, er[-300:]))
     v1 = counter(); time.sleep(0.6); check("... and the program runs on", counter() > v1)
+    if WIN:   # a variable written all the time: a hit is on its way whenever the watch starts or ends
+        subprocess.run([GCC, "-O1", "-o", S + "/rmstorm.exe", os.path.join(os.path.dirname(src), "storm.c")], check=True)
+        st = subprocess.Popen(WINE + [S + "/rmstorm.exe"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        p3, a3 = st.stdout.readline().split(); bad = ""
+        for i in range(5):
+            try: rc, out, er = cli("whowrites", p3, a3, "8", "--dur", "0.3", "--max-hits", "100", t=8)
+            except subprocess.TimeoutExpired: bad = "round %d: whowrites does not end" % i; break
+            time.sleep(0.2)
+            if rc or st.poll() is not None: bad = "round %d: rc %s, program %s, %s" % (i, rc, st.poll(), er[-200:]); break
+        check("whowrites on a variable written all the time: it ends, the program runs on, five times", not bad, bad); st.kill()
     rc, out, er = cli("dump", str(pid), "t.dmp")
     raw = open(S + "/t.dmp", "rb").read() if os.path.exists(S + "/t.dmp") else b""
     kinds = []
@@ -480,6 +491,132 @@ if PART == "tools":
     rc, out, er = cli("profile", str(p2), "--dur", "2", "--hz", "200", "--out", "prof")
     check("profile: the busy function tops the table, the session is written", rc == 0 and "spin.exe!" in out and all(os.path.getsize(os.path.join(S, "prof", x)) for x in ("top.txt", "collapsed.txt", "flame.svg")), (rc, out[:500], er[-300:]))
     check("attach to it", call("attach", pid=p2)["ok"]); call("kill"); call("attach", pid=pid); call("kill"); finish()
+if PART in ("record", "record-elf"):   # stepping backwards, and where a value came from, against what the program really did
+    shutil.copy(os.path.join(os.path.dirname(src), "recwalk.c"), S)
+    ELF = PART == "record-elf"; MOD = "recwalk" if ELF else "recwalk.exe"
+    subprocess.run(["gcc" if ELF else GCC, "-O1", "-o", S + "/" + MOD, S + "/recwalk.c"], check=True)
+    RO = {}
+    for ln in subprocess.run(["nm" if ELF else NM, S + "/" + MOD], capture_output=True, text=True, check=True).stdout.splitlines():
+        f = ln.split()
+        if len(f) == 3: RO[f[2]] = int(f[0], 16) - (0 if ELF else 0x140000000)
+    R = lambda name, plus=0: "0x%x" % (base + RO[name] + plus) if ELF else MOD + "+%x" % (RO[name] + plus)   # module names are Windows modules only
+    pid = (call("launch", argv=[S + "/" + MOD], cwd=S) if ELF else launch(S + "/" + MOD))["pid"]; time.sleep(3 if WINE or not (WIN or ELF) else 1)
+    check("attach", call("attach", pid=pid)["ok"])
+    base = min(int(x.split("-")[0], 16) for x in open("/proc/%d/maps" % pid) if x.rstrip().endswith("/" + MOD)) if ELF else int(call("resolve", expr=MOD)["addr"], 16)
+    a = call("dbg_attach"); check("debugger attaches", a["ok"], a)
+    rnd = call("bp_add", kind="sw", addr=R("one_round")); s = wait_state("stopped")
+    check("it stops at one_round", int(s["rip"], 16) == base + RO["one_round"], s)
+    lo = base + min(RO[x] for x in ("g_src", "g_dst", "g_fact", "g_rounds", "g_tick", "g_buf", "g_fsum")); SPAN = 0x100
+    def regs():
+        r = call("dbg_regs"); f = {k: v for k, v in r["flags"].items() if k != "tf"}
+        return {k: v for k, v in r["regs"].items() if k != "rflags"}, f, r["xmm"]
+    def rd(at, n, sure=False):
+        r = call("read", addr="0x%x" % at, size=n)
+        return (r["hex"], r.get("unsure", 0)) if sure else r["hex"]
+    def snap():
+        g = regs(); return g, rd(lo, SPAN), rd(int(g[0]["rsp"], 16) - 0x20, 0x60)
+    def pos(): return call("dbg_status")["rec"]
+    i0 = int(regs()[0]["rcx"], 16)
+    # the truth: every register, the globals and the top of the stack, read at each step before anything goes backwards
+    truth = [snap()]; STEPS = 90
+    first = pos()["size"]
+    for _ in range(STEPS): call("dbg_step", kind="into"); truth.append(snap())
+    p = pos(); check("each step is recorded without asking for it", p["size"] == first + STEPS and not p["past"], (first, p))
+    bad = []
+    for k in list(range(STEPS - 1, -1, -1)):
+        b = call("rec_back", kind="into"); now = snap()
+        if not b["ok"] or now != truth[k]: bad.append((k, [x for x in now[0][0] if now[0][0][x] != truth[k][0][0][x]], now[1] == truth[k][1], now[2] == truth[k][2]))
+    check("stepping back %d times: registers, flags, xmm, globals and stack are what they were" % STEPS, not bad, bad[:4])
+    check("a recorded moment cannot be changed", not call("write", addr=R("g_src"), hex="00")["ok"] and not call("dbg_set_reg", name="rax", value="1")["ok"])
+    bad = []
+    for k in range(1, STEPS + 1):
+        call("dbg_step", kind="into")
+        if snap() != truth[k]: bad.append(k)
+    check("stepping forwards again reaches every state, and now", not bad and not pos()["past"], (bad[:4], pos()))
+    call("bp_remove", bp=rnd["bp"]["id"])
+
+    # record a whole round by itself
+    rnd = call("bp_add", kind="sw", addr=R("one_round")); call("dbg_continue"); s = wait_state("stopped")
+    i = int(regs()[0]["rcx"], 16); ret = int.from_bytes(bytes.fromhex(rd(int(regs()[0]["rsp"], 16), 8)), "little")
+    began = pos()["size"]; old = rd(lo, SPAN); t0 = time.time()
+    call("rec_start", until="return"); s = wait_state("stopped", 20); took = time.time() - t0
+    p = s["rec"]; live = snap()
+    check("record until the function returns: it stands behind the call", int(s["rip"], 16) == ret and p["size"] - began > 150, (s["rip"], hex(ret), s["reason"], p))
+    print("      %d steps in %.2f s" % (p["size"] - began, took))
+    q = lambda name, n=8: int.from_bytes(bytes.fromhex(rd(base + RO[name], n)), "little")
+    check("the round's results are there", q("g_src") == i * 7 and q("g_dst") == i * 7 and q("g_fact") == 120 and q("g_buf", 4) == i & 0xFFFFFFFF, (i, q("g_src"), q("g_dst"), q("g_fact")))
+
+    # where did g_dst come from: through carry's local, g_src and rax to the multiplication in compute
+    o = call("rec_origin", addr=R("g_dst"), size=8); ch = o.get("chain", [])
+    inside = lambda a, f, n=0x60: base + RO[f] <= int(a, 16) < base + RO[f] + n
+    check("where g_dst came from: carry, the stack, g_src, ... computed in compute", len(ch) >= 5 and inside(ch[0]["rip"], "carry") and any("%X" % (base + RO["g_src"]) in c["what"] for c in ch)
+          and ch[-1]["kind"] == "computed" and inside(ch[-1]["rip"], "compute", 0x20) and all(int(c["value"], 16) == i * 7 for c in ch), ch)
+    call("rec_goto", pos=ch[-1]["pos"]); g = regs()[0]
+    check("going there shows compute(i) about to do it", int(g["rip"], 16) == int(ch[-1]["rip"], 16) and int(g["rcx"], 16) == i, g)
+    check("... and g_src still has the value from before", rd(base + RO["g_src"], 8, True)[0] == old[(base + RO["g_src"] - lo) * 2:][:16])
+    call("rec_goto")
+    o = call("rec_origin", addr=R("g_tick"), size=4); ch = o.get("chain", [])
+    if ELF: check("where g_tick came from: worked out in the program from what the C library wrote", ch and ch[-1]["kind"] == "computed", ch)
+    else: check("where g_tick came from: a call that was not recorded", ch and ch[-1]["kind"] == "call", ch)
+    o = call("rec_origin", addr=R("g_buf", 4 * 7), size=4); ch = o.get("chain", [])
+    check("where g_buf[7] came from: fill", ch and inside(ch[0]["rip"], "fill"), ch)
+
+    # backwards to breakpoints and over calls
+    fb = call("bp_add", kind="sw", addr=R("fill")); b = call("rec_back", kind="run"); s = call("dbg_status")
+    check("run back to a breakpoint: fill's first instruction, with its argument", int(s["rip"], 16) == base + RO["fill"] and int(regs()[0]["rcx"], 16) == i and s["rec"]["past"], (b, s["rip"]))
+    unsure = rd(base + RO["g_buf"], 64, True)
+    check("... g_buf there is the last round's, and known for certain although a call ran unrecorded later", unsure[0] == old[(base + RO["g_buf"] - lo) * 2:][:128] and unsure[1] == 0, unsure)
+    call("dbg_continue"); check("continue in the recording ends at now, the program did not move", not pos()["past"] and snap() == live, pos())
+    call("bp_remove", bp=fb["bp"]["id"])
+    wb = call("bp_add", kind="write", addr=R("g_buf", 4 * 9), size=4, cond="dword:[%s] == .%d" % (R("g_buf", 4 * 9), i + 9)); b = call("rec_back", kind="run"); s = call("dbg_status")
+    check("run back to a write: just after g_buf[9] got its value, g_buf[10] not yet", inside(s["rip"], "fill") and q("g_buf", 40) >> 288 == i + 9 and rd(base + RO["g_buf"] + 40, 4) == old[(base + RO["g_buf"] + 40 - lo) * 2:][:8], (b, wb))
+    call("bp_remove", bp=wb["bp"]["id"])
+    out = call("rec_back", kind="out"); s = call("dbg_status"); d = call("disasm", addr=s["rip"], count=2)["insns"]
+    check("back out: at the call of fill in one_round", d[0]["mnem"] == "call" and inside(s["rip"], "one_round", 0xC0), (s["rip"], d))
+    at = pos()["pos"]; call("dbg_step", kind="over"); s = call("dbg_status")
+    check("over it, forwards", int(s["rip"], 16) == int(d[1]["addr"], 16) and s["rec"]["pos"] > at + 16, s["rip"])
+    call("rec_back", kind="over"); check("over it, backwards: the same place", pos()["pos"] == at, (pos(), at))
+    ls = call("rec_list", **{"from": at, "count": 3})["steps"]
+    check("the list has the instructions with what they changed", ls[0]["text"].startswith("call") and ls[0]["mem"] and ls[0]["mem"][0]["write"] and "rsp" in ls[0]["regs"], ls[:1])
+
+    # what a function was called with, seen from its middle and from inside a call it made
+    call("rec_goto"); o = call("rec_origin", addr=R("g_dst"), size=8)["chain"]; call("rec_goto", pos=o[0]["pos"])
+    e = call("rec_entry", addr=R("carry")); e2 = call("rec_entry", addr=R("fill"))
+    check("carry was called with (&g_dst, &g_src); another function's start is not claimed", e["ok"] and [int(x, 16) for x in e["regs"][:2]] == [base + RO["g_dst"], base + RO["g_src"]] and e["pos"] < o[0]["pos"] and not e2["ok"], (e, e2))
+    call("rec_goto"); e = call("rec_entry", addr=R("one_round"))
+    check("the function that returned is left: its start is not claimed", not e["ok"], e)
+
+    # recursion: over the inner call from the first round of fact()
+    call("rec_goto"); call("bp_remove", bp=rnd["bp"]["id"])
+    fb = call("bp_add", kind="sw", addr=R("fact"), cond="rcx == 5"); call("dbg_continue"); wait_state("stopped"); call("bp_remove", bp=fb["bp"]["id"])
+    for _ in range(12):
+        s = call("dbg_status")
+        if call("disasm", addr=s["rip"], count=1)["insns"][0]["mnem"] == "call": break
+        call("dbg_step", kind="into")
+    sp = int(regs()[0]["rsp"], 16); call("dbg_step", kind="over"); wait_state("stopped"); g = regs()[0]
+    check("step over a recursive call ends in the same round of the function", int(g["rsp"], 16) == sp and int(g["rax"], 16) == 24, (hex(sp), g["rsp"], g["rax"]))
+    b = call("rec_back", kind="over"); g = regs()[0]
+    check("... and one step back is before the call", int(g["rsp"], 16) == sp and call("disasm", addr=g["rip"], count=1)["insns"][0]["mnem"] == "call", g)
+    call("rec_goto")
+    # a breakpoint that cannot be moved to a bad address stays where it was, and still hits
+    mv = call("bp_add", kind="sw", addr=R("fsum")); no = call("bp_update", bp=mv["bp"]["id"], kind="sw", addr="0x10")
+    call("dbg_continue"); s = wait_state("stopped", 3)
+    check("a breakpoint whose move is refused stays armed at its old address", not no["ok"] and s["state"] == "stopped" and int(s["rip"], 16) == base + RO["fsum"], (no, s["state"], s["rip"]))
+    call("bp_remove", bp=mv["bp"]["id"])
+    # a log breakpoint and a break while recording; pause; across a continue
+    lg = call("bp_add", kind="sw", addr=R("compute"), action="log", log="compute {rcx}"); st = call("bp_add", kind="sw", addr=R("tick")); n0 = call("dbg_status")["log_next"]
+    call("rec_start", follow="module"); s = wait_state("stopped", 20)
+    check("recording stops at a breakpoint", int(s["rip"], 16) == base + RO["tick"] and "recording" in s["reason"], s)
+    call("dbg_continue"); s = wait_state("stopped"); lines = call("dbg_log", since=n0)["lines"]
+    check("the next hit, after running freely", int(s["rip"], 16) == base + RO["tick"] and any(x.startswith("compute ") for x in lines), (s["rip"], lines[-4:]))
+    r1 = rd(base + RO["g_rounds"], 8, True); b = call("rec_back", kind="into"); r0 = rd(base + RO["g_rounds"], 8, True)
+    check("back across it: the stop before, and what memory held there is marked as not certain", call("dbg_status")["rip"] == s["rip"] and r1[1] == 0 and r0[1] == 8, (r1, r0))
+    call("rec_goto"); call("bp_remove", bp=lg["bp"]["id"]); call("bp_remove", bp=st["bp"]["id"])
+    call("rec_start", follow="module", max=100000000); time.sleep(0.6); run = call("dbg_status"); call("dbg_pause"); s = wait_state("stopped")
+    check("pause ends a recording", s["state"] == "stopped" and run["rec"]["on"] and not s["rec"]["on"] and s["rec"]["size"] >= run["rec"]["size"], (run["rec"], s["rec"], s["reason"]))
+    call("dbg_detach"); r1 = q("g_rounds"); time.sleep(0.6); r2 = q("g_rounds")
+    check("detached: the program runs on", r2 > r1, (r1, r2))
+    end(pid); finish()
 if PART == "agent":
     def ok_(rc, out): return rc == 0 and "ERR" not in out   # an error reply still exits 0
     rc, out, er = cli("attach", str(pid)); check("agent: attach injects the DLL", ok_(rc, out), (rc, out, er))

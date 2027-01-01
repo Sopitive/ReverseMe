@@ -261,8 +261,8 @@ impl Core {
             RecompAct::OpenAutoFixC(rva) => {
                 let c = self.loaded().and_then(|l| l.extra.recomp.auto_results.get(&rva).and_then(|r| r.c_path.clone()));
                 match c {
-                    Some(path) => { if let Err(e) = open_with_desktop(&path) { self.fail(RmError::new("open autovar result", e)); } }
-                    None => self.fail(RmError::new("open autovar result", "no autovar result C for this function yet")),
+                    Some(path) => { if let Err(e) = open_with_desktop(&path) { self.fail(RmError::new("open auto-fix result", e)); } }
+                    None => self.fail(RmError::new("open auto-fix result", "no auto-fix result for this function yet")),
                 }
             }
             RecompAct::ApplyAutoFix(rva) => {
@@ -270,7 +270,7 @@ impl Core {
                 let base = l.md.image_base;
                 let Some(dir) = l.extra.recomp.data.ready().map(|d| d.dir.clone()) else { return };
                 let Some(c) = l.extra.recomp.auto_results.get(&rva).and_then(|r| r.c_path.clone()) else {
-                    self.fail(RmError::new("apply auto-fix", "no autovar result C for this function yet: run Try auto-fix first"));
+                    self.fail(RmError::new("apply auto-fix", "no auto-fix result for this function yet: run Try auto-fix first"));
                     return;
                 };
                 let Some(src) = source_file_of(&dir, rva) else {
@@ -435,18 +435,10 @@ impl Core {
             self.fail(RmError::new("auto-fix", "a whole-module auto-fix needs the byte comparison (rows.json). Use \"Byte comparison\u{2026}\" first, or auto-fix one function at a time."));
             return;
         }
-        let Some(env) = self.jobs.be.as_ref().map(|b| b.env.clone()) else {
+        if self.jobs.be.is_none() {
             self.fail(RmError::new("auto-fix", "ReverseMe command line not found. Set its location in Settings."));
             return;
-        };
-        let Some(tools) = super::recomp_run::find_tools(&env.exe) else {
-            self.fail(RmError::new("auto-fix", "the shipped tools/ folder (edit_model/autovar.py) was not found next to the reverseme executable"));
-            return;
-        };
-        let Some((python, script)) = super::autovar::tooling(&tools) else {
-            self.fail(RmError::new("auto-fix", "autovar needs Python (the bundled tools/.uvenv or python3 on PATH) and tools/edit_model/autovar.py"));
-            return;
-        };
+        }
         let cfg = super::autovar::RunCfg {
             module: module.clone(),
             tree: tree.clone(),
@@ -469,7 +461,7 @@ impl Core {
             Some(r) => format!("Auto-fix 0x{:X}", base + r),
             None => format!("Auto-fix {module}"),
         };
-        let cancel = self.jobs.spawn(label, move |be, c| super::autovar::run(&be.env, &python, &script, &cfg, &s2, c).map_err(|e| RmError::new("auto-fix", e)), move |core, r| {
+        let cancel = self.jobs.spawn(label, move |be, c| super::autovar::run(&be.env, &cfg, &s2, c).map_err(|e| RmError::new("auto-fix", e)), move |core, r| {
             if let Some(l) = core.module(&m2) {
                 l.extra.recomp.take_auto_results();
                 match &r {
@@ -487,7 +479,7 @@ impl Core {
                 Ok(map) if rva.is_some() => match rva.and_then(|k| map.get(&k)) {
                     Some(fr) if !fr.error.is_empty() => core.fail(RmError::new("auto-fix", fr.error.clone())),
                     Some(fr) => core.toast(format!("Auto-fix: {}", fr.summary())),
-                    None => core.fail(RmError::new("auto-fix", "autovar wrote no result for this function; see the auto-fix log for why")),
+                    None => core.fail(RmError::new("auto-fix", "it wrote no result for this function; see the auto-fix log for why")),
                 },
                 Ok(map) => {
                     let failed = map.values().filter(|f| !f.error.is_empty()).count();

@@ -145,7 +145,10 @@ pub fn disasm_pane(ui: &mut Ui, l: &mut Live) {
     let dis_w = (insns.iter().zip(&ops_txt).map(|(i, o)| i.mnem.len() + 1 + o.len()).max().unwrap_or(30).clamp(30, 64) as f32 + 2.0) * cw;
     let mut act = RowAct::default();
     let scroll_to = l.x.disasm_scroll.take();
-    egui::ScrollArea::vertical().id_salt("x64-disasm").auto_shrink([false, false]).show(ui, |ui| {
+    let show_row = l.x.disasm_show.take();
+    let mut area = egui::ScrollArea::vertical().id_salt("x64-disasm").auto_shrink([false, false]).animated(false);
+    if let Some(o) = l.x.disasm_offset.take() { area = area.vertical_scroll_offset(o); }
+    let shown = area.show(ui, |ui| {
         let w = ui.available_width().max(side + addr_w + bytes_w + dis_w + 120.0);
         let (all, _) = ui.allocate_exact_size(vec2(w, ROW * insns.len() as f32), Sense::hover());
         let x_addr = all.left() + side + 2.0;
@@ -158,6 +161,8 @@ pub fn disasm_pane(ui: &mut Ui, l: &mut Live) {
         for (k, ins) in insns.iter().enumerate() {
             let r = Rect::from_min_size(pos2(all.left(), row_y(k)), vec2(w, ROW));
             if scroll_to == Some(ins.addr) { ui.scroll_to_rect(r, Some(egui::Align::Center)); }
+            else if show_row == Some(ins.addr) { ui.scroll_to_rect(r.expand2(vec2(0.0, 3.0 * ROW)), None); }
+            if !ui.is_rect_visible(r) { continue; }
             let y = r.center().y;
             let sel = l.dbg.sel == Some(ins.addr);
             if sel { ui.painter().rect_filled(Rect::from_min_max(pos2(all.left() + side, r.top()), r.max), 0.0, xp.sel); }
@@ -241,6 +246,17 @@ pub fn disasm_pane(ui: &mut Ui, l: &mut Live) {
             }
         }
     });
+    // endless scrolling: near an end of the code held, read on
+    if scroll_to.is_none() && show_row.is_none() && !insns.is_empty() {
+        let (top, view, all) = (shown.state.offset.y, shown.inner_rect.height(), shown.content_size.y);
+        let down = top + view > all - 20.0 * ROW;
+        if down || top < 20.0 * ROW {
+            let n = insns.len();
+            let moved = l.disasm_more(down);
+            if moved != 0 { l.x.disasm_offset = Some((top + moved as f32 * ROW).max(0.0)); }
+            if moved != 0 || l.dbg.insns.len() != n { ui.ctx().request_repaint(); }
+        }
+    }
     if let Some((a, kind)) = act.inject { l.dbg.sel = Some(a); l.script_from_template(a, kind); }
     if let Some(a) = act.refs { l.refs_to(a); }
     if let Some((a, kind)) = act.note { l.dbg.sel = Some(a); if kind == "bookmark" { l.toggle_bookmark(a); } else { l.note_edit(kind, a); } }
@@ -259,6 +275,7 @@ fn row_menu(ui: &mut Ui, l: &mut Live, ins: &super::cpu::Insn, act: &mut RowAct)
         if ui.button("Set hardware on execution").clicked() { let _ = l.call("bp_add", json!({ "kind": "hw", "addr": format!("0x{a:X}") })); l.refresh_bps(); ui.close_menu(); }
     });
     if ui.button("Run until selection       F4").clicked() { l.run_ctl("to"); ui.close_menu(); }
+    if l.dbg.rec.pos > 0 && ui.button("Run back to selection     Shift+F4").clicked() { l.rec_back("to"); ui.close_menu(); }
     if ui.button("Set New Origin Here      Ctrl+*").clicked() { l.set_rip(a); ui.close_menu(); }
     if ins.target != 0 && ui.button("Follow                   Enter").clicked() { act.follow = Some(ins.target); ui.close_menu(); }
     ui.separator();
@@ -325,10 +342,11 @@ pub fn regs_pane(ui: &mut Ui, l: &mut Live) {
     let regs = l.dbg.regs.clone();
     let mut follow: Option<super::addr::Follow> = None;
     let mut flip: Option<(String, u64)> = None;
+    let mut from: Option<(String, u64)> = None;
     egui::ScrollArea::vertical().id_salt("x64-regs").auto_shrink([false, false]).show(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
         let cw = ui.fonts(|f| f.glyph_width(&mono, '0'));
-        let reg_row = |ui: &mut Ui, l: &mut Live, n: &str, v: u64, follow: &mut Option<super::addr::Follow>| {
+        let mut reg_row = |ui: &mut Ui, l: &mut Live, n: &str, v: u64, follow: &mut Option<super::addr::Follow>| {
             let changed = l.dbg.prev_regs.iter().find(|r| r.0 == n).map(|r| r.1 != v).unwrap_or(false);
             let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
             let y = r.center().y;
@@ -339,6 +357,8 @@ pub fn regs_pane(ui: &mut Ui, l: &mut Live) {
             if !note.is_empty() { ui.painter().text(pos2(r.left() + 4.0 + 25.0 * cw, y), Align2::LEFT_CENTER, &note, mono.clone(), if note.starts_with('"') { xp.text } else { xp.auto_comment }); }
             if resp.double_clicked() { l.dbg.reg_edit = Some((n.to_string(), format!("{v:X}"))); }
             resp.context_menu(|ui| {
+                if l.dbg.rec.pos > 0 && n != "rip" { if ui.button("Where did this value come from?").clicked() { from = Some((n.to_string(), 0)); ui.close_menu(); } ui.separator(); }
+                if l.dbg.rec.past { ui.label("A recorded moment: go back to now to change registers."); if let Some(f) = super::addr::value_menu(ui, l, v) { *follow = Some(f); } return; }
                 if ui.button("Modify value             Enter").clicked() { l.dbg.reg_edit = Some((n.to_string(), format!("{v:X}"))); ui.close_menu(); }
                 if ui.button("Increment                +").clicked() { let _ = l.call("dbg_set_reg", json!({ "tid": l.dbg.tid, "name": n, "value": format!("0x{:X}", v.wrapping_add(1)) })); l.refresh_regs(); ui.close_menu(); }
                 if ui.button("Decrement                -").clicked() { let _ = l.call("dbg_set_reg", json!({ "tid": l.dbg.tid, "name": n, "value": format!("0x{:X}", v.wrapping_sub(1)) })); l.refresh_regs(); ui.close_menu(); }
@@ -384,6 +404,7 @@ pub fn regs_pane(ui: &mut Ui, l: &mut Live) {
         }
     });
     if let Some((n, v)) = flip { let _ = l.call("dbg_set_reg", json!({ "tid": l.dbg.tid, "name": n, "value": if v == 0 { "1" } else { "0" } })); l.refresh_regs(); }
+    if let Some((r, _)) = from { l.origin_of(&r, "", 8); }
     if let Some(f) = follow { l.follow(f); }
     reg_edit_window(ui.ctx(), l);
 }
@@ -409,13 +430,20 @@ pub fn args_pane(ui: &mut Ui, l: &mut Live) {
     let xp = xpal(ui.ctx());
     ui.painter().rect_filled(ui.max_rect(), 0.0, xp.bg);
     let mono = mono();
+    ui.set_min_height(ui.available_height());   // (a panel takes its content's height: one line of text would shrink it for good)
     ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        for (args, n) in [(false, "Variables"), (true, "Arguments")] { if tab_button(ui, n, l.x.args_tab == args).clicked() { l.x.args_tab = args; } }
+    });
+    if !l.x.args_tab { super::locals::pane(ui, l); return; }
+    if l.dbg.params.is_empty() || l.dbg.state != "stopped" { ui.horizontal(|ui| {
         ui.label(RichText::new("Default (x64 fastcall)").size(11.5).color(xp.text));
         egui::ComboBox::from_id_salt("x64-argn").selected_text(l.x.args_n.to_string()).width(44.0).show_ui(ui, |ui| {
             for n in 1..=10 { ui.selectable_value(&mut l.x.args_n, n, n.to_string()); }
         });
-    });
+    }); }
     if !(l.dbg.attached && l.dbg.state == "stopped") { return; }
+    if !l.dbg.params.is_empty() { super::rec::params(ui, l); return; }
     egui::ScrollArea::vertical().id_salt("x64-args").auto_shrink([false, false]).show(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
         for i in 1..=l.x.args_n {
@@ -440,11 +468,15 @@ pub struct WatchRow { pub expr: String, pub ty: String, pub value: String, pub p
 pub struct XState {
     pub show_fpu: bool,
     pub args_n: usize,
+    pub args_tab: bool,                // the pane under the registers: Variables / Arguments
     pub dump_tab: usize,               // 0..2 Dump 1-3, 3 Watch 1
     pub dumps: [(u64, String); 3],
     pub watches: Vec<WatchRow>,
     pub watch_new: String,
-    pub disasm_scroll: Option<u64>,
+    pub disasm_scroll: Option<u64>,    // put this row in the middle
+    pub disasm_show: Option<u64>,      // scroll only as far as this row needs to be seen
+    pub disasm_offset: Option<f32>,    // the scroll position after rows were added or dropped above
+    pub dump_offset: Option<f32>,
     pub goto: Option<(u8, String, String)>,   // (0 disassembly / 1 dump, text, error): Ctrl+G
     pub cmd: String,
     pub hist: Vec<String>,
@@ -458,7 +490,7 @@ pub struct XState {
 
 impl Default for XState {
     fn default() -> Self {
-        XState { show_fpu: false, args_n: 5, dump_tab: 0, dumps: Default::default(), watches: vec![], watch_new: String::new(), disasm_scroll: None, goto: None,
+        XState { show_fpu: false, args_n: 5, args_tab: false, dump_tab: 0, dumps: Default::default(), watches: vec![], watch_new: String::new(), disasm_scroll: None, disasm_show: None, disasm_offset: None, dump_offset: None, goto: None,
             cmd: String::new(), hist: vec![], hist_pos: None, debug_time: Duration::ZERO, debug_since: None, title: String::new(), focus_cmd: false, help: false }
     }
 }
@@ -484,12 +516,16 @@ pub fn dump_pane(ui: &mut Ui, l: &mut Live) {
     ui.painter().text(pos2(hr.left() + 4.0, hr.center().y), Align2::LEFT_CENTER, "Address", mono.clone(), xp.header_fg);
     ui.painter().text(pos2(xh, hr.center().y), Align2::LEFT_CENTER, "Hex", mono.clone(), xp.header_fg);
     ui.painter().text(pos2(xh + 49.0 * cw, hr.center().y), Align2::LEFT_CENTER, "ASCII", mono.clone(), xp.header_fg);
+    let mut from: Option<(u64, u64)> = None;
     let mut follow: Option<super::addr::Follow> = None;
-    egui::ScrollArea::vertical().id_salt("x64-dump").auto_shrink([false, false]).show(ui, |ui| {
+    let mut area = egui::ScrollArea::vertical().id_salt("x64-dump").auto_shrink([false, false]);
+    if let Some(o) = l.x.dump_offset.take() { area = area.vertical_scroll_offset(o); }
+    let shown = area.show(ui, |ui| {
         let n = l.dbg.dump.len().div_ceil(16);
         let (all, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW * n as f32), Sense::hover());
         for (row, c) in l.dbg.dump.clone().chunks(16).enumerate() {
             let r = Rect::from_min_size(pos2(all.left(), all.top() + ROW * row as f32), vec2(all.width(), ROW));
+            if !ui.is_rect_visible(r) { continue; }
             let y = r.center().y;
             let ra = base + 16 * row as u64;
             ui.painter().text(pos2(r.left() + 4.0, y), Align2::LEFT_CENTER, l.show_addr(ra), mono.clone(), xp.text);
@@ -502,6 +538,13 @@ pub fn dump_pane(ui: &mut Ui, l: &mut Live) {
             let resp = ui.interact(r, ui.id().with(("x64-dump", row)), Sense::click());
             resp.context_menu(|ui| {
                 if ui.button("Go to expression...       Ctrl+G").clicked() { l.x.goto = Some((1, String::new(), String::new())); ui.close_menu(); }
+                if l.dbg.attached && l.dbg.rec.pos > 0 && l.dbg.state == "stopped" {
+                    ui.menu_button("Where did it come from?", |ui| {
+                        for (o, s) in [(0usize, 8u64), (8, 8), (0, 4), (4, 4), (8, 4), (12, 4)] {
+                            if o + s as usize <= c.len() && ui.button(format!("{} at {}", if s == 8 { "qword" } else { "dword" }, l.show_addr(ra + o as u64))).clicked() { from = Some((ra + o as u64, s)); ui.close_menu(); }
+                        }
+                    });
+                }
                 if c.len() >= 8 {
                     let q = u64::from_le_bytes(c[0..8].try_into().unwrap());
                     ui.menu_button(format!("The qword here: {q:X}"), |ui| { if let Some(f) = super::addr::value_menu(ui, l, q) { follow = Some(f); } });
@@ -510,6 +553,13 @@ pub fn dump_pane(ui: &mut Ui, l: &mut Live) {
             });
         }
     });
+    // endless scrolling: down as the end comes near, up when the wheel turns at the top (the start is the address asked for)
+    let (top, view, all) = (shown.state.offset.y, shown.inner_rect.height(), shown.content_size.y);
+    let wheel = if ui.rect_contains_pointer(shown.inner_rect) { ui.input(|i| i.smooth_scroll_delta.y + i.raw_scroll_delta.y) } else { 0.0 };
+    let turning = wheel != 0.0 || top > 0.0;
+    let moved = if turning && top + view > all - 4.0 * ROW { l.dump_more(true) } else if wheel > 0.0 && top < 4.0 * ROW { l.dump_more(false) } else { 0 };
+    if moved != 0 { l.x.dump_offset = Some((top + moved as f32 * ROW).max(0.0)); }
+    if let Some((a, n)) = from { l.origin_of("", &format!("0x{a:X}"), n); }
     if let Some(f) = follow { l.follow(f); }
 }
 
@@ -553,6 +603,7 @@ pub fn stack_pane(ui: &mut Ui, l: &mut Live) {
     let rsp = l.reg("rsp");
     let mut follow: Option<super::addr::Follow> = None;
     let stack = l.dbg.stack.clone();
+    let mut from: Option<u64> = None;
     let aw = (stack.iter().map(|s| l.show_addr(s.0).len()).max().unwrap_or(16).max(16) as f32 + 2.0) * cw;
     egui::ScrollArea::vertical().id_salt("x64-stack").auto_shrink([false, false]).show(ui, |ui| {
         let (all, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW * stack.len() as f32), Sense::hover());
@@ -568,12 +619,14 @@ pub fn stack_pane(ui: &mut Ui, l: &mut Live) {
             if resp.double_clicked() && l.module_of(*v).is_some() { follow = Some(super::addr::Follow::Disasm(*v)); }
             let (a, v) = (*a, *v);
             resp.context_menu(|ui| {
+                if l.dbg.rec.pos > 0 { if ui.button("Where did this value come from?").clicked() { from = Some(a); ui.close_menu(); } ui.separator(); }
                 if let Some(f) = super::addr::value_menu(ui, l, v) { follow = Some(f); }
                 ui.separator();
                 ui.menu_button("This slot's address", |ui| { if let Some(f) = super::addr::value_menu(ui, l, a) { follow = Some(f); } });
             });
         }
     });
+    if let Some(a) = from { l.origin_of("", &format!("0x{a:X}"), 8); }
     if let Some(f) = follow { l.follow(f); }
 }
 
@@ -656,14 +709,14 @@ pub fn tab_button(ui: &mut Ui, text: &str, on: bool) -> egui::Response {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Icon { Open, Restart, Close, Attach, Run, Pause, Into, Over, Return, User, Cursor, Line, Bp, Patch, Exc, Cmd }
+enum Icon { Open, Restart, Close, Attach, Run, Pause, Into, Over, Return, User, Cursor, Line, Back, BackOver, BackLine, BackRun, Bp, Patch, Exc, Cmd }
 
 fn icon_button(ui: &mut Ui, icon: Icon, enabled: bool, tip: &str) -> bool {
     let (r, resp) = ui.allocate_exact_size(vec2(24.0, 22.0), if enabled { Sense::click() } else { Sense::hover() });
     let p = crate::ui::theme::pal(ui.ctx());
     if enabled && resp.hovered() { ui.painter().rect(r, 3.0, p.hover_bg, Stroke::new(1.0, p.border), egui::StrokeKind::Inside); }
     let dim = |c: Color32| if enabled { c } else { c.gamma_multiply(0.3) };
-    let g = dim(rgb(0x2EA043)); let b = dim(rgb(0x3B82F6)); let red = dim(rgb(0xE5484D)); let y = dim(rgb(0xE8B931)); let fg = dim(p.text);
+    let g = dim(rgb(0x2EA043)); let b = dim(rgb(0x3B82F6)); let red = dim(rgb(0xE5484D)); let y = dim(rgb(0xE8B931)); let o = dim(rgb(0xE07B1A)); let fg = dim(p.text);
     let c = r.center();
     let pt = ui.painter();
     let tri = |pt: &egui::Painter, cx: f32, col: Color32| pt.add(egui::Shape::convex_polygon(vec![pos2(cx - 4.0, c.y - 6.0), pos2(cx + 5.0, c.y), pos2(cx - 4.0, c.y + 6.0)], col, Stroke::NONE));
@@ -685,6 +738,11 @@ fn icon_button(ui: &mut Ui, icon: Icon, enabled: bool, tip: &str) -> bool {
         Icon::User => { tri(pt, c.x - 3.0, g); pt.text(c + vec2(6.0, 2.0), Align2::CENTER_CENTER, "U", FontId::proportional(10.0), fg); }
         Icon::Cursor => { tri(pt, c.x - 3.0, g); pt.line_segment([c + vec2(6.0, -7.0), c + vec2(6.0, 7.0)], Stroke::new(2.0, fg)); }
         Icon::Line => { pt.text(c + vec2(-3.0, 0.0), Align2::CENTER_CENTER, "C", FontId::monospace(13.0), fg); arrow(pt, c + vec2(5.0, -6.0), c + vec2(5.0, 3.0), b); }
+        // the same steps, backwards: orange, pointing left
+        Icon::Back => { arrow(pt, c + vec2(7.0, 0.0), c + vec2(-3.0, 0.0), o); pt.circle_filled(c + vec2(-8.0, 0.0), 2.0, fg); }
+        Icon::BackOver => { pt.add(egui::Shape::line((0..=16).map(|i| { let a = std::f32::consts::PI + i as f32 * std::f32::consts::PI / 16.0; c + vec2(a.cos() * 6.0, a.sin() * 6.0 + 2.0) }).collect(), Stroke::new(2.0, o))); arrow(pt, c + vec2(-6.0, 1.0), c + vec2(-6.0, 4.0), o); pt.circle_filled(c + vec2(0.0, 6.0), 2.0, fg); }
+        Icon::BackLine => { pt.text(c + vec2(4.0, 0.0), Align2::CENTER_CENTER, "C", FontId::monospace(13.0), fg); arrow(pt, c + vec2(-5.0, 6.0), c + vec2(-5.0, -3.0), o); }
+        Icon::BackRun => { pt.add(egui::Shape::convex_polygon(vec![c + vec2(-6.0, 0.0), c + vec2(4.0, -6.0), c + vec2(4.0, 6.0)], o, Stroke::NONE)); }
         Icon::Bp => { pt.circle_filled(c, 5.5, red); }
         Icon::Patch => { pt.text(c, Align2::CENTER_CENTER, "P", FontId::monospace(14.0), dim(rgb(0xD97706))); }
         Icon::Exc => { pt.add(egui::Shape::convex_polygon(vec![c + vec2(1.0, -8.0), c + vec2(-5.0, 1.0), c + vec2(0.0, 1.0)], y, Stroke::NONE)); pt.add(egui::Shape::convex_polygon(vec![c + vec2(0.0, -1.0), c + vec2(5.0, -1.0), c + vec2(-1.0, 8.0)], y, Stroke::NONE)); }
@@ -714,7 +772,7 @@ pub fn menus(ui: &mut Ui, l: &mut Live) {
             let mut c = !l.dbg.hide_c;
             if ui.checkbox(&mut c, "Decompiled C beside the disassembly").changed() { l.dbg.hide_c = !c; ui.close_menu(); }
             if ui.add_enabled(l.pid.is_some(), egui::Button::new("Memory view (Cheat Engine)")).clicked() {
-                let a = l.modules.iter().find(|m| m.0.eq_ignore_ascii_case(&l.proc_name)).map(|m| format!("0x{:X}", m.1)).unwrap_or_default();
+                let a = l.main_module().map(|m| format!("0x{:X}", m.1)).unwrap_or_default();
                 l.open_mem(&a); ui.close_menu();
             }
         });
@@ -730,6 +788,18 @@ pub fn menus(ui: &mut Ui, l: &mut Live) {
             if item(ui, stopped, "Run to user code                Alt+F9") { l.run_to_user(); ui.close_menu(); }
             if item(ui, stopped && l.dbg.sel.is_some(), "Run until selection             F4") { l.run_ctl("to"); ui.close_menu(); }
             if item(ui, stopped, "Step C line                     Shift+F8") { l.step_line(); ui.close_menu(); }
+            ui.separator();
+            let back = stopped && l.dbg.rec.pos > 0;
+            if item(ui, back, "Run back to a breakpoint        Shift+F9") { l.rec_back("run"); ui.close_menu(); }
+            if item(ui, back, "Step back                       Shift+F7") { l.rec_back("into"); ui.close_menu(); }
+            if item(ui, back, "Step back over                  Ctrl+F8") { l.rec_back("over"); ui.close_menu(); }
+            if item(ui, back, "Back to the call                Ctrl+Shift+F9") { l.rec_back("out"); ui.close_menu(); }
+            if item(ui, back, "Step back a C line              Ctrl+Shift+F8") { l.rec_back_line(); ui.close_menu(); }
+            if item(ui, back && l.dbg.sel.is_some(), "Run back to selection           Shift+F4") { l.rec_back("to"); ui.close_menu(); }
+            if item(ui, l.dbg.rec.past, "Back to now") { l.rec_goto(None); ui.close_menu(); }
+            ui.separator();
+            if item(ui, stopped, "Record until this function returns   Ctrl+F7") { l.rec_start(true); ui.close_menu(); }
+            if item(ui, stopped, "Record until a breakpoint or Pause   Ctrl+Shift+F7") { l.rec_start(false); ui.close_menu(); }
             ui.separator();
             if item(ui, true, "Command line                    Ctrl+Enter") { l.x.focus_cmd = true; ui.close_menu(); }
         });
@@ -750,10 +820,10 @@ pub fn menus(ui: &mut Ui, l: &mut Live) {
     });
 }
 
-pub const TABS: [(Tab, &str, &str); 13] = [
+pub const TABS: [(Tab, &str, &str); 14] = [
     (Tab::Cpu, "CPU", "Alt+C"), (Tab::Log, "Log", "Alt+L"), (Tab::Notes, "Bookmarks", "Alt+N"), (Tab::Breakpoints, "Breakpoints", "Alt+B"),
     (Tab::Memory, "Memory Map", "Alt+M"), (Tab::Stack, "Call Stack", "Alt+K"), (Tab::Symbols, "Symbols", "Alt+E"), (Tab::Modules, "Modules", ""),
-    (Tab::Refs, "References", "Alt+R"), (Tab::Threads, "Threads", "Alt+T"), (Tab::Profile, "Profile", "Alt+P"), (Tab::Patches, "Patches", "Ctrl+P"), (Tab::Scanner, "Scanner", "Alt+S"),
+    (Tab::Trace, "Trace", ""), (Tab::Refs, "References", "Alt+R"), (Tab::Threads, "Threads", "Alt+T"), (Tab::Profile, "Profile", "Alt+P"), (Tab::Patches, "Patches", "Ctrl+P"), (Tab::Scanner, "Scanner", "Alt+S"),
 ];
 
 pub fn toolbar(ui: &mut Ui, l: &mut Live) {
@@ -776,6 +846,12 @@ pub fn toolbar(ui: &mut Ui, l: &mut Live) {
         if icon_button(ui, Icon::User, stopped, "Run to user code (Alt+F9): back out of system DLLs") { l.run_to_user(); }
         if icon_button(ui, Icon::Cursor, stopped && l.dbg.sel.is_some(), "Run until selection (F4)") { l.run_ctl("to"); }
         if icon_button(ui, Icon::Line, stopped, "Step the decompiled C line (Shift+F8)") { l.step_line(); }
+        sep(ui);
+        let back = stopped && l.dbg.rec.pos > 0;
+        if icon_button(ui, Icon::BackRun, back, "Run back to a breakpoint (Shift+F9)") { l.rec_back("run"); }
+        if icon_button(ui, Icon::Back, back, "Step back (Shift+F7)") { l.rec_back("into"); }
+        if icon_button(ui, Icon::BackOver, back, "Step back over a call (Ctrl+F8)") { l.rec_back("over"); }
+        if icon_button(ui, Icon::BackLine, back, "Step back a C line (Ctrl+Shift+F8)") { l.rec_back_line(); }
         sep(ui);
         if icon_button(ui, Icon::Bp, l.pid.is_some(), "Breakpoints (Alt+B)") { l.tab = Tab::Breakpoints; }
         if icon_button(ui, Icon::Patch, l.pid.is_some(), "Patches (Ctrl+P)") { l.tab = Tab::Patches; }
@@ -842,6 +918,7 @@ pub fn status_bar(ui: &mut Ui, l: &mut Live) {
     else if let Some(s) = l.x.debug_since.take() { l.x.debug_time += s.elapsed(); }
     ui.horizontal(|ui| {
         let (txt, bg, fg) = match (l.dbg.attached, l.dbg.state.as_str()) {
+            (true, "stopped") if l.dbg.rec.past => ("Looking back", rgb(0xE6AA3C), rgb(0x000000)),
             (true, "stopped") => ("Paused", rgb(0xFFFF00), rgb(0xFF0000)),
             (true, "running") => ("Running", rgb(0x00C000), rgb(0xFFFFFF)),
             (_, "exited") => ("Terminated", rgb(0xC00000), rgb(0xFFFFFF)),
@@ -870,6 +947,7 @@ impl Live {
         }
         let at = self.show_addr(self.dbg.rip);
         let r = self.dbg.reason.to_lowercase();
+        if self.dbg.rec.past { return format!("Recorded moment at {at}: {}", self.dbg.reason); }
         if r.contains("breakpoint") { format!("INT3 breakpoint at {at}!") }
         else if r.contains("step") { format!("{} at {at}", if r.contains("line") { "Stepped a C line" } else { "Single step" }) }
         else { format!("Paused ({}) at {at}", self.dbg.reason) }
@@ -913,6 +991,20 @@ impl Live {
             "sto" | "stepover" | "p" => { if stopped { self.run_ctl("over"); } }
             "rtr" | "stepout" => { if stopped { self.run_ctl("out"); } }
             "rtu" => { if stopped { self.run_to_user(); } }
+            "back" | "stib" => { if stopped { self.rec_back("into"); } }
+            "backover" | "stob" => { if stopped { self.rec_back("over"); } }
+            "backrun" => { if stopped { self.rec_back("run"); } }
+            "now" => { if stopped { self.rec_goto(None); } }
+            "record" => { if stopped { self.rec_start(args.first().map(|a| a == "return").unwrap_or(false)); } }
+            "from" => {   // where a value came from: from rax | from [rsp+8],4
+                if !stopped { return; }
+                let Some(e) = args.first().cloned() else { self.log_line("from <register> or from [address][,size]".into()); return };
+                let size = args.get(1).and_then(|s| s.parse::<u64>().ok()).unwrap_or(8);
+                match e.strip_prefix('[').and_then(|x| x.strip_suffix(']')) {
+                    Some(a) => { if let Some(a) = addr(self, a) { self.origin_of("", &format!("0x{a:X}"), size); } }
+                    None => self.origin_of(&e, "", 8),
+                }
+            }
             "detach" => { if self.dbg.attached { self.dbg_detach(); } }
             "bp" | "bpx" | "setbpx" => {
                 if !need_dbg(self) { return; }
@@ -996,6 +1088,15 @@ pub fn keys(ctx: &Context, l: &mut Live) {
     let stopped = l.dbg.attached && l.dbg.state == "stopped";
     if l.dbg.attached {
         if k(Key::F2, Modifiers::CTRL | Modifiers::ALT) { l.dbg_detach(); return; }
+        let ctrl_shift = Modifiers::CTRL | Modifiers::SHIFT;   // before the plain keys: those match with Shift held too
+        if k(Key::F9, ctrl_shift) && stopped { l.rec_back("out"); }
+        if k(Key::F8, ctrl_shift) && stopped { l.rec_back_line(); }
+        if k(Key::F7, ctrl_shift) && stopped { l.rec_start(false); }
+        if k(Key::F9, Modifiers::SHIFT) && stopped { l.rec_back("run"); }
+        if k(Key::F7, Modifiers::SHIFT) && stopped { l.rec_back("into"); }
+        if k(Key::F4, Modifiers::SHIFT) && stopped { l.rec_back("to"); }
+        if k(Key::F8, Modifiers::CTRL) && stopped { l.rec_back("over"); }
+        if k(Key::F7, Modifiers::CTRL) && stopped { l.rec_start(true); }
         if k(Key::F9, Modifiers::CTRL) && stopped { l.run_ctl("out"); }
         if k(Key::F9, alt) && stopped { l.run_to_user(); }
         if k(Key::F9, Modifiers::NONE) && stopped { l.run_ctl("run"); }
@@ -1068,7 +1169,7 @@ pub fn windows(ctx: &Context, l: &mut Live) {
         egui::Window::new("Keyboard shortcuts").open(&mut open).collapsible(false).show(ctx, |ui| {
             egui::Grid::new("keys").striped(true).show(ui, |ui| {
                 for (k, d) in [("F9 / F12", "Run / Pause"), ("F7 / F8", "Step into / over"), ("Ctrl+F9", "Execute till return"), ("Alt+F9", "Run to user code"), ("F4", "Run until selection"),
-                    ("Shift+F8", "Step the C line"), ("F2 / Shift+F2", "Toggle breakpoint / conditional"), ("Ctrl+G", "Go to an expression"), ("Space", "Assemble"), (": / ;", "Label / comment"),
+                    ("Shift+F8", "Step the C line"), ("Shift+F7 / Ctrl+F8", "Step back / back over a call"), ("Ctrl+Shift+F8", "Step back a C line"), ("Shift+F9 / Shift+F4", "Run back to a breakpoint / to the selection"), ("Ctrl+Shift+F9", "Back to the call of this function"), ("Ctrl+F7 / Ctrl+Shift+F7", "Record until the function returns / until a breakpoint"), ("F2 / Shift+F2", "Toggle breakpoint / conditional"), ("Ctrl+G", "Go to an expression"), ("Space", "Assemble"), (": / ;", "Label / comment"),
                     ("Ctrl+D", "Bookmark"), ("Ctrl+R", "Find references"), ("Enter", "Follow a jump / call"), ("*", "Back to RIP"), ("Ctrl+Shift+8", "Set new origin (RIP) here"),
                     ("Ctrl+Enter", "Command line"), ("Alt+C/L/N/B/M/K/E/R/T", "CPU / Log / Bookmarks / Breakpoints / Memory map / Call stack / Symbols / References / Threads"),
                     ("Alt+P", "Profile"), ("Ctrl+P / Alt+S", "Patches / Scanner"), ("F3 / Alt+A", "Open / Attach"), ("Ctrl+F2 / Ctrl+Alt+F2", "Restart / Detach")] {

@@ -187,7 +187,13 @@ struct Interp {
         if (undefv[w]) sawUndef = true;
         return Fit(web[w], size);
     }
-    void writeVar(int v, V x, bool fromUndef = false) { int w = webOf(v); web[w] = x; def[w] = 1; undefv[w] = fromUndef; }
+    void writeVar(int v, V x, bool fromUndef = false) { int w = webOf(v); web[w] = x; def[w] = 1; undefv[w] = fromUndef; noteVar(w, x, fromUndef); }
+    void noteVar(int w, V x, bool undef) {   // SemVars: what each printed variable is given, in order
+        if (!o.vars || parent) return;
+        auto it = o.vars->varOf.find(w); if (it == o.vars->varOf.end()) return;
+        if (undef) o.vars->undef.insert(it->second);
+        o.vars->given[it->second].push_back({ x.lo, x.hi });
+    }
 
     static int64_t S(uint64_t x, uint8_t size) { return SignExt(x, size); }
     V cmpInt(Op op, V a, V b, uint8_t sz) {
@@ -634,7 +640,7 @@ void Interp::run() {
         else if (l.kind == LocKind::Xmm && l.idx >= 0 && l.idx < 16) x = Vk(W.xmm[l.idx][0], W.xmm[l.idx][1]);
         else if (l.kind == LocKind::Stack) x = load(W.rsp0() + (uint64_t)l.idx, l.size ? l.size : 8);
         else continue;
-        int w = webOf((int)v); web[w] = x; def[w] = 1;
+        int w = webOf((int)v); web[w] = x; def[w] = 1; noteVar(w, x, false);
     }
     int b = fn.entry;
     uint64_t steps = 0;
@@ -786,7 +792,7 @@ void Interp::runAst(const Node& root) {
         else if (l.kind == LocKind::Xmm && l.idx >= 0 && l.idx < 16) x = Vk(W.xmm[l.idx][0], W.xmm[l.idx][1]);
         else if (l.kind == LocKind::Stack) x = load(W.rsp0() + (uint64_t)l.idx, l.size ? l.size : 8);
         else continue;
-        int w = webOf((int)v); web[w] = x; def[w] = 1;
+        int w = webOf((int)v); web[w] = x; def[w] = 1; noteVar(w, x, false);
     }
     AstExec X{ *this };
     for (int hops = 0; hops < 100000; ++hops) {

@@ -203,18 +203,20 @@ int PropagateTypes(const std::string& pePath, const NameFn& fnName, const std::s
     return (int)T.size();
 }
 
-int SemCheck(const std::string& pePath, uint32_t rva, int seeds, bool verbose, std::string& report) {
+int SemCheck(const std::string& pePath, uint32_t rva, int seeds, bool verbose, std::string& report, bool vars) {
     std::string err;
     dc::Decompiler* d = Get(pePath, err);
     if (!d) { report = "load failed: " + err; return -1; }
-    dc::SemOptions o; o.seeds = seeds > 0 ? seeds : 8; o.verbose = verbose;
+    dc::SemOptions o; o.seeds = seeds > 0 ? seeds : 8; o.verbose = verbose; o.checkVars = vars;
     dc::SemResult r;
     char b[200];
     if (!dc::SemCheck(*d, rva, o, r, err)) { snprintf(b, sizeof b, "0x%X: error: ", rva); report = b + err; return -1; }
     snprintf(b, sizeof b, "0x%X: %s  (%d/%d seeds compared, %d mismatched)", rva, r.verdict.c_str(), r.compared, r.runs, r.mismatched);
     report = b;
     if (!r.why.empty()) report += "  [" + r.why + "]";
+    if (vars) report += "\n  variables: " + std::to_string(r.varNames) + " with " + std::to_string(r.varPlaces) + " place(s); read " + std::to_string(r.varReads) + " time(s), " + std::to_string(r.varWrong) + " wrong";
     for (auto& x : r.details) report += "\n  " + x;
+    if (vars && r.varWrong) return 1;
     return r.verdict == "ok" ? 0 : r.verdict == "MISMATCH" ? 1 : 2;
 }
 

@@ -2,6 +2,7 @@
 // import/Verb3.h -- `import <module> ...`: parse the arguments, get the document, check the build, apply.
 
 #include "IdbNative.h"
+#include "il2cpp/Il2cpp.h"
 
 namespace rmpdb { bool ParsePdbToDoc(const std::string& path, rmimport::Doc& d, std::string& err); }
 
@@ -32,7 +33,7 @@ inline int Run(int argc, char** argv) {
         else if (a == "--idalib") forceIdalib = true;      // force the idalib (Python) path
         else pos.push_back(a); }
     if (from.empty()) return Usage();
-    if (from != "ida" && from != "ghidra" && from != "file" && from != "pdb") { std::cerr << "[ERROR] import: unknown --from '" << from << "' (ida|ghidra|file|pdb)\n"; return Usage(); }
+    if (from != "ida" && from != "ghidra" && from != "file" && from != "pdb" && from != "il2cpp") { std::cerr << "[ERROR] import: unknown --from '" << from << "' (ida|ghidra|file|pdb|il2cpp)\n"; return Usage(); }
     {   std::string w; for (char ch : only + ",") { if (ch == ',') { if (!w.empty()) o.only.insert(w); w.clear(); } else if (ch != ' ') w += ch; }
         static const std::set<std::string> ok = { "names", "types", "protos", "locals", "comments", "funcs", "bookmarks" };
         for (auto& w2 : o.only) if (!ok.count(w2)) { std::cerr << "[ERROR] import --only: '" << w2 << "' is not one of names,types,protos,locals,comments,funcs,bookmarks\n"; return 1; } }
@@ -77,6 +78,11 @@ inline int Run(int argc, char** argv) {
         std::string perr;
         if (rmpdb::ParsePdbToDoc(pdbPath, d, perr)) { gotDoc = true; srcDesc = "PDB " + pdbPath + " (native reader)"; }
         else { std::cerr << "[ERROR] native PDB reader: " << perr << "\n"; return 3; }
+    }
+    // Unity IL2CPP: the program and its global-metadata.dat (found next to it when not given).
+    if (from == "il2cpp") {
+        il2cpp::Program g; std::string ge; if (!g.load(path, src.empty() ? "" : src[0], ge)) { std::cerr << "[ERROR] il2cpp: " << ge << "\n"; return 3; }
+        il2cpp::ToDoc(g, d); gotDoc = true; srcDesc = "Unity metadata " + g.metadataPath;
     }
     if (!gotDoc) {
         if (from == "file") {

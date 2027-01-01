@@ -14,7 +14,9 @@
 #include <sstream>
 namespace livedbg {
 
-static bool RegOf(const user_regs_struct& r, const std::string& n, uint64_t& v) {
+static const char* const kPast = "a recorded moment is shown: go back to now first";
+
+bool RegOf(const user_regs_struct& r, const std::string& n, uint64_t& v) {
     struct G { const char* n64; const char* n32; const char* n16; const char* n8; unsigned long long user_regs_struct::* f; };
     static const G gs[] = {
         {"rax","eax","ax","al",&user_regs_struct::rax}, {"rbx","ebx","bx","bl",&user_regs_struct::rbx}, {"rcx","ecx","cx","cl",&user_regs_struct::rcx},
@@ -75,11 +77,12 @@ void Debugger::loop() {
         std::deque<std::function<void()>> work;
         {
             std::unique_lock<std::mutex> g(qMu_);
-            qCv_.wait_for(g, std::chrono::milliseconds(state_ == State::Running ? kPollMs : 20), [this] { return !q_.empty() || quit_; });
+            qCv_.wait_for(g, std::chrono::milliseconds(state_ == State::Recording ? 0 : state_ == State::Running ? kPollMs : 20), [this] { return !q_.empty() || quit_; });
             work.swap(q_);
         }
         for (auto& w : work) w();
         if (state_ == State::Running) pump();
+        if (state_ == State::Recording) recordSome();
     }
 }
 
@@ -103,37 +106,40 @@ bool Debugger::swBpIn(uint64_t addr, size_t n) {
     return tempInserted_ && tempAddr_ >= addr && tempAddr_ < addr + n;
 }
 
-void Debugger::overlay(uint64_t addr, uint8_t* buf, size_t n) {
+size_t Debugger::overlay(uint64_t addr, uint8_t* buf, size_t n) {
     std::lock_guard<std::mutex> g(bpMu_);
     for (auto& [id, b] : bps_) if (b.inserted && b.kind == Kind::Sw && b.addr >= addr && b.addr < addr + n) buf[b.addr - addr] = b.orig;
     if (tempInserted_ && tempAddr_ >= addr && tempAddr_ < addr + n) buf[tempAddr_ - addr] = tempOrig_;
+    return viewPos_ >= 0 ? rec_.memory((uint64_t)(int64_t)viewPos_, addr, buf, n) : 0;
 }
 
 std::string Debugger::status() {
     return post([this] {
-        static const char* st[] = { "detached", "running", "stopped", "exited" };
+        static const char* st[] = { "detached", "running", "stopped", "exited", "running" };
         std::ostringstream o;
         o << "\"ok\":true,\"state\":\"" << st[(int)state_] << "\",\"pid\":" << pid_ << ",\"tid\":" << cur_ << ",\"reason\":\"" << Esc(reason_) << "\"";
         uint64_t rip = 0;
-        if (state_ == State::Stopped && th_.count(cur_)) { user_regs_struct r{}; if (getRegs(cur_, r)) rip = r.rip; }
+        if (state_ == State::Stopped && th_.count(cur_)) { user_regs_struct r{}; if (viewRegs(cur_, r)) rip = r.rip; }
         o << ",\"rip\":\"" << Hex(rip) << "\",\"threads\":[";
         bool first = true;
         for (auto& [t, x] : th_) {
             uint64_t trip = 0;
-            if (x.stopped) { user_regs_struct r{}; if (getRegs(t, r)) trip = r.rip; }
+            if (x.stopped) { user_regs_struct r{}; if (viewRegs(t, r)) trip = r.rip; }
             o << (first ? "" : ",") << "{\"tid\":" << t << ",\"name\":\"" << Esc(threadName(t)) << "\",\"stopped\":" << (x.stopped ? "true" : "false") << ",\"rip\":\"" << Hex(trip)
               << "\",\"suspended\":" << (suspended_.count(t) ? "true" : "false") << "}";
             first = false;
         }
         { std::lock_guard<std::mutex> g(logMu_); o << "],\"log_next\":" << (logBase_ + log_.size()); }
         if (exc_.valid && state_ == State::Stopped) o << ",\"exception\":" << excJson();
+        o << ",\"rec\":" << recJson();
         return o.str();
     });
 }
 
 void Debugger::stopHere(int tid, const std::string& reason) {
     stopAll(tid); rewindQueued();
-    state_ = State::Stopped; cur_ = tid; reason_ = reason;
+    state_ = State::Stopped; cur_ = tid; reason_ = reason; recOn_ = false;
+    if (tid == rec_.tid()) catchUp(tid);
     user_regs_struct r{}; getRegs(tid, r);
     pushLog("stopped: " + reason + " at " + Hex(r.rip) + " (thread " + std::to_string(tid) + ")");
 }
@@ -159,14 +165,38 @@ uint64_t Debugger::prevInsn(uint64_t rip, std::string& text) {
     return best;
 }
 
+// Expressions on a stopped thread: its registers, memory as the program sees it.
+liveexpr::Env Debugger::envOf(const user_regs_struct& r) {
+    liveexpr::Env env;
+    env.reg = [r](const std::string& n, uint64_t& v) { return RegOf(r, n, v); };
+    env.mem = [this](uint64_t a, int sz, uint64_t& v) { v = 0; uint8_t buf[8]; if (rd_(a, buf, (size_t)sz) != (size_t)sz) return false; overlay(a, buf, (size_t)sz); memcpy(&v, buf, (size_t)sz); return true; };
+    env.name = names_;
+    return env;
+}
+
+bool Debugger::condition(Bp& b, const liveexpr::Env& env) {
+    if (b.cond.empty()) return true;
+    uint64_t v = 0; std::string err;
+    if (liveexpr::Eval(b.cond, env, v, err)) return v != 0;
+    b.note = "condition: " + err; pushLog("breakpoint " + std::to_string(b.id) + ": condition error (" + err + "), breaking");
+    return true;
+}
+
 void Debugger::onTrap(int tid) {
     user_regs_struct r{}; getRegs(tid, r);
     uint64_t dr6 = takeDr6(tid);
     // the internal "run to here" breakpoint
     if (tempInserted_ && r.rip - 1 == tempAddr_) {
         r.rip -= 1; setRegs(tid, r);
-        if (tempTid_ == 0 || tempTid_ == tid) {
+        // step over: the same thread in a deeper round of the same function is not there yet
+        if (tempTid_ == 0 || (tempTid_ == tid && r.rsp >= tempSp_)) {
             { std::lock_guard<std::mutex> g(bpMu_); wr_(tempAddr_, &tempOrig_, 1); oldSw_.insert(tempAddr_); tempInserted_ = false; }
+            if (tid == rec_.tid() && tempTid_ == tid) ran_ = tempRan_;
+            if (recOn_ && tempTid_ == tid) {   // a call run over while recording returned: go on recording
+                stopAll(tid); rewindQueued(); catchUp(tid);
+                if (th_.count(tid)) { state_ = State::Recording; cur_ = tid; }
+                return;
+            }
             if (outTid_ && outTid_ == tid) {   // a call inside a step-out returned: go on stepping out
                 stopAll(tid); state_ = State::Stopped; cur_ = tid;
                 std::string res = outLoop(tid);
@@ -197,16 +227,8 @@ void Debugger::onTrap(int tid) {
     if (b.role >= 4) { onLoader(tid, b.role); return; }
     if (b.role) { onException(tid, b.role); return; }
     // the condition, with this thread's registers
-    liveexpr::Env env;
-    env.reg = [&](const std::string& n, uint64_t& v) { return RegOf(r, n, v); };
-    env.mem = [&](uint64_t a, int sz, uint64_t& v) { v = 0; uint8_t buf[8]; if (rd_(a, buf, (size_t)sz) != (size_t)sz) return false; overlay(a, buf, (size_t)sz); memcpy(&v, buf, (size_t)sz); return true; };
-    env.name = names_;
-    bool pass = true;
-    if (!b.cond.empty()) {
-        uint64_t v = 0; std::string err;
-        if (!liveexpr::Eval(b.cond, env, v, err)) { b.note = "condition: " + err; pass = true; pushLog("breakpoint " + std::to_string(b.id) + ": condition error (" + err + "), breaking"); }
-        else pass = v != 0;
-    }
+    const liveexpr::Env env = envOf(r);
+    const bool pass = condition(b, env);
     auto passOn = [&] {
 #ifdef _WIN32
         const bool step = b.kind == Kind::Sw || b.kind == Kind::HwExec;   // Wine drops the resume flag from a context: the hit would repeat for ever
@@ -363,7 +385,10 @@ std::string Debugger::updateBp(int id, Bp nb) {
         if (nb.kind != b.kind || nb.addr != b.addr || nb.size != b.size) {   // moved: disarm, re-arm (one step, never half-updated)
             Bp keep = b; std::string r = removeBp(id); (void)r;
             nb.hits = 0; nb.id = 0; std::string a = addBp(nb);
-            if (a.find("\"ok\":true") == std::string::npos) { bps_[id] = keep; return a; }
+            if (a.find("\"ok\":true") == std::string::npos) {   // the old one goes back, armed again if it was
+                keep.inserted = false; keep.slot = -1; bps_[id] = keep;
+                if (keep.enabled) enableBp(id, true);
+            }
             return a;
         }
         b.cond = nb.cond; b.log = nb.log; b.action = nb.action; b.oneshot = nb.oneshot; b.addrExpr = nb.addrExpr;
@@ -423,7 +448,7 @@ bool Debugger::rawRegs(int tid, uint64_t regs[16], uint64_t& rip, uint64_t& gsBa
     std::string r = post([&]() -> std::string {
         int t = tid ? tid : cur_;
         if (!th_.count(t) || !th_[t].stopped) { err = "the thread is running: pause the program (F12) to see its call stack"; return "x"; }
-        user_regs_struct u{}; if (!getRegs(t, u)) { err = "cannot read the registers"; return "x"; }
+        user_regs_struct u{}; if (!viewRegs(t, u)) { err = "cannot read the registers"; return "x"; }
         uint64_t v[16] = { u.rax, u.rcx, u.rdx, u.rbx, u.rsp, u.rbp, u.rsi, u.rdi, u.r8, u.r9, u.r10, u.r11, u.r12, u.r13, u.r14, u.r15 };
         memcpy(regs, v, sizeof v); rip = u.rip; gsBase = u.gs_base; usedTid = t;
         return "ok";
@@ -444,10 +469,13 @@ std::string Debugger::select(int tid) {
 // ---- run control -------------------------------------------------------------------------------------------------
 std::string Debugger::pause() {
     return post([this] {
+        if (state_ == State::Recording) { recordDone("recording stopped"); return std::string("\"ok\":true"); }
         if (state_ != State::Running) return Fail(state_ == State::Stopped ? "already stopped" : "not running");
         stopAll(0); rewindQueued();
         state_ = State::Stopped; reason_ = "paused";
-        cur_ = th_.count(mainTid_) ? mainTid_ : (th_.empty() ? 0 : th_.begin()->first);
+        if (!rec_.empty()) catchUp(rec_.tid());
+        cur_ = recOn_ && th_.count(rec_.tid()) ? rec_.tid() : th_.count(mainTid_) ? mainTid_ : (th_.empty() ? 0 : th_.begin()->first);
+        recOn_ = false;
         pushLog("paused (all threads stopped)");
         return std::string("\"ok\":true");
     });
@@ -456,6 +484,8 @@ std::string Debugger::pause() {
 std::string Debugger::cont() {
     return post([this] {
         if (state_ != State::Stopped) return Fail("not stopped");
+        if (inPast()) return forward("run", 0);
+        if (rec_.empty()) catchUp(cur_);
         outTid_ = 0; reason_.clear();
         resumeAll();
         return std::string("\"ok\":true");
@@ -487,17 +517,20 @@ std::string Debugger::step(const std::string& kind, int tid) {
         if (state_ != State::Stopped) return Fail("stop the program first (pause or a breakpoint)");
         int t = tid ? tid : cur_;
         if (!th_.count(t)) return Fail("no thread " + std::to_string(t));
+        if (inPast()) return t == rec_.tid() ? forward(kind, 0) : Fail(kPast);
+        catchUp(t);
         user_regs_struct r{}; getRegs(t, r);
         std::string mnem; int size = 0; bool isCall = false, isRet = false;
         if (!decode(r.rip, mnem, size, isCall, isRet)) return Fail("cannot decode the instruction at " + Hex(r.rip));
         if (kind == "over" && isCall) {
-            if (!placeTemp(r.rip + (uint64_t)size, t)) return Fail("cannot place the step-over breakpoint");
+            if (!placeTemp(r.rip + (uint64_t)size, t, r.rsp)) return Fail("cannot place the step-over breakpoint");
+            tempRan_ = Ran::Call;
             outTid_ = 0; resumeAll();
             return std::string("\"ok\":true,\"running\":true");
         }
         if (kind == "out") return outLoop(t);
         std::string why;
-        if (!stepOne(t, why)) return Fail(why);
+        if (!recStep(t, why)) return Fail(why);
         cur_ = t; reason_ = why.empty() ? "step" : "step: " + why;
         return std::string("\"ok\":true");
     });
@@ -506,11 +539,12 @@ std::string Debugger::step(const std::string& kind, int tid) {
 std::string Debugger::runTo(uint64_t addr) {
     return post([this, addr] {
         if (state_ != State::Stopped) return Fail("stop the program first");
+        if (inPast()) return forward("to", addr);
         {
             std::lock_guard<std::mutex> g(bpMu_);
             if (rd_(addr, &tempOrig_, 1) != 1) return Fail("cannot read " + Hex(addr));
             uint8_t cc = 0xCC; if (!wr_(addr, &cc, 1)) return Fail("cannot write " + Hex(addr));
-            tempAddr_ = addr; tempTid_ = 0; tempInserted_ = true;
+            tempAddr_ = addr; tempTid_ = 0; tempSp_ = 0; tempInserted_ = true;
         }
         outTid_ = 0; reason_.clear();
         resumeAll();
@@ -518,29 +552,30 @@ std::string Debugger::runTo(uint64_t addr) {
     });
 }
 
-bool Debugger::placeTemp(uint64_t at, int forTid) {
+bool Debugger::placeTemp(uint64_t at, int forTid, uint64_t sp) {
     std::lock_guard<std::mutex> g(bpMu_);
     if (rd_(at, &tempOrig_, 1) != 1) return false;
     uint8_t cc = 0xCC; if (!wr_(at, &cc, 1)) return false;
-    tempAddr_ = at; tempTid_ = forTid; tempInserted_ = true; return true;
+    tempAddr_ = at; tempTid_ = forTid; tempSp_ = sp; tempInserted_ = true; tempRan_ = Ran::Free; return true;
 }
 
 // Execute till return (x64dbg): step instructions on thread t (everyone else stopped) until a ret has run. A call is
 // run freely to its return address (an internal breakpoint), then the loop goes on from there (onTrap calls back in).
 // Bounded, so a loop in the function never hangs the debugger.
 std::string Debugger::outLoop(int t) {
+    catchUp(t);
     user_regs_struct r{};
     std::string mnem; int size = 0; bool isCall = false, isRet = false;
     for (int n = 0; n < 200000; ++n) {
         getRegs(t, r);
         if (!decode(r.rip, mnem, size, isCall, isRet)) break;
         if (isCall) {
-            if (!placeTemp(r.rip + (uint64_t)size, t)) break;
-            outTid_ = t; resumeAll();
+            if (!placeTemp(r.rip + (uint64_t)size, t, r.rsp)) break;
+            tempRan_ = Ran::Call; outTid_ = t; resumeAll();
             return std::string("\"ok\":true,\"running\":true");
         }
         std::string why;
-        if (!stepOne(t, why)) { outTid_ = 0; return Fail(why); }
+        if (!recStep(t, why)) { outTid_ = 0; return Fail(why); }
         if (isRet) {
             outTid_ = 0; cur_ = t; reason_ = "step out";
             getRegs(t, r);
@@ -557,7 +592,7 @@ std::string Debugger::regs(int tid) {
     return post([this, tid] {
         int t = tid ? tid : cur_;
         if (!th_.count(t) || !th_[t].stopped) return Fail("thread " + std::to_string(t) + " is not stopped");
-        user_regs_struct r{}; if (!getRegs(t, r)) return Fail("cannot read the registers");
+        user_regs_struct r{}; if (!viewRegs(t, r)) return Fail("cannot read the registers");
         std::ostringstream o; o << "\"ok\":true,\"tid\":" << t << ",\"regs\":{";
         const char* names[] = { "rax","rbx","rcx","rdx","rsi","rdi","rbp","rsp","r8","r9","r10","r11","r12","r13","r14","r15","rip","rflags","gs_base","fs_base" };
         bool first = true;
@@ -567,7 +602,7 @@ std::string Debugger::regs(int tid) {
         for (auto n : fl) { uint64_t v = 0; RegOf(r, n, v); o << (first ? "" : ",") << "\"" << n << "\":" << v; first = false; }
         o << "},\"xmm\":[";
         user_fpregs_struct fp{};
-        if (getFpRegs(t, fp)) for (int i = 0; i < 16; ++i) {
+        if (viewFp(t, fp)) for (int i = 0; i < 16; ++i) {
             char b[40]; snprintf(b, sizeof b, "%08X%08X%08X%08X", fp.xmm_space[i * 4 + 3], fp.xmm_space[i * 4 + 2], fp.xmm_space[i * 4 + 1], fp.xmm_space[i * 4]);
             o << (i ? "," : "") << "\"" << b << "\"";
         }
@@ -579,11 +614,9 @@ std::string Debugger::setReg(int tid, const std::string& name, const std::string
     return post([this, tid, name, expr] {
         int t = tid ? tid : cur_;
         if (state_ != State::Stopped || !th_.count(t)) return Fail("stop the program first");
+        if (inPast()) return Fail(kPast);
         user_regs_struct r{}; getRegs(t, r);
-        liveexpr::Env env;
-        env.reg = [&](const std::string& n, uint64_t& v) { return RegOf(r, n, v); };
-        env.mem = [&](uint64_t a, int sz, uint64_t& v) { v = 0; return rd_(a, &v, (size_t)sz) == (size_t)sz; };
-        env.name = names_;
+        const liveexpr::Env env = envOf(r);
         uint64_t v = 0; std::string err;
         if (!liveexpr::Eval(expr, env, v, err)) return Fail(err);
         std::string low = name; for (char& c : low) c = (char)tolower((unsigned char)c);
@@ -596,11 +629,9 @@ std::string Debugger::setReg(int tid, const std::string& name, const std::string
 std::string Debugger::eval(int tid, const std::string& expr) {
     return post([this, tid, expr] {
         int t = tid ? tid : cur_;
-        user_regs_struct r{}; bool haveRegs = th_.count(t) && th_[t].stopped && getRegs(t, r);
-        liveexpr::Env env;
-        env.reg = [&](const std::string& n, uint64_t& v) { return haveRegs && RegOf(r, n, v); };
-        env.mem = [&](uint64_t a, int sz, uint64_t& v) { v = 0; uint8_t b[8]; if (rd_(a, b, (size_t)sz) != (size_t)sz) return false; overlay(a, b, (size_t)sz); memcpy(&v, b, (size_t)sz); return true; };
-        env.name = names_;
+        user_regs_struct r{}; bool haveRegs = th_.count(t) && th_[t].stopped && viewRegs(t, r);
+        liveexpr::Env env = envOf(r);
+        if (!haveRegs) env.reg = [](const std::string&, uint64_t&) { return false; };
         uint64_t v = 0; std::string err;
         if (!liveexpr::Eval(expr, env, v, err)) return Fail(err);
         return "\"ok\":true,\"value\":\"" + Hex(v) + "\",\"signed\":" + std::to_string((long long)v);

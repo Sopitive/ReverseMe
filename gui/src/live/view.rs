@@ -20,6 +20,7 @@ pub fn draw(ctx: &Context, l: &mut Live) {
     egui::TopBottomPanel::top("live-top").show(ctx, |ui| {
         super::x64::menus(ui, l);
         super::x64::toolbar(ui, l);
+        super::rec::bar(ui, l);
         super::exceptions::exception_bar(ui, l);
         if !l.error.is_empty() {
             ui.horizontal(|ui| {
@@ -40,6 +41,7 @@ pub fn draw(ctx: &Context, l: &mut Live) {
         }
         super::cpu::Tab::Cpu => { egui::CentralPanel::default().show(ctx, |ui| super::cpu::cpu_tab(ui, l)); }
         super::cpu::Tab::Breakpoints => { egui::CentralPanel::default().show(ctx, |ui| super::cpu::bps_tab(ui, l)); }
+        super::cpu::Tab::Trace => { egui::CentralPanel::default().show(ctx, |ui| super::rec::trace_tab(ui, l)); }
         super::cpu::Tab::Log => { egui::CentralPanel::default().show(ctx, |ui| super::cpu::log_tab(ui, l)); }
         super::cpu::Tab::Patches => { egui::CentralPanel::default().show(ctx, |ui| super::cpu::patches_tab(ui, l)); }
         super::cpu::Tab::Notes => { egui::CentralPanel::default().show(ctx, |ui| super::notes::notes_tab(ui, l)); }
@@ -53,6 +55,7 @@ pub fn draw(ctx: &Context, l: &mut Live) {
     }
     super::cpu::windows(ctx, l);
     super::x64::windows(ctx, l);
+    super::rec::windows(ctx, l);
     procs_window(ctx, l);
     launch_window(ctx, l);
     add_window(ctx, l);
@@ -418,7 +421,7 @@ fn mem_window(ctx: &Context, l: &mut Live) {
         if !l.mem.error.is_empty() { ui.colored_label(p.bad, &l.mem.error); }
         ui.label(RichText::new("Bytes that changed in the last second are red. Click a byte to type a new value (hex), Enter writes it.").color(p.muted).size(11.5));
         let font = egui::FontId::monospace(13.0);
-        egui::ScrollArea::vertical().show(ui, |ui| {
+        let shown = egui::ScrollArea::vertical().show(ui, |ui| {
             for row in 0..(l.mem.bytes.len() / 16) {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
@@ -441,6 +444,11 @@ fn mem_window(ctx: &Context, l: &mut Live) {
                 });
             }
         });
+        // the wheel at the top or the bottom goes on through memory
+        let wheel = if ui.rect_contains_pointer(shown.inner_rect) { ui.input(|i| i.raw_scroll_delta.y) } else { 0.0 };
+        let top = shown.state.offset.y;
+        if wheel > 0.0 && top <= 0.5 { l.mem.addr = l.mem.addr.saturating_sub(0x40); l.mem.prev.clear(); l.mem.edit = None; l.read_mem(); }
+        else if wheel < 0.0 && top + shown.inner_rect.height() >= shown.content_size.y - 0.5 { l.mem.addr += 0x40; l.mem.prev.clear(); l.mem.edit = None; l.read_mem(); }
     });
     if let Some((i, t)) = write { l.mem.edit = None; l.write_mem_byte(i, &t); }
     if ctx.input(|i| i.key_pressed(egui::Key::Escape)) { l.mem.edit = None; }

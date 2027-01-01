@@ -45,7 +45,7 @@ table keep the list (`.rmlt`, JSON); loading a table with active entries freezes
 
 ## Memory view
 
-Hex and text, 512 bytes from the address you go to, refreshed live; bytes that changed in the last second are red.
+Hex and text, 512 bytes from the address you go to, refreshed live; the wheel goes on through memory at either end; bytes that changed in the last second are red.
 Click a byte, type a hex value, Enter writes it.
 
 ## The debugger (x64dbg's CPU view)
@@ -56,7 +56,8 @@ Click a byte, type a hex value, Enter writes it.
 * **Run control** (x64dbg keys): Run F9, Pause F12, Step into F7, Step over F8 (a call runs to its return), Step out
   Ctrl+F9 (runs until the function returns), Run to cursor F4. A breakpoint that breaks stops **every** thread; the CPU
   view then shows where.
-* **CPU tab**: the disassembly (module+offset addresses, call / jump targets named, the current instruction marked, red
+* **CPU tab**: opens at the program's entry point as soon as a process is opened, with or without the debugger, and
+  scrolls through all of the code (and the dump through all of memory) in both directions. The disassembly (module+offset addresses, call / jump targets named, the current instruction marked, red
   dots for breakpoints; click a dot to remove it, double-click a call / jump to follow it, right-click: breakpoint, run
   to here, set RIP here), the registers (changed ones red; double-click to set one to an expression; double-click a
   flag to flip it; XMM below), the stack (each value named when it points into a module or at a string) and a dump.
@@ -97,6 +98,54 @@ How it is known: the decompiler records, for every node of its expression trees,
 and for each printed line where each instruction's part of it is (the line map's spans; `func --linemap` prints them
 as `"sp":[[first column, end column, instruction], ...]`). Where a piece cannot be placed (an expression the decompiler
 folded away, a line made by its structuring), the whole line is marked instead.
+
+## Variables with their values
+
+Under the registers, **Variables** lists the decompiled function's parameters and local variables with their values at
+the moment shown: numbers in decimal and hex, floats as floats, pointers with what they point to. What the last step
+changed is red. Hovering a variable in the C view shows its value too. It works in recorded moments the same way.
+
+There is no debug information behind this. The decompiler works out, for every instruction, which register or stack slot
+holds which variable. Compiled code keeps a value only while it is still needed, so a variable can have no value at some
+instructions: it is not set yet, or its register was reused. It is then left out and counted at the end of the list,
+rather than shown with whatever the register holds now. An object whose address the function passes on (an array, a struct
+on the stack) is always in memory and always shown; before the program first writes it, that is old stack contents.
+
+## Stepping backwards, and where a value came from
+
+While the debugger is attached, every step you make is recorded, with nothing to set up: the registers before it and
+the memory it read and wrote. **Shift+F7** steps back, **Ctrl+F8** steps back over a call, **Ctrl+Shift+F8** steps back
+a C line, **Shift+F9** runs back to a breakpoint (its condition is tested with the values of that moment; a breakpoint
+*on write* stops just after the write), **Shift+F4** goes back to the selected instruction, **Ctrl+Shift+F9** to the
+call of this function. The slider in the bar under the toolbar goes to any moment.
+
+A recorded moment is shown in the same panes: registers, stack, dump, call stack, watches and the C view are what they
+were then. The program itself stays where it stopped, so nothing can be changed from there; the forward steps and F9
+move inside the recording, up to now. **Back to now** returns at once.
+
+**Record** (Ctrl+F7: until this function returns; Ctrl+Shift+F7: until a breakpoint or Pause) goes on by itself.
+Breakpoints break, log and count while it does. Code of the module you are in is recorded instruction by instruction;
+calls into other modules run at full speed to their return. The newest 500 000 to 1 000 000 steps are kept, in memory.
+The **Trace** tab lists the steps with what each changed; click one to see that moment.
+
+**Where did this value come from?** (right-click a register, a stack slot or a row of the dump; `from rax` or
+`from [address],4` in the command line) follows the value back through every instruction that only handed it on, through
+registers and memory, to the one that computed it, with the C line of each. Click a row to go there. At the end it says
+whether the value was computed (its inputs are buttons that follow each further), written as a constant, there before
+the recording began, or changed by code that was not recorded.
+
+**What this function was called with.** The pane under the registers shows the parameters of the decompiled signature
+(`a1`, `a2`, ... or your names) with the values of this call, at the function's first instruction and anywhere in it
+as long as the steps from there were recorded. Otherwise it shows the argument registers as they are now, as before.
+
+What it cannot know: only the thread shown is recorded. A call into another module, a system call, other threads and
+everything between *Run* and the next stop can change memory unseen. When that is possible for
+the stack or the dump shown, the bar says so (`unsure` in the engine's `read` answer), and a value's way ends there with that reason instead of a guess. Of the vector
+registers the low 16 bytes are kept.
+
+Speed is that of single stepping, far below normal: about 170 000 instructions a second with the Linux build on a
+Windows program under Wine, about 6 000 with the Windows build under Wine (Windows itself was not measured). Record
+from a point near what you look for, not a whole program.
 
 ## Assembling and patches
 
@@ -254,12 +303,12 @@ against the test program from the source tree (`tests/live_target/rmtarget.c`): 
 with an unknown-value scan and five "increased" scans, adds it, freezes it, edits it, opens the memory view and
 saves / loads a table, then the debugger: what writes, a conditional breakpoint (a broken one refused first), the CPU
 view, the C view (its line and the piece of it, the piece moving on a step, a breakpoint from the gutter, step line),
-stepping, run to cursor, the expression bar, detach, then assembling a patch and undoing it, then scripts: an AOB
+stepping, run to cursor, a recording (where a result came from, going there, a C line back, the Trace tab), the expression bar, detach, then assembling a patch and undoing it, then scripts: an AOB
 injection from the CPU view, Check, OK, enabling it changes what the program computes, disabling restores it, a broken
 script's error by line, a table round trip that leaves scripts off; then a label / comment / bookmark (and
 `reverseme comments` reading it back), the memory map (sections, stacks, a protection change), modules, suspending
 a thread, the call stack paused inside Sleep, the three reference searches; then exceptions: an access violation
 stopping at its instruction, skip, a raised exception passed to the program's handler, the settings set to log, a
 crash stopping as unhandled with its call stack; then Launch under the debugger stopping at the entry point, a
-breakpoint set there hitting, and a relaunch where the saved breakpoint stops the program before it runs on. `reverseme live-server --self-test` checks the scanner alone
-(it scans its own memory); `tests/live_target/engine_test.py <reverseme>` checks the server's debugger directly.
+breakpoint set there hitting, and a relaunch where the saved breakpoint stops the program before it runs on. `reverseme live-server --self-test` checks the scanner
+(it scans its own memory) and the recording (random steps against a plain copy of every state); `tests/live_target/engine_test.py <reverseme>` checks the server's debugger directly.

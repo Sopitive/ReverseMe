@@ -172,6 +172,7 @@ std::string Debugger::setStartup(const std::string&, uint32_t, bool brk) {
 std::string Debugger::detach() {
     return post([this]() -> std::string {
         if (!pid_) return "\"ok\":true";
+        recordReset();
         if (state_ != State::Exited && win_) {
             stopAll(0);
             {
@@ -189,7 +190,7 @@ std::string Debugger::detach() {
             win_->attaching = true;
             for (auto& [t, h] : win_->h) win_->let(t);
             for (int n = 0; n < 500 && state_ != State::Exited; ++n) {
-                if (!WaitForDebugEvent(&win_->ev, 15)) break;
+                if (!WaitForDebugEvent(&win_->ev, 100)) break;   // (a busy machine takes its time over a report)
                 win_->open = true; win_->exc = false;
                 int t = (int)win_->ev.dwThreadId;
                 if (win_->ev.dwDebugEventCode != EXCEPTION_DEBUG_EVENT) { infoEvent(); win_->answer(DBG_CONTINUE); continue; }
@@ -438,7 +439,7 @@ void Debugger::rewindQueued() {
 void Debugger::requeue(int) {}
 
 void Debugger::resumeAll() {
-    exc_.valid = false;
+    exc_.valid = false; ran_ = Ran::Free;
     if (!pendingLoads_.empty()) flushLoads();
     std::vector<int> ids; for (int t : win_->standing) if (!suspended_.count(t)) ids.push_back(t);
     for (int t : ids) if (th_.count(t) && !win_->owns(t)) stepOverBpAt(t);
@@ -615,6 +616,7 @@ void Debugger::onLoader(int tid, int role) {
 std::string Debugger::skipException() {
     return post([this]() -> std::string {
         if (state_ != State::Stopped || !exc_.valid) return Fail("not stopped on an exception");
+        if (inPast()) return Fail("a recorded moment is shown: go back to now first");
         if (!exc_.hardware) return Fail("only a fault can be skipped (this one was raised by the program: continue to let it handle it)");
         int tid = exc_.tid; user_regs_struct u{};
         if (!getRegs(tid, u)) return Fail("cannot read the registers");

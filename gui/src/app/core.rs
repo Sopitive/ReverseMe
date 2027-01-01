@@ -344,7 +344,7 @@ pub struct XrefsDlg {
 
 /// Where an import reads from. IDA/Ghidra/PDB run the `import` verb; Map runs `names import-map`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum ImportSource { Ida, Ghidra, Pdb, Map }
+pub enum ImportSource { Ida, Ghidra, Pdb, Map, Unity }
 
 /// The File > Import symbols dialog: bring an existing database's / link map's / PDB's names, types,
 /// prototypes and comments into the open module (runs `import` / `names import-map`; see docs/IMPORT.md).

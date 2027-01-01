@@ -16,6 +16,15 @@ pub fn show(ui: &mut Ui, l: &Loaded, acts: &mut Vec<Action>) {
         ui.add_space(12.0);
         tiles(ui, l, acts);
         ui.add_space(10.0);
+        if let Some(m) = l.unity() {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("A Unity game: its C# classes, methods and texts can be named.").color(p.text));
+                if ui.button("Load C# names").on_hover_text("Reads the game's global-metadata.dat. Names you gave are kept").clicked() {
+                    acts.push(Action::RunImport(crate::app::core::ImportSource::Unity, m.to_string_lossy().into_owned(), String::new(), false, false));
+                }
+            });
+            ui.add_space(10.0);
+        }
         sdk_strip(ui, l, acts);
         ui.add_space(12.0);
         super::widgets::section(ui, "Explore");

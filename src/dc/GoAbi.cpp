@@ -6,6 +6,7 @@
 //               traceback prints it (FUNCDATA_ArgInfo).
 //   results     a call leaves nothing else in a register, so what a caller reads after it is a result; and the compiler does
 //               not write a register nobody reads, so what a function sets on its way out and leaves is one too.
+#include "dc/RetUse.h"
 #include "dc/GoAbi.h"
 #include "dc/Lift.h"
 #include "capstone/capstone.h"
@@ -411,6 +412,19 @@ Summary GoSummary(const GoSig& g) {
     return s;
 }
 
+// variables something really needs: a call's candidate arguments do not count
+std::vector<char> RealUses(const Function& fn) {
+    std::vector<char> live(fn.vars.size(), 0); std::vector<int> work; std::vector<const Stmt*> def(fn.vars.size(), nullptr);
+    auto use = [&](const EP& e) { if (e) ForEachVar(e, [&](int v) { if (!live[v]) { live[v] = 1; work.push_back(v); } }); };
+    auto& f = const_cast<Function&>(fn);
+    for (auto& B : f.b) { if (B.dead) continue;
+        for (auto& s : B.st) { for (int d : StmtDefs(s)) def[d] = &s;
+            if (s.k == SK::Call && s.call) use(s.call->target); else if (s.k == SK::Store || s.k == SK::Call || s.k == SK::Asm || (s.k == SK::Assign && HasSideEffects(s.val))) ForEachExpr(s, [&](EP& e) { use(e); }); }
+        ForEachExpr(B.t, [&](EP& e) { use(e); }); }
+    while (!work.empty()) { int v = work.back(); work.pop_back(); const Stmt* s = def[v]; if (!s) continue; if (s->k == SK::Phi) { for (int p : s->phi) use(VarE(p, 8)); } else if (s->k == SK::Assign) use(s->val); }
+    return live;
+}
+
 // ---- one function ----------------------------------------------------------------------------------------------------
 namespace {
 
@@ -438,20 +452,6 @@ void DropRuntimeChecks(Function& fn, GoModule& go) {
     }
     PruneUnreachable(fn);
     if (barrier) fn.notes.push_back("Go: the garbage collector's write barriers are left out");
-}
-
-struct Uses { std::vector<char> live; };
-// variables something really needs: a call's candidate arguments do not count
-Uses RealUses(const Function& fn) {
-    Uses u; u.live.assign(fn.vars.size(), 0); std::vector<int> work; std::vector<const Stmt*> def(fn.vars.size(), nullptr);
-    auto use = [&](const EP& e) { if (e) ForEachVar(e, [&](int v) { if (!u.live[v]) { u.live[v] = 1; work.push_back(v); } }); };
-    auto& f = const_cast<Function&>(fn);
-    for (auto& B : f.b) { if (B.dead) continue;
-        for (auto& s : B.st) { for (int d : StmtDefs(s)) def[d] = &s;
-            if (s.k == SK::Call && s.call) use(s.call->target); else if (s.k == SK::Store || s.k == SK::Call || s.k == SK::Asm || (s.k == SK::Assign && HasSideEffects(s.val))) ForEachExpr(s, [&](EP& e) { use(e); }); }
-        ForEachExpr(B.t, [&](EP& e) { use(e); }); }
-    while (!work.empty()) { int v = work.back(); work.pop_back(); const Stmt* s = def[v]; if (!s) continue; if (s->k == SK::Phi) { for (int p : s->phi) use(VarE(p, 8)); } else if (s->k == SK::Assign) use(s->val); }
-    return u;
 }
 
 // `mov byte ptr [rsp+10h], 5Bh` into a place nobody filled: the other bytes are nothing, not a value to keep.
@@ -483,16 +483,16 @@ void ResolveGoCalls(Function& fn, GoModule& go) {
     for (auto& B : fn.b) if (!B.dead) for (auto& s : B.st) if (s.k == SK::Call && s.call) { EP call = Mk(Op::Call, 8, resolved(s), s.call->targetRva); auto m = std::const_pointer_cast<Expr>(call); m->ip = s.ip; m->guessed = s.call->arityGuessed; s.val = call; s.uses.clear(); }
     std::vector<std::shared_ptr<CallInfo>> hold; std::vector<Stmt*> all;
     for (auto& B : fn.b) if (!B.dead) for (auto& s : B.st) if (s.k == SK::Call && s.call) { hold.push_back(s.call); all.push_back(&s); s.call = nullptr; }
-    Uses U = RealUses(fn); for (size_t i = 0; i < all.size(); ++i) all[i]->call = hold[i];
+    const std::vector<char> live = RealUses(fn); for (size_t i = 0; i < all.size(); ++i) all[i]->call = hold[i];
     // results: defs[0..8] the integer registers, [9..23] the floats
     for (auto& B : fn.b) { if (B.dead) continue;
         for (size_t i = 0; i < B.st.size(); ++i) {
             if (B.st[i].k != SK::Call || !B.st[i].call) continue;
             Stmt& s = B.st[i]; auto ci = s.call; const GoSig* g = ci->targetRva ? &go.sig(ci->targetRva) : nullptr; std::vector<GoLoc> rets;
-            if (g) rets = g->rets; else { int ni = 0, nf = 0; for (int q = 0; q < 24; ++q) if (U.live[s.defs[q]]) (q < 9 ? ni = q + 1 : nf = q - 8); for (int q = 0; q < ni; ++q) rets.push_back({ q, 8, 0 }); for (int q = 0; q < nf; ++q) rets.push_back({ 16 + q, 8, 0 }); }
+            if (g) rets = g->rets; else { int ni = 0, nf = 0; for (int q = 0; q < 24; ++q) if (live[s.defs[q]]) (q < 9 ? ni = q + 1 : nf = q - 8); for (int q = 0; q < ni; ++q) rets.push_back({ q, 8, 0 }); for (int q = 0; q < nf; ++q) rets.push_back({ 16 + q, 8, 0 }); }
             std::vector<Stmt> more; std::set<int> gone; const std::vector<int> defs = s.defs; int first = -1;
             for (size_t r = 0; r < rets.size(); ++r) {
-                int d = defs[rets[r].reg < 16 ? rets[r].reg : 9 + rets[r].reg - 16]; if (!U.live[d]) continue; gone.insert(d);
+                int d = defs[rets[r].reg < 16 ? rets[r].reg : 9 + rets[r].reg - 16]; if (!live[d]) continue; gone.insert(d);
                 if (r == 0) { first = d; continue; }
                 Stmt a; a.k = SK::Assign; a.dst = d; a.ip = s.ip; const uint8_t z = fn.vars[d].size; EP v = IntrinE("!__result", rets[r].reg >= 16 ? rets[r].size : 8, { Cst(r + 1, 4) }, rets[r].reg >= 16 ? Ty::Float : Ty::Unk); a.val = v->size < z ? Mk(Op::ZExt, z, { v }) : v; more.push_back(a);
             }
@@ -517,17 +517,28 @@ void NameEntryRegisters(Function& fn) {
     for (auto& B : fn.b) { if (B.dead) continue; for (auto& s : B.st) ForEachExpr(s, [&](EP& e) { e = Subst(e, rw); }); ForEachExpr(B.t, [&](EP& e) { e = Subst(e, rw); }); }
 }
 
+} // namespace
+
 // A string constant is a pointer into one long text without terminators, and a length next to it.
-void NameStrings(Function& fn, const Image& im) {
+void NameSizedStrings(Function& fn, const Image& im) {
+    const bool rust = HasRust(im);
     auto text = [&](const EP& p, const EP& n) -> EP {
         if (!p || !n || p->op != Op::Global || n->op != Op::Const || !n->k || n->k > 4096 || !im.isReadOnlyData((uint32_t)p->k) || !im.valid((uint32_t)p->k, (uint32_t)n->k)) return nullptr;
         const uint8_t* c = im.ptr((uint32_t)p->k); std::string s = "\"";
+        for (uint64_t i = 0; i < n->k; ++i) if (c[i] >= 0x80) {   // valid UTF-8 or no text at all
+            const int more = c[i] >= 0xF5 || c[i] < 0xC2 ? 0 : c[i] >= 0xF0 ? 3 : c[i] >= 0xE0 ? 2 : 1; if (!more || i + more >= n->k) return nullptr;
+            for (int q = 0; q < more; ++q) if ((c[++i] & 0xC0) != 0x80) return nullptr;
+        }
         for (uint64_t i = 0; i < n->k; ++i) { uint8_t x = c[i]; if (x == '\n') s += "\\n"; else if (x == '\t') s += "\\t"; else if (x == '\r') s += "\\r"; else if (x == '"' || x == '\\') { s += '\\'; s += (char)x; } else if (x < 0x20 || x == 0x7F) return nullptr; else s += (char)x; }
         return IntrinE(s + "\"", 8, {}, Ty::Ptr);
     };
     auto list = [&](const EP& e) -> EP {
         if ((e->op != Op::Call && !(e->op == Op::Intrin && e->name == "__results")) || e->a.size() < 2) return nullptr;
-        std::vector<EP> a = e->a; bool hit = false; for (size_t i = e->op == Op::Call ? 1 : 0; i + 1 < a.size(); ++i) if (EP t = text(a[i], a[i + 1])) { a[i] = t; hit = true; }
+        std::vector<EP> a = e->a; bool hit = false; for (size_t i = e->op == Op::Call ? 1 : 0; i + 1 < a.size(); ++i) {
+            EP n = a[i + 1]; // a message without arguments is (text, length * 2 + 1) where the other calls of the function pass a list of arguments
+            if (rust && e->op == Op::Call && i <= 3 && n->op == Op::Const && (n->k & 1) && e->k && ArgPtrEvidence(im, (uint32_t)e->k, (int)i)) n = Cst(n->k >> 1, n->size);
+            if (EP t = text(a[i], n)) { a[i] = t; hit = true; }
+        }
         if (!hit) return nullptr; auto c = std::make_shared<Expr>(*e); c->a = a; return c;
     };
     auto split = [](const EP& a, EP& base) -> int64_t { if (a->op == Op::Add && a->a[1]->op == Op::Const) { base = a->a[0]; return (int64_t)a->a[1]->k; } if (a->op == Op::StackAddr) { base = StackAddrE(0); return (int64_t)a->k; } base = a; return 0; };
@@ -538,7 +549,6 @@ void NameStrings(Function& fn, const Image& im) {
             EP pb, nb; if (split(n.addr, nb) != split(p.addr, pb) + 8 || !ExprEq(pb, nb)) continue; if (EP t = text(p.val, n.val)) p.val = t;
         } }
 }
-} // namespace
 
 bool AnalyzeGo(Decompiler& d, const Image& im, GoModule& go, uint32_t rva, Function& fn, std::string& err, const std::function<void(const char*)>& stage) {
     LiftEnv env; env.im = &im; env.go = &go; SetSimplifyImage(&im);
@@ -559,7 +569,7 @@ bool AnalyzeGo(Decompiler& d, const Image& im, GoModule& go, uint32_t rva, Funct
     for (size_t i = 0; i < S.params.size(); ++i) { const GoLoc& l = sig.params[i]; auto k = l.reg < 0 ? std::make_pair((int)LocKind::Stack, (int64_t)8 + l.off) : l.reg >= 16 ? std::make_pair((int)LocKind::Xmm, (int64_t)l.reg - 16) : std::make_pair((int)LocKind::Reg, (int64_t)kGoInt[l.reg]); auto f = in.find(k); S.params[i].var = f == in.end() ? -1 : f->second; S.params[i].unread = f == in.end(); }
     fn.params = S.params; fn.noReturn = sig.noReturn; fn.retSize = sig.rets.empty() ? 0 : sig.rets.size() > 1 ? 8 : sig.rets[0].size; fn.retFloat = sig.rets.size() == 1 && sig.rets[0].reg >= 16;
     stage("signature"); NameEntryRegisters(fn); UndefCallClobbers(fn); Optimize(fn); NarrowVars(fn); Optimize(fn); if (NarrowExtVars(fn)) Optimize(fn);
-    NameStrings(fn, im); if (sig.rets.size() > 1) fn.notes.push_back("Go: returns " + std::to_string(sig.rets.size()) + " registers; __results(...) lists them, __result(n) is the n-th one of the call before it");
+    NameSizedStrings(fn, im); if (sig.rets.size() > 1) fn.notes.push_back("Go: returns " + std::to_string(sig.rets.size()) + " registers; __results(...) lists them, __result(n) is the n-th one of the call before it");
     stage("final"); InferPointerParams(fn, [&](uint32_t t) { return d.summary(t, 1); });
     return true;
 }

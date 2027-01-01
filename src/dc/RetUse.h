@@ -9,6 +9,7 @@
 // (data pointers, rip-relative references, exports, the entry point, SEH tables) is always used.
 //
 #include <cstdint>
+#include <string>
 #include <vector>
 
 namespace dc {
@@ -39,6 +40,14 @@ bool ArgPtrEvidence(const Image& im, uint32_t rva, int slot);
 // The rows of a __vectorcall HVA result direct callers read: n (2..4) when some caller reads xmm1 .. xmm(n-1) after the call
 // before rewriting them (the plain x64 ABI leaves them undefined), 0 otherwise. XMMatrixMultiply returns 4.
 int HvaRowsRead(const Image& im, uint32_t rva);
+// The program holds code compiled by rustc (its standard library's source paths are in the panic locations). Decided once per image.
+bool HasRust(const Image& im);
+std::string RustLocation(const Image& im, uint32_t rva);   // "main.rs:12:5" for the record a panic passes; empty: not one
+bool RustTemplate(const Image& im, uint32_t rva, std::string& out);   // the text of a format_args! as newer compilers store it: "hello {}\n"
+// Rust returns a two-word value (`&str`, a slice, `Option<usize>`, `Result<u32, E>`) in rax AND rdx; C and C++ for Windows never leave
+// anything in rdx. True when a caller reads rdx after the call, or hands it to its own caller and that one does,
+// or when the function itself puts something in rdx and returns without reading it. Rust programs only.
+bool ReturnsPair(const Image& im, uint32_t rva);
 // Some direct caller writes argument register `slot` (0..3) right before calling the function (same straight-line run):
 // the function really takes that parameter, even where it only passes it on.
 bool CallerSetsArg(const Image& im, uint32_t rva, int slot);

@@ -285,7 +285,7 @@ pub fn import(ctx: &Context, core: &mut Core, acts: &mut Vec<Action>) {
     let Some(mut d) = core.dialogs.import.take() else { return };
     let mut keep = true;
     let module = core.loaded().map(|l| l.md.name.clone()).unwrap_or_default();
-    egui::Window::new("Import symbols").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_TOP, [0.0, 70.0]).default_width(480.0).show(ctx, |ui| {
+    egui::Window::new("Import symbols").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_TOP, [0.0, 70.0]).default_width(520.0).show(ctx, |ui| {
         let p = pal(ui.ctx());
         ui.label(RichText::new(format!("Bring names, types, prototypes and comments into {}", if module.is_empty() { "the open module" } else { &module })).color(p.muted));
         ui.add_space(4.0);
@@ -295,11 +295,15 @@ pub fn import(ctx: &Context, core: &mut Core, acts: &mut Vec<Action>) {
             ui.radio_value(&mut d.source, ImportSource::Ghidra, "Ghidra project");
             ui.radio_value(&mut d.source, ImportSource::Pdb, "PDB");
             ui.radio_value(&mut d.source, ImportSource::Map, "Link map");
+            if ui.radio_value(&mut d.source, ImportSource::Unity, "Unity").clicked() && d.path.trim().is_empty() {
+                if let Some(m) = core.loaded().and_then(|l| l.unity()) { d.path = m.to_string_lossy().into_owned(); }
+            }
         });
         let (label, hint, filters): (&str, &str, &[(&str, &[&str])]) = match d.source {
             ImportSource::Ida => ("Database:", "mylib.dll.i64 / .idb", &[("IDA database", &["i64", "idb"]), ("All files", &["*"])]),
             ImportSource::Ghidra => ("Project:", "project.gpr or project folder", &[("Ghidra project", &["gpr"]), ("All files", &["*"])]),
             ImportSource::Pdb => ("PDB:", "mylib.pdb", &[("PDB", &["pdb"]), ("All files", &["*"])]),
+            ImportSource::Unity => ("Metadata:", "<Game>_Data/il2cpp_data/Metadata/global-metadata.dat", &[("Unity metadata", &["dat"]), ("All files", &["*"])]),
             ImportSource::Map => ("Link map:", "mymodule.map", &[("Link map", &["map"]), ("All files", &["*"])]),
         };
         ui.horizontal(|ui| {
@@ -322,6 +326,7 @@ pub fn import(ctx: &Context, core: &mut Core, acts: &mut Vec<Action>) {
             ImportSource::Ida => { ui.checkbox(&mut d.idalib, "Use idalib instead of the built-in reader (not needed for most databases)")
                 .on_hover_text("Off (recommended): read the .i64/.idb directly -- names, functions, comments, prototypes, globals, typedefs, enums and struct/union layouts. No IDA or Python needed.\nOn: run IDA's idalib exporter (requires IDA and the idapro Python package). Only adds the rare layouts the built-in reader leaves out (image-base-relative pointers, some bitfield packings) and bitmask enums."); }
             ImportSource::Pdb => { ui.label(RichText::new("Reads a native PDB (names, prototypes, struct/union/enum layouts) -- no DIA/llvm.").color(p.muted).size(11.5)); }
+            ImportSource::Unity => { ui.label(RichText::new("The C# of a Unity game (IL2CPP): classes with fields, methods with prototypes, static fields and texts.").color(p.muted).size(11.5)); }
             ImportSource::Map => { ui.label(RichText::new("Reads a linker map (MSVC / Xbox 360) and applies its function & data symbol names.").color(p.muted).size(11.5)); }
         }
         ui.checkbox(&mut d.dry_run, if d.source == ImportSource::Map { "Preview only (list proposals, write nothing)" } else { "Dry run (preview counts, write nothing)" });

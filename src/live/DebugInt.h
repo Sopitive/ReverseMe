@@ -26,6 +26,7 @@ inline std::string Esc(const std::string& s) {
     }
     return o;
 }
+bool RegOf(const user_regs_struct& r, const std::string& n, uint64_t& v);   // Debug.cpp: a register or flag by name, any width
 inline std::string Hex(uint64_t v) { char b[24]; snprintf(b, sizeof b, "0x%llX", (unsigned long long)v); return b; }
 inline std::string Fail(const std::string& e) { return "\"ok\":false,\"error\":\"" + Esc(e) + "\""; }
 inline const char* KindName(Kind k) { switch (k) { case Kind::Sw: return "sw"; case Kind::HwExec: return "hw"; case Kind::HwWrite: return "write"; default: return "access"; } }

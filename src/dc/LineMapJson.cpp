@@ -137,6 +137,26 @@ std::string LineMapJsonl(const std::string& pePath, const std::string& module, u
     }
     for (auto& [a, l] : nearLine) { r += std::string(firstR ? "" : ",") + "{\"va\":\"" + Hex(a) + "\",\"p\":" + std::to_string(l) + ",\"l\":[" + std::to_string(l) + "],\"k\":\"n\"}"; firstR = false; }
     o += r + "]}\n";
+    // the printed variables and where each one's value is, instruction by instruction (dc/VarLoc.h)
+    static const char* kReg[16] = { "rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15" };
+    if (!lm.vars.empty()) {
+        std::string v = "{\"t\":\"vars\",\"vars\":[";
+        for (size_t i = 0; i < lm.vars.size(); ++i) {
+            const dc::LineVar& x = lm.vars[i];
+            v += std::string(i ? "," : "") + "{\"name\":\"" + rmjson::Esc(x.name) + "\",\"type\":\"" + rmjson::Esc(x.type) + "\",\"size\":" + std::to_string(x.size) +
+                 (x.fl ? ",\"float\":true" : "") + (x.param ? ",\"param\":true" : "") + (x.mem ? ",\"mem\":true" : "") + ",\"at\":[";
+            for (size_t j = 0; j < x.at.size(); ++j) {
+                const dc::VarAt& a = x.at[j];
+                char p[40];
+                if (a.kind == 'r') snprintf(p, sizeof p, "%s", kReg[a.n & 15]);
+                else if (a.kind == 'x') snprintf(p, sizeof p, "xmm%d", (int)a.n);
+                else snprintf(p, sizeof p, "[rsp+%llX]", (unsigned long long)a.n);
+                v += std::string(j ? "," : "") + "[\"" + Hex(a.lo) + "\",\"" + Hex(a.hi) + "\",\"" + p + "\"" + (a.low ? "," + std::to_string(a.low) : "") + "]";
+            }
+            v += "]}";
+        }
+        o += v + "]}\n";
+    }
     return o;
 }
 

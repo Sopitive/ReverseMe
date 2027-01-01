@@ -22,6 +22,7 @@ inline int Usage() {
         "usage: reverseme import <module> --from ida <db.i64|db.idb> [--native|--idalib] [--no-copy]\n"
         "                                 --from ghidra <project.gpr|project-dir> <program>\n"
         "                                 --from pdb <file.pdb>              (native PDB reader: names, prototypes, typed globals, struct/enum layouts)\n"
+        "                                 --from il2cpp [global-metadata.dat]  (a Unity game: C# names, prototypes, class layouts, texts)\n"
         "                                 --from file <export.json>          (an rm-import-v1 file; see import-script)\n"
         "         --from ida reads the database natively (no IDA/idalib/Python); --idalib forces the idalib path,\n"
         "         --native requires the native reader (errors instead of falling back).\n"

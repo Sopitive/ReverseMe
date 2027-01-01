@@ -671,6 +671,46 @@ void AddVerbsNames(std::vector<VerbDoc>& v) {
         "    the program's own functions, each with where it is in the source\n",
         "go triage sdk",
         "all"});
+    v.push_back({"il2cpp", "", "names",
+        "Unity games (IL2CPP): every C# class, method, field and text with its address or offset; names the whole program",
+        "reverseme il2cpp <GameAssembly.dll|module> [global-metadata.dat] [--json]\n"
+        "reverseme il2cpp <GameAssembly.dll|module> [global-metadata.dat] --funcs [--match TEXT] [--json]\n"
+        "reverseme il2cpp <GameAssembly.dll|module> [global-metadata.dat] --types [--c] [--match TEXT] [--json]\n"
+        "reverseme il2cpp <GameAssembly.dll|module> [global-metadata.dat] --strings [--match TEXT] [--json]\n"
+        "reverseme il2cpp <GameAssembly.dll|module> [global-metadata.dat] --globals [--match TEXT] [--json]\n"
+        "reverseme il2cpp <GameAssembly.dll|module> [global-metadata.dat] --apply [--dry-run] [--force]\n",
+        "<GameAssembly.dll>      the game's compiled C#, next to its .exe (Windows, 32 or 64 bit)\n"
+        "[global-metadata.dat]   its description of the C#: found by itself in <Game>_Data/il2cpp_data/Metadata\n",
+        "--funcs       every function: address, name (Namespace::Class::Method) and C# declaration; generic methods\n"
+        "              once for each set of types they were compiled for\n"
+        "--types       every class, struct, interface and enum as C#: fields with offsets, constants with values,\n"
+        "              methods with addresses\n"
+        "--c           (implies --types) the classes as a packed C header for `reverseme types <module> import`\n"
+        "--strings     every text in the C#, with the address of the global the code loads it from\n"
+        "--globals     every global that holds a class, method, field or text, and what it holds\n"
+        "--match TEXT  only names (or texts) containing TEXT, any case\n"
+        "--json        {file, metadata, format, unity, classes, methods, texts[, funcs|types|strings|globals:[...]]}\n"
+        "--apply       store all of it for func, callers, sql and the rest, the way `import` does: function names\n"
+        "              and prototypes, class layouts, static fields, virtual methods, texts. Names you gave are kept\n"
+        "--dry-run, -n (--apply) say what would be written, write nothing\n"
+        "--force       (--apply) replace names and types that are already there\n",
+        "Unity's IL2CPP turns C# into C++ and compiles that, so the program has no C# in it, but its runtime\n"
+        "still needs every name and type: they are in global-metadata.dat. The tables that tie them to addresses\n"
+        "are found in the program by what they contain (assembly names, counts), so no version has to be given.\n"
+        "Reads metadata formats 24 to 31, 35, 38, 39 and 104 to 108: Unity 2017.1 to 6000.6. Where the runtime\n"
+        "keeps static fields and virtual methods differs by version and is measured in the game's own code\n"
+        "(64-bit). Some games keep the metadata encrypted: that is said, and nothing is read. Android and iOS\n"
+        "builds are not read yet. Exit codes: 0 ok, 1 usage, 2 or 3 unreadable, protected or not matching.\n",
+        "Overview: metadata format and Unity versions, counts of classes, methods, functions, texts.\n"
+        "--funcs: `0xVA  name  // declaration` rows. --types: C# with `/* +0xOFF */` before each field.\n",
+        "reverseme il2cpp GameAssembly.dll\n"
+        "    the Unity version range, how many classes and methods, which assemblies\n"
+        "reverseme il2cpp GameAssembly.dll --types --match PlayerHealth\n"
+        "    one class: its fields with offsets, its methods with addresses\n"
+        "reverseme il2cpp GameAssembly.dll --apply\n"
+        "    then `func`, `callers` and the GUI show C# names, fields and texts\n",
+        "import types go rust",
+        "all"});
     v.push_back({"go", "", "names",
         "Go binaries: version, every function name with source file and lines, types with fields and methods, interface tables -- even when stripped",
         "reverseme go <file|module> [--funcs [--lines]] [--match TEXT] [--json]\n"

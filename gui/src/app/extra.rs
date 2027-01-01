@@ -124,6 +124,8 @@ pub struct Extra {
     pub sql: SqlState,
     pub cg: std::collections::HashMap<u64, CallGraphState>,
     pub sdk: SdkState,
+    /// a Unity game's metadata file (app/unity.rs)
+    pub unity: std::sync::OnceLock<Option<std::path::PathBuf>>,
     /// `reverseme triage <module> --json` (ui/triage.rs)
     pub triage: Slot<serde_json::Value>,
     /// `reverseme crypto <module> --json`, shown in the Triage tab

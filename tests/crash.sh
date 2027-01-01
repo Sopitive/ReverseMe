@@ -5,6 +5,7 @@
 #      llvm-symbolizer --inlines exactly; `symbolize` RVA / VA / module+0x forms, --ret, --find, stdin filter
 #   2. crash on a synthetic minidump of the fixture: frame 0 = inner_leaf <- mid_inline <- crash_here+0x14,
 #      the unwound caller = caller_fn+0x9 (return address looked up at -1), `symbols:` names the PDB
+#   2b. crashreport: the same dump in plain words; earlier cases, Unreal's own report, a watched folder
 #   3. a sibling build's PDB beside the exe (different GUID) is refused, never applied
 #   4. the user's failure: the dump's build was overwritten by a rebuild -> crash says so (no names, no
 #      garbage); after `symstore add` of the old build, the same dump symbolizes fully from the store
@@ -76,6 +77,30 @@ has "crash frame 00: innermost inline frame on the frame line" '^  00  t\.exe\+0
 has "crash frame 00: the real function under it" '^ +crash_here\+0x14  t\.c:4$' "$o"
 has "crash frame 01: unwound caller (return address -> the call's line)" '^  01  t\.exe\+0x1029  caller_fn\+0x9  t\.c:5' "$o"
 has "crash: symbols line names the GUID-matched PDB" 'symbols: t\.exe: .*a/t\.pdb \(GUID matched\)' "$o"
+
+# ---- 2b. crashreport: the same dump in plain words, as JSON ---------------------------------------------
+jq_() { python3 -Ic 'import json,sys; r=json.loads(sys.stdin.read().splitlines()[-1]); print(eval(sys.argv[1]))' "$1"; }
+R1="$("$B" crashreport "$W/a/t.dmp" 2>&1)"
+has "crashreport: what was attempted, and where" '^The thread at t\.exe\+0x1014 tried to read from 0x0\.$' "$(printf '%s' "$R1" | jq_ 'r["summary"]')"
+has "crashreport: the register that explains it" 'RCX = 0x0; \[rcx\] resolves to 0x0' "$(printf '%s' "$R1" | jq_ 'r["evidence"]')"
+has "crashreport: the function decompiled, the faulting statement found" '^True$' "$(printf '%s' "$R1" | jq_ '"{" in r["decompiled"]["function"] and len(r["decompiled"]["mapped"])>0')"
+has "crashreport: the caller on the path" "caller_fn|t\.exe\+0x1029" "$(printf '%s' "$R1" | jq_ 'r["route"][1]')"
+"$B" crashreport "$W/a/t.dmp" --label "null pointer passed by caller_fn" > "$W/cases.jsonl"
+has "crashreport --cases: a diagnosis made before is named again" '^null pointer passed by caller_fn$' "$("$B" crashreport "$W/a/t.dmp" --cases "$W/cases.jsonl" 2>&1 | jq_ 'r["related_case"]')"
+sed 's/"t.exe+0x1029/"other.exe+0x1/; s/"instruction":"[^"]*"/"instruction":""/; s/"statement":"[^"]*"/"statement":""/' "$W/cases.jsonl" > "$W/cases2.jsonl"
+has "crashreport --cases: nothing in common, no case" '^None$' "$("$B" crashreport "$W/a/t.dmp" --cases "$W/cases2.jsonl" 2>&1 | jq_ 'r.get("related_case")')"
+# Unreal's own report counts only when it is about this crash
+U="$W/ue/UE4CC-1"; mkdir -p "$U"; cp "$W/a/t.dmp" "$U/UE4Minidump.dmp"
+ctx() { printf '<root><RuntimeProperties><CrashGUID>%s</CrashGUID><ErrorMessage>Resize  failed &amp; gave up</ErrorMessage><PCallStack>t 0x40000000 + 1014&#10;t 0x40000000 + 1029</PCallStack></RuntimeProperties></root>' "$1" > "$U/CrashContext.runtime-xml"; }
+ctx unrelated; has "crashreport: Unreal's report of another crash is not used" '^None$' "$("$B" crashreport "$U/UE4Minidump.dmp" --modules "$W/a" 2>&1 | jq_ 'r.get("engine_message")')"
+ctx UE4CC-1; has "crashreport: Unreal's report of this crash is quoted" '^Resize failed & gave up$' "$("$B" crashreport "$U/UE4Minidump.dmp" --modules "$W/a" 2>&1 | jq_ 'r["engine_message"]')"
+# a folder: what appears after the start is reported once it stops growing; a broken file is reported as such
+mkdir -p "$W/watch"; find "$W/watch" -name '*.dmp' -delete; cp "$W/a/t.dmp" "$W/watch/before.dmp"
+timeout 14 "$B" crashreport --watch "$W/watch" --modules "$W/a" > "$W/watch.out" 2>&1 &
+sleep 1.5; cp "$W/a/t.dmp" "$W/watch/new.dmp"; head -c 40 "$W/a/t.dmp" > "$W/watch/cut.dmp"; wait $!
+o="$(python3 -Ic 'import json,sys
+for l in open(sys.argv[1]): r=json.loads(l); print(r["dump"].split("/")[-1], "error" if "error" in r else r["summary"][:20])' "$W/watch.out" | sort)"
+[ "$o" = "$(printf 'cut.dmp error\nnew.dmp The thread at t.exe+')" ] && ok "crashreport --watch: the new dump once, the cut one as an error, the old one not" || fail "crashreport --watch" "$o"
 
 # ---- 3. a sibling build's PDB is refused --------------------------------------------------------------
 build "$W/b" "-DSIBLING=1 -O1" || fail "sibling build"

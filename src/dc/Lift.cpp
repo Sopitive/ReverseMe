@@ -781,7 +781,7 @@ public:
         lo = im.u64(rva); hi = im.u64(rva + 8); return true;
     }
 
-    void liftRows(Term& t) { for (int k = 1; k < env.retRows && k <= 3; ++k) t.retRows[k - 1] = VarE(xmmPh(k), 16); }
+    void liftRows(Term& t) { if (env.retPair) { t.retRows[0] = VarE(gprPh(RDX), 8); return; } for (int k = 1; k < env.retRows && k <= 3; ++k) t.retRows[k - 1] = VarE(xmmPh(k), 16); }
 
     // Outgoing stack argument slots ([rsp+20h] up) the function writes, counted without a gap. Also through a copy of the stack
     // pointer the prologue made (`mov r11, rsp; ...; mov [r11-180h], rax`, sub_180101180). Too many only costs dead candidates.
@@ -1559,7 +1559,7 @@ public:
         const size_t warn0 = fn.warnings.size(), ninsns0 = fn.ninsns;
         std::vector<bool> done;
         for (int pass = 0; ; ++pass) {
-        fn.b = pristine; fn.warnings.resize(warn0); fn.ninsns = ninsns0;
+        fn.b = pristine; fn.warnings.resize(warn0); fn.ninsns = ninsns0; fn.spAt.clear(); fn.repAt.clear();
         bool newKill = false;
         allocaRelift = false;
         std::vector<FState> entryState(fn.b.size());
@@ -1618,6 +1618,10 @@ public:
                 if (it->first != B.start && blockOf(it->first) >= 0) break;
                 const Insn& in = it->second; last = &in; cur = &in;
                 fn.ninsns++;
+                if (fn.wantSp) {
+                    fn.spAt[in.addr] = st.sp;
+                    if (in.mnem.rfind("rep", 0) == 0 && in.mnem.find("ret") == std::string::npos) fn.repAt.insert(in.addr);
+                }
                 if (env.collapse) {   // collapse mode: the region starting here becomes a call of its template (Inline.h)
                     auto cs = env.collapse->find(in.addr);
                     if (cs != env.collapse->end()) {

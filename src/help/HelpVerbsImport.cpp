@@ -8,6 +8,8 @@ void AddVerbsImport(std::vector<VerbDoc>& v) {
         "bring everything from an IDA database or Ghidra program over: names, types, prototypes, comments",
         "reverseme import <module> --from ida <db.i64|db.idb> [--native|--idalib] [--no-copy]\n"
         "reverseme import <module> --from ghidra <project.gpr|project-dir> <program>\n"
+        "reverseme import <module> --from pdb <file.pdb>\n"
+        "reverseme import <module> --from il2cpp [global-metadata.dat]\n"
         "reverseme import <module> --from file <export.json>\n"
         "reverseme import <module> --from ... [--only names,types,protos,locals,comments,funcs,bookmarks]\n"
         "                          [--dry-run] [--force] [--by WHO] [--confidence high|med|low]\n"
@@ -15,6 +17,8 @@ void AddVerbsImport(std::vector<VerbDoc>& v) {
         "<module>    the binary the database was made from, by file name (see help modules)\n"
         "--from ida      an IDA database (.i64/.idb); read natively -- no IDA, idalib or Python needed\n"
         "--from ghidra   a Ghidra project (.gpr or its folder) and the program name in it; headless, read-only\n"
+        "--from pdb      a Microsoft PDB; read natively\n"
+        "--from il2cpp   a Unity game's metadata, found next to the program when not given (same as `il2cpp --apply`)\n"
         "--from file     an rm-import-v1 JSON file (what `import-script` exporters write)\n",
         "--native        (--from ida) require the native reader; error out instead of falling back to idalib\n"
         "--idalib        (--from ida) use the idalib (Python) exporter instead of the native reader\n"

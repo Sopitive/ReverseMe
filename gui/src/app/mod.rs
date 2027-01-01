@@ -46,3 +46,4 @@ pub mod recomp_run;
 pub mod seldocs;
 pub mod sources;
 pub mod tabs;
+pub mod unity;

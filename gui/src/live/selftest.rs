@@ -6,13 +6,14 @@ use super::app::Live;
 use crate::headless::soft::Raster;
 use std::time::{Duration, Instant};
 
-struct H { ctx: egui::Context, live: Live, raster: Raster, t0: Instant, size: (usize, usize) }
+struct H { ctx: egui::Context, live: Live, raster: Raster, t0: Instant, size: (usize, usize), events: Vec<egui::Event> }
 
 impl H {
     fn frame(&mut self) {
         let mut raw = egui::RawInput::default();
         raw.screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(self.size.0 as f32, self.size.1 as f32)));
         raw.time = Some(self.t0.elapsed().as_secs_f64());
+        raw.events = std::mem::take(&mut self.events);
         let live = &mut self.live;
         let out = self.ctx.run(raw, |ctx| {
             let mut s = crate::settings::Settings::default();
@@ -35,6 +36,11 @@ impl H {
             if Instant::now() > end { return false; }
             std::thread::sleep(Duration::from_millis(30));
         }
+    }
+    /// Turn the wheel over a point.
+    fn wheel(&mut self, at: egui::Pos2, y: f32) {
+        self.events = vec![egui::Event::PointerMoved(at), egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, y), modifiers: Default::default() }];
+        for _ in 0..4 { self.frame(); std::thread::sleep(Duration::from_millis(12)); }
     }
     fn wait(&mut self, secs: f32) { let end = Instant::now() + Duration::from_secs_f32(secs); while Instant::now() < end { self.frame(); std::thread::sleep(Duration::from_millis(30)); } }
     fn shot(&mut self, dir: &Option<std::path::PathBuf>, name: &str) {
@@ -66,7 +72,7 @@ pub fn run(args: &[String]) -> i32 {
     let ctx = egui::Context::default();
     crate::ui::theme::install_fonts(&ctx);
     let size = (1300, 860);
-    let mut h = H { ctx, live, raster: Raster::new(size.0, size.1, egui::Color32::BLACK), t0: Instant::now(), size };
+    let mut h = H { ctx, live, raster: Raster::new(size.0, size.1, egui::Color32::BLACK), t0: Instant::now(), size, events: vec![] };
     check("connected to the live server", h.live.client.is_some(), h.live.error.clone());
     h.live.launch();
     let up = h.settle(40.0, |l| l.pid.is_some());
@@ -74,6 +80,37 @@ pub fn run(args: &[String]) -> i32 {
     if !up { return 1; }
     let pid = h.live.pid.unwrap_or(0);
     let counter = "rmtarget.exe+80A0";
+    // the CPU view shows the program's own code right away, without the debugger
+    h.live.tab = super::cpu::Tab::Cpu;
+    let open = h.settle(5.0, |l| !l.dbg.insns.is_empty());
+    let entry = h.live.modules.iter().find(|m| m.0 == "rmtarget.exe").map(|m| m.1).and_then(|b| h.live.entry_of(b)).unwrap_or(0);
+    check("opening a process: the CPU view is at the program's entry point", open && entry != 0 && h.live.dbg.sel == Some(entry) && h.live.dbg.insns.iter().any(|i| i.addr == entry) && !h.live.dbg.dump.is_empty(), format!("{entry:X} {:?} {}", h.live.dbg.sel, h.live.error));
+    h.wait(0.3);
+    h.shot(&shots, "live-0-opened");
+    // a process whose name is no module's: the program is still found
+    let pname = std::mem::replace(&mut h.live.proc_name, "something else".into());
+    let mm = h.live.main_module().map(|m| m.0);
+    check("the program is found when the process has another name", mm.as_deref() == Some("rmtarget.exe"), format!("{mm:?}"));
+    h.live.proc_name = pname;
+    // scrolling does not end: 2000 instructions down and back, without a gap or a repeat
+    let sound = |v: &[super::cpu::Insn]| v.windows(2).all(|w| w[0].addr + w[0].size == w[1].addr);
+    let kernel = h.live.modules.iter().find(|m| m.0.eq_ignore_ascii_case("kernelbase.dll")).cloned().unwrap_or_default();
+    let ke = h.live.entry_of(kernel.1).unwrap_or(0);
+    h.live.goto_disasm(ke);
+    h.wait(0.2);
+    let mut down = 0; let mut ok = true;
+    for _ in 0..80 { h.wheel(egui::pos2(300.0, 250.0), -600.0); ok &= sound(&h.live.dbg.insns); down = h.live.dbg.insns.last().map(|i| i.addr).unwrap_or(0); }
+    check("the disassembly scrolls on past what a jump read", ok && down > ke + 4000 && h.live.dbg.insns.len() <= 1400, format!("{ke:X} to {down:X}, {} rows, sound {ok}", h.live.dbg.insns.len()));
+    for _ in 0..160 { h.wheel(egui::pos2(300.0, 250.0), 600.0); ok &= sound(&h.live.dbg.insns); }
+    let top = h.live.dbg.insns.first().map(|i| i.addr).unwrap_or(0);
+    check("and back up, above where the jump went", ok && top < ke - 2000, format!("{ke:X} to {top:X}, sound {ok}"));
+    let (d0, n0) = (h.live.dbg.dump_addr, h.live.dbg.dump.len());
+    for _ in 0..10 { h.wheel(egui::pos2(300.0, 740.0), -600.0); }
+    check("the dump scrolls on too", h.live.dbg.dump.len() > n0 + 512, format!("{d0:X} {} bytes", h.live.dbg.dump.len()));
+    // a module that is not there says so
+    let e = h.live.call("resolve", serde_json::json!({ "expr": "haloreach.dll+10" })).is_none();
+    check("an address in a module that is not loaded: the message says that", e && h.live.error.contains("module not loaded: haloreach.dll"), h.live.error.clone());
+    h.live.error.clear();
     // unknown initial value, then increased until the counter is among few results
     h.live.tab = super::cpu::Tab::Scanner;
     h.live.form.ty = "8bytes".into();
@@ -178,6 +215,9 @@ pub fn run(args: &[String]) -> i32 {
         let sp = ml.spans.iter().filter(|s| s.2 == d.rva(l.dbg.rip)).max_by_key(|s| s.1 - s.0)?;
         Some(ml.text[sp.0..sp.1].to_string())
     };
+    let vals: Vec<(String, u64, String)> = h.live.dbg.locals.iter().map(|v| (v.name.clone(), v.value, v.place.clone())).collect();
+    let arg = |n: &str| vals.iter().find(|v| v.0 == n).map(|v| v.1);
+    check("the function's variables have this call's values: add4(i, 10, 20, 30)", arg("a1").map(|v| v & 0xFFFF_FFFF) == Some(h.live.reg("rcx") & 0xFFFF_FFFF) && arg("a2") == Some(0x10) && arg("a4") == Some(0x30), format!("{vals:?}"));
     let p0 = piece(&h.live);
     check("the piece of the line the current instruction computes is known", p0.is_some(), format!("{:?}", h.live.dbg.dec.as_ref().and_then(|d| d.line_of(h.live.dbg.rip).and_then(|li| d.lm.lines.get(li).map(|m| (m.text.clone(), m.spans.clone()))))));
     let dbg_line = h.live.dbg.dec.as_ref().map(|d| (d.contains(add4), d.lm.rev.get(&d.rva(add4)).map(|e| e.primary), d.line_of(add4), h.live.dbg.bps.iter().map(|b| (b.addr, b.kind.clone())).collect::<Vec<_>>()));
@@ -249,6 +289,47 @@ pub fn run(args: &[String]) -> i32 {
     h.settle(10.0, |l| l.dbg.line_step.is_none() && l.dbg.state == "stopped");
     let line_after = h.live.dbg.dec.as_ref().filter(|d| d.contains(h.live.dbg.rip)).and_then(|d| d.line_of(h.live.dbg.rip));
     check("Step line runs until execution leaves the C line", line_before.is_some() && line_after != line_before, format!("{line_before:?} -> {line_after:?} at {:X}", h.live.dbg.rip));
+    // ---- recording: backwards, and where a value came from ----
+    h.live.dbg.sel = Some(add4);
+    h.live.run_ctl("to");
+    h.settle(10.0, |l| l.dbg.state == "stopped" && l.dbg.rip == add4);
+    let args: Vec<u64> = ["rcx", "rdx", "r8", "r9"].iter().map(|r| h.live.reg(r)).collect();
+    h.live.rec_start(true);
+    let done = h.settle(20.0, |l| l.dbg.state == "stopped" && !l.dbg.rec.on && l.dbg.rip != add4);
+    let (now, sum) = (h.live.dbg.rip, h.live.reg("rax"));
+    check("Record until the function returns: add4 ran, its result is in rax", done && sum == args.iter().sum::<u64>() && h.live.dbg.rec.size > 3, format!("{now:X} rax={sum:X} {args:X?} {:?} {}", h.live.dbg.rec.size, h.live.dbg.reason));
+    h.live.origin_of("rax", "", 8);
+    h.settle(20.0, |l| l.dbg.rec.origin.as_ref().map(|o| o.chain.iter().all(|k| k.c.is_some() || k.pos < 0)).unwrap_or(false) && l.dbg.dec_pending.is_none());
+    let end = h.live.dbg.rec.origin.as_ref().and_then(|o| o.chain.last().cloned()).unwrap_or_default();
+    check("where rax came from: computed in add4, with its C line", end.kind == "computed" && end.rip > add4 && end.rip < add4 + 0x20 && end.c.as_deref().map(|c| c.contains("return")).unwrap_or(false), format!("{:X} {} {} {:?}", end.rip, end.kind, end.text, end.c));
+    h.shot(&shots, "live-30-origin");
+    h.live.rec_goto(Some(end.pos as u64));
+    h.wait(0.3);
+    check("going there shows that moment: the instruction, and rax not yet the sum", h.live.dbg.rec.past && h.live.dbg.rip == end.rip && h.live.reg("rax") != sum, format!("{:X} {:X}", h.live.dbg.rip, h.live.reg("rax")));
+    h.live.dbg.rec.origin = None;
+    h.shot(&shots, "live-31-looking-back");
+    let sig: Vec<(String, u64)> = h.live.dbg.params.iter().map(|p| (p.name.clone(), p.value)).collect();
+    check("inside the function: its parameters with what it was called with", sig.len() == 4 && sig.iter().map(|p| p.1).collect::<Vec<_>>() == args && sig[0].0 == "a1", format!("{sig:X?} {args:X?}"));
+    h.live.rec_goto(Some(h.live.dbg.rec.size - 1));
+    h.live.rec_back("run");
+    h.live.rec_goto(None);
+    h.wait(0.2);
+    check("Back to now", !h.live.dbg.rec.past && h.live.dbg.rip == now && h.live.reg("rax") == sum, format!("{:X}", h.live.dbg.rip));
+    // two C lines forwards, one back: the line in between
+    h.settle(10.0, |l| l.dbg.dec_pending.is_none() && l.dbg.dec.as_ref().map(|d| d.contains(now)).unwrap_or(false));
+    let line = |l: &Live| l.dbg.dec.as_ref().filter(|d| d.contains(l.dbg.rip)).and_then(|d| d.line_of(l.dbg.rip));
+    let mut seen = vec![line(&h.live)];
+    for _ in 0..2 { h.live.step_line(); h.settle(10.0, |l| l.dbg.line_step.is_none() && l.dbg.state == "stopped"); seen.push(line(&h.live)); }
+    h.live.rec_back_line();
+    h.wait(0.2);
+    check("a C line back is the line before", seen[1].is_some() && line(&h.live) == seen[1] && seen[1] != seen[2] && h.live.dbg.rec.past, format!("{seen:?} -> {:?} at {:X} {:?}", line(&h.live), h.live.dbg.rip, h.live.toast.as_ref().map(|t| &t.0)));
+    h.live.tab = super::cpu::Tab::Trace;
+    h.wait(0.3);
+    let add = h.live.dbg.rec.rows.iter().find(|r| r.rip == end.rip).cloned().unwrap_or_default();
+    check("the Trace tab lists the steps with what they changed", add.text == end.text && add.changes.contains("rax="), format!("{} rows, {:?} {:?}", h.live.dbg.rec.rows.len(), add.text, add.changes));
+    h.shot(&shots, "live-32-trace");
+    h.live.rec_goto(None);
+    h.live.tab = super::cpu::Tab::Cpu;
     h.live.dbg.cmd = "rmtarget.exe+80a0".into();
     let v = h.live.call("dbg_eval", serde_json::json!({ "expr": "dword:[rmtarget.exe+80a0] > 0" }));
     check("the expression bar evaluates memory reads", v.map(|v| v["value"] == "0x1").unwrap_or(false), String::new());
