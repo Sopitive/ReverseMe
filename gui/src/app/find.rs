@@ -47,7 +47,7 @@ pub fn refresh(bar: &FindBar, st: &mut FnState, md: &ModuleData) {
     }
     if let Some(d) = st.disasm.ready() {
         let sd = AsmSel::new(d, md, st.bytes_on);
-        for i in 0..sd.line_count() { ft::in_line(&bar.q, i, &sd.line(i), &mut asm); }
+        for i in d.d.own.clone() { ft::in_line(&bar.q, i, &sd.line(i), &mut asm); }
     }
     st.hits = Some(Rc::new(Hits { key, code, asm }));
 }

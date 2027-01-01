@@ -85,6 +85,8 @@ impl Core {
             Action::Goto(r) => self.goto(r),
             Action::OpenBeside(r) => self.open_beside(r),
             Action::GotoAddr(r) => self.goto(r),
+            Action::GrowAsm(r, up) => self.grow_asm(r, up),
+            Action::EnterFn(from, to) => self.enter_fn(from, to),
             // The right panel's switch to Calls is UI-only state (ui::layout::UiMem), set by the
             // caller in layout.rs before this loop runs; here we just navigate like Goto.
             Action::ShowCallers(r) => self.goto(r),

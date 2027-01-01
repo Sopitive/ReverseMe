@@ -6,7 +6,7 @@ use crate::model::lex::Kind;
 use crate::model::textsel::SelDoc;
 use crate::model::ModuleData;
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 /// Lines folded away (strictly between a collapsed header and its closing brace).
 pub fn hidden_lines(doc: &DecompDoc, collapsed: &HashSet<usize>) -> Vec<bool> {
@@ -59,18 +59,6 @@ impl SelDoc for CodeSel<'_> {
     }
 }
 
-pub fn incoming_counts(doc: &DisasmDoc) -> HashMap<usize, usize> {
-    let mut m = HashMap::new();
-    for it in &doc.d.items {
-        if let Item::Insn(x) = it {
-            if let Some(t) = x.local_to {
-                *m.entry(t).or_insert(0) += 1;
-            }
-        }
-    }
-    m
-}
-
 /// `; name+0x10` for a direct branch / call target.
 pub fn target_name(md: &ModuleData, target_va: Option<u64>) -> Option<String> {
     let rva = target_va?.wrapping_sub(md.image_base);
@@ -81,12 +69,11 @@ pub struct AsmSel<'a> {
     pub doc: &'a DisasmDoc,
     pub md: &'a ModuleData,
     pub bytes_on: bool,
-    pub incoming: HashMap<usize, usize>,
 }
 
 impl<'a> AsmSel<'a> {
     pub fn new(doc: &'a DisasmDoc, md: &'a ModuleData, bytes_on: bool) -> AsmSel<'a> {
-        AsmSel { doc, md, bytes_on, incoming: incoming_counts(doc) }
+        AsmSel { doc, md, bytes_on }
     }
     pub fn row(&self, i: usize) -> Row {
         let it = &self.doc.d.items[i];
@@ -101,9 +88,10 @@ impl<'a> AsmSel<'a> {
         };
         let name = match it {
             Item::Insn(x) => target_name(self.md, x.target_va),
+            Item::Head(r) => Some(self.md.name_of(*r)),
             _ => None,
         };
-        asmrow::row(it, self.bytes_on, name.as_deref(), self.incoming.get(&i).copied().unwrap_or(0), self.md.image_base)
+        asmrow::row(it, self.bytes_on, name.as_deref(), self.doc.d.incoming.get(&i).copied().unwrap_or(0), self.md.image_base)
     }
     /// RVAs of the instructions in the rows the selection touches.
     pub fn insn_rvas(&self, lines: impl Iterator<Item = usize>) -> Vec<u64> {

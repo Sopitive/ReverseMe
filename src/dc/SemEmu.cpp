@@ -805,6 +805,7 @@ bool Emu::decode() {
             if (n != 1) break;
             InsnInfo ii; ii.size = (uint8_t)ci->size; ii.call = ci->id == X86_INS_CALL;
             ii.rdtsc = ci->id == X86_INS_RDTSC;
+            if (fn.ownCalls.count(va)) ii.call = false;   // runs on in this function
             switch (ci->id) {
             case X86_INS_COMISS: case X86_INS_UCOMISS: case X86_INS_MINSS: case X86_INS_MAXSS: case X86_INS_CMPSS: case X86_INS_MINPS: case X86_INS_MAXPS: case X86_INS_CMPPS: ii.fcmp = 4; break;
             case X86_INS_COMISD: case X86_INS_UCOMISD: case X86_INS_MINSD: case X86_INS_MAXSD: case X86_INS_CMPSD: case X86_INS_MINPD: case X86_INS_MAXPD: case X86_INS_CMPPD: ii.fcmp = 8; break;

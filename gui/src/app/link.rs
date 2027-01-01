@@ -181,7 +181,9 @@ pub fn select_all(st: &mut FnState, pane: Pane, md: &ModuleData) {
         Pane::Asm => {
             if let Some(da) = st.disasm.ready().cloned() {
                 let sd = AsmSel::new(&da, md, st.bytes_on);
-                st.asm_sel.select_all(&sd);
+                // all of this function, not of its neighbours
+                let own = da.d.own.clone();
+                if own.len() == da.d.items.len() || own.is_empty() { st.asm_sel.select_all(&sd); } else { st.asm_sel.select_lines(&sd, own.start, own.end - 1); }
             }
         }
     }

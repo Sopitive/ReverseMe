@@ -74,6 +74,8 @@ int EntryExtendsArgNarrow(const Image& im, uint32_t rva, int slot, int width);  
 bool CallersSetArgNarrow(const Image& im, uint32_t rva, int slot, int width);
 // Some direct call or tail jump in the module targets rva (a function reached only through pointers has none).
 bool HasDirectCallers(const Image& im, uint32_t rva);
+// How many direct calls of rva the module has.
+size_t DirectCallSites(const Image& im, uint32_t rva);
 // The function's straight-line entry copies the incoming argument register `slot` with a `width`-byte move (`mov r9b, r8b`):
 // MSVC's copy of a char / short parameter (an int one is `mov r9d, r8d`; a `test dl, 1` on an int reads dl too, so a
 // narrow READ is no evidence -- the scalar deleting destructors' `unsigned int flags`).

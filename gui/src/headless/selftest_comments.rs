@@ -27,6 +27,7 @@ pub fn run(check: Check, sample: &str, exe_hint: &str) {
     let ready = h.settle(120, |c| c.loaded().and_then(|l| l.fns.get(&fnr)).map(|s| s.decomp.ready().is_some_and(|d| d.linemap.is_some()) && s.disasm.ready().is_some()).unwrap_or(false));
     check("comments: function shows in split view with a line map", ready, format!("{fnr:#x}"));
     if !ready { return; }
+    super::selftest_nearby::hold(&mut h, fnr);
     let (name, at) = {
         let l = h.core.loaded().unwrap();
         let st = l.fns.get(&fnr).unwrap();

@@ -560,8 +560,10 @@ static int EqualityFacts(Function& fn) {
             };
             if (n != e && !zdiv(n)) { e = n; ++changes; }
         };
-        for (int d = 0; d < (int)fn.b.size(); ++d) {
-            if (fn.b[d].dead || !D.dominates(f.block, d)) continue;
+        for (std::vector<int> below{ f.block }; !below.empty();) {   // the block and all it dominates
+            const int d = below.back(); below.pop_back();
+            below.insert(below.end(), D.kids[d].begin(), D.kids[d].end());
+            if (fn.b[d].dead) continue;
             for (auto& st : fn.b[d].st) if (st.k != SK::Phi) ForEachExpr(st, sub);
             ForEachExpr(fn.b[d].t, sub);
         }

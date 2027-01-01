@@ -261,6 +261,7 @@ fn code_pane(ui: &mut Ui, md: &ModuleData, st: &mut FnState, rva: u64, acts: &mu
 }
 
 fn asm_pane(ui: &mut Ui, md: &ModuleData, st: &mut FnState, rva: u64, acts: &mut Vec<Action>) {
+    if !ui.input(|i| i.pointer.any_down()) { crate::app::nearby::take(st); }
     match &st.disasm {
         Slot::Ready(d) => {
             let d = d.clone();

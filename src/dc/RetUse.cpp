@@ -879,6 +879,12 @@ bool HasDirectCallers(const Image& im, uint32_t rva) {
     return ModFor(im).called.count(rva) != 0;
 }
 
+size_t DirectCallSites(const Image& im, uint32_t rva) {
+    std::lock_guard<std::mutex> lk(g_modMu);
+    size_t n = 0; for (auto& s : ModFor(im).sites) n += s.callee == rva;
+    return n;
+}
+
 bool EntryCopiesArgNarrow(const Image& im, uint32_t rva, int slot, int width) {
     std::lock_guard<std::mutex> lk(g_modMu);
     Mod& m = ModFor(im);

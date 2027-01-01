@@ -26,19 +26,20 @@ pub struct Cfg {
 
 pub fn build_cfg(d: &Disasm) -> Cfg {
     let mut blocks: Vec<Block> = vec![];
-    for (i, it) in d.items.iter().enumerate() {
+    for (i, it) in d.items.iter().enumerate().take(d.own.end).skip(d.own.start) {
         match it {
             Item::Label(n, r) => {
                 if let Some(b) = blocks.last_mut() {
                     b.last = i;
                 }
-                blocks.push(Block { label: n.clone(), start_rva: *r, first: i + 1, last: d.items.len() });
+                blocks.push(Block { label: n.clone(), start_rva: *r, first: i + 1, last: d.own.end });
             }
             Item::Insn(x) => {
                 if blocks.is_empty() {
-                    blocks.push(Block { label: "entry".into(), start_rva: x.rva, first: i, last: d.items.len() });
+                    blocks.push(Block { label: "entry".into(), start_rva: x.rva, first: i, last: d.own.end });
                 }
             }
+            _ => {}
         }
     }
     let mut c = Cfg { blocks, edges: vec![] };

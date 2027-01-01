@@ -65,6 +65,14 @@ pub struct DisasmDoc {
     pub cfg: Cfg,
 }
 
+/// A list with more functions in it, waiting to take the place of the one it was made from (app/nearby.rs).
+pub struct Grown {
+    pub from: Arc<DisasmDoc>,
+    pub to: Arc<DisasmDoc>,
+    /// Rows that came in front.
+    pub shift: usize,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum FnMode {
     Code,
@@ -132,6 +140,8 @@ impl ViewPlace {
         }
         area
     }
+    /// The rows moved: put row `row` on top in the next frame.
+    pub fn put(&mut self, row: f32) { self.row = row.max(0.0); self.at = None; }
     pub fn keep(&mut self, offset: egui::Vec2, rh: f32) { self.row = offset.y / rh; self.x = offset.x; }
 }
 
@@ -165,6 +175,7 @@ pub struct FnState {
     /// The decompile as the CLI printed it; `decomp` is this with the number formats applied (app/numfmt.rs).
     pub decomp_raw: Option<Arc<DecompDoc>>,
     pub disasm: Slot<Arc<DisasmDoc>>,
+    pub grown: Slot<Grown>,
     pub callers: Slot<Vec<Related>>,
     pub callees: Slot<Vec<Related>>,
     pub xrefs: Slot<Table>,
@@ -207,6 +218,7 @@ impl FnState {
             decomp: Slot::Empty,
             decomp_key: String::new(),
             disasm: Slot::Empty,
+            grown: Slot::Empty,
             callers: Slot::Empty,
             callees: Slot::Empty,
             xrefs: Slot::Empty,

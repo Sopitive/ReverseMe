@@ -24,6 +24,7 @@ pub mod settype;
 pub mod xrefs;
 pub mod linemap;
 pub mod listing;
+pub mod nearby;
 pub mod versions;
 pub mod recomp;
 pub mod probe;

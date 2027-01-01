@@ -152,6 +152,7 @@ pub fn run(sample: &str, exe_hint: &str) -> i32 {
         t.check("no unexpected backend error", false, e.report());
     }
     super::selftest2::run(&mut |name, ok, info| t.check(name, ok, info), sample, exe_hint);
+    super::selftest_nearby::run(&mut |name, ok, info| t.check(name, ok, info), sample, exe_hint);
     super::selftest_comments::run(&mut |name, ok, info| t.check(name, ok, info), sample, exe_hint);
     super::selftest_types::run(&mut |name, ok, info| t.check(name, ok, info), sample, exe_hint);
     super::selftest_pool::run(&mut |name, ok, info| t.check(name, ok, info), sample, exe_hint);

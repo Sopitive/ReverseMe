@@ -87,6 +87,19 @@ pub fn row(item: &Item, bytes_on: bool, name: Option<&str>, incoming: usize, ima
             Row { text, segs, target: None }
         }
         Item::Insn(x) => insn_row(x, bytes_on, name, image_base),
+        Item::Head(_) => {
+            let n = name.unwrap_or("").to_string();
+            let text = format!("; ---- {n} ----");
+            let (a, l) = (7, n.chars().count());
+            Row { segs: vec![(0, a, Seg::Comment), (a, l, Seg::Label), (a + l, 5, Seg::Comment)], text, target: None }
+        }
+        Item::Gap { rva, len, text } => {
+            let t = if *len == 0 { format!("; {text}") } else { format!("{:0w$X} ; {text}", image_base.wrapping_add(*rva), w = addr_width(image_base)) };
+            let a = if *len == 0 { 0 } else { addr_width(image_base) + 1 };
+            let mut segs = vec![(a, t.chars().count() - a, Seg::Comment)];
+            if a > 0 { segs.push((0, a - 1, Seg::Addr)); }
+            Row { text: t, segs, target: None }
+        }
     }
 }
 

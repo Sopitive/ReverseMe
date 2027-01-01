@@ -47,6 +47,7 @@ impl Core {
         let Some(rva) = l.current else { return };
         let md = l.md.clone();
         let Some(st) = l.fns.get_mut(&rva) else { return };
+        if kind.needs_insns() && pane == Pane::Asm && !missing_tables(st, &md).is_empty() { st.insns = super::slot::Slot::Empty; }
         if kind.needs_insns() && st.insns.ready().is_none() {
             if st.insns.is_empty() {
                 self.load_insns(rva);
@@ -74,6 +75,7 @@ impl Core {
         let Some(rva) = l.current else { return String::new() };
         let md = l.md.clone();
         let Some(st) = l.fns.get_mut(&rva) else { return String::new() };
+        if kind.needs_insns() && pane == Pane::Asm && !missing_tables(st, &md).is_empty() { st.insns = super::slot::Slot::Empty; }
         if kind.needs_insns() && st.insns.ready().is_none() {
             let start = st.insns.is_empty();
             if start {
@@ -96,12 +98,23 @@ impl Core {
     pub fn load_insns(&mut self, rva: u64) {
         let Screen::Main(l) = &mut self.screen else { return };
         let module = l.md.name.clone();
+        let md = l.md.clone();
         let Some(st) = l.fns.get_mut(&rva) else { return };
         if st.insns.is_loading() {
             return;
         }
+        let more: Vec<u64> = touched(st, &md).into_iter().filter(|r| *r != rva).collect();
         let m2 = module.clone();
-        let c = self.jobs.spawn("Reading instruction bytes", move |be, c| crate::model::loaders::insns(be, &m2, rva, c), move |core, r| {
+        let c = self.jobs.spawn("Reading instruction bytes", move |be, c| {
+            let mut t = crate::model::loaders::insns(be, &m2, rva, c)?;
+            for r in more {
+                let o = crate::model::loaders::insns(be, &m2, r, c)?;
+                let all = Arc::make_mut(&mut t);
+                all.join((*o).clone());
+                all.fns.push(r);
+            }
+            Ok(t)
+        }, move |core, r| {
             let is_active = core.loaded().is_some_and(|l| l.md.name == module);
             let pend = {
                 let Some(l) = core.module(&module) else { return };
@@ -171,11 +184,27 @@ pub enum Done {
     FileOffsets(u64, Vec<u64>, AddrKind),
 }
 
+/// Functions with selected instructions whose bytes the loaded table does not have (the selection can reach into neighbours).
+fn missing_tables(st: &FnState, md: &crate::model::ModuleData) -> Vec<u64> {
+    let (Some(doc), Some(t)) = (st.disasm.ready(), st.insns.ready()) else { return vec![] };
+    let mut v: Vec<u64> = insn_rvas(st, &AsmSel::new(doc, md, false)).into_iter().filter_map(|r| md.containing(r)).map(|f| f.rva).filter(|r| !t.fns.contains(r)).collect();
+    v.dedup();
+    v
+}
+
+/// The functions the selected instructions are in.
+fn touched(st: &FnState, md: &crate::model::ModuleData) -> Vec<u64> {
+    let Some(doc) = st.disasm.ready() else { return vec![] };
+    let mut v: Vec<u64> = insn_rvas(st, &AsmSel::new(doc, md, false)).into_iter().filter_map(|r| md.containing(r)).map(|f| f.rva).collect();
+    v.dedup();
+    v
+}
+
 fn insn_rvas(st: &FnState, d: &AsmSel) -> Vec<u64> {
     if st.asm_sel.active {
         d.insn_rvas(st.asm_sel.lines())
     } else {
-        d.insn_rvas(0..d.line_count())
+        d.insn_rvas(d.doc.d.own.clone())
     }
 }
 

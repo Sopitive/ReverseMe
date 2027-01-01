@@ -21,6 +21,10 @@ pub struct Insn {
 pub enum Item {
     Label(String, u64),
     Insn(Insn),
+    /// A function starts here (model/nearby.rs).
+    Head(u64),
+    /// Bytes that are no instructions of a function; `len` 0: a remark without an address.
+    Gap { rva: u64, len: u64, text: String },
 }
 
 #[derive(Clone, Debug, Default)]
@@ -32,9 +36,63 @@ pub struct Disasm {
     pub size: u64,
     /// Instruction RVA -> index in `items`.
     pub by_rva: std::collections::HashMap<u64, usize>,
+    /// The rows of the function the view is for; around them are its neighbours, once they were scrolled to.
+    pub own: std::ops::Range<usize>,
+    /// The first and the last function in the list, and whether there is nothing to add before / after them.
+    pub first: u64,
+    pub last: u64,
+    pub at_start: bool,
+    pub at_end: bool,
+    /// Jump arrows (from, to, lane) and the lanes the own function needs; jumps arriving at each row.
+    pub arrows: Vec<(usize, usize, usize)>,
+    pub lanes: usize,
+    pub incoming: std::collections::HashMap<usize, usize>,
 }
 
 impl Disasm {
+    /// The list with its jumps resolved. A jump counts as local inside one function only.
+    pub fn from_items(items: Vec<Item>, base: u64) -> Disasm {
+        let mut d = Disasm { own: 0..items.len(), items, ..Default::default() };
+        let mut from = 0;
+        while from < d.items.len() {
+            let to = d.items[from + 1..].iter().position(|i| matches!(i, Item::Head(_))).map_or(d.items.len(), |n| from + 1 + n);
+            let (mut labels, mut insns) = (std::collections::HashMap::new(), std::collections::HashMap::new());
+            for (i, it) in d.items[from..to].iter().enumerate() {
+                match it { Item::Label(_, r) => { labels.entry(*r).or_insert(from + i); } Item::Insn(x) => { insns.entry(x.rva).or_insert(from + i); } _ => {} }
+            }
+            let mut pairs = vec![];
+            for i in from..to {
+                if let Item::Insn(x) = &mut d.items[i] {
+                    if let (true, Some(va)) = (x.is_branch, x.target_va) {
+                        let r = va.wrapping_sub(base);
+                        x.local_to = labels.get(&r).or_else(|| insns.get(&r)).copied();
+                    }
+                    if let Some(t) = x.local_to { pairs.push((i, t)); *d.incoming.entry(t).or_insert(0) += 1; }
+                }
+            }
+            let (arrows, lanes) = lane_layout(&pairs);
+            d.arrows.extend(arrows);
+            d.lanes = d.lanes.max(lanes);
+            from = to;
+        }
+        d.by_rva = d.items.iter().enumerate().filter_map(|(i, it)| if let Item::Insn(x) = it { Some((x.rva, i)) } else { None }).collect();
+        d
+    }
+    /// Put `o`'s rows behind these.
+    pub fn append(&mut self, o: &Disasm) {
+        let k = self.items.len();
+        self.items.extend(o.items.iter().cloned().map(|mut it| { if let Item::Insn(x) = &mut it { x.local_to = x.local_to.map(|t| t + k); } it }));
+        self.by_rva.extend(o.by_rva.iter().map(|(r, i)| (*r, i + k)));
+        self.arrows.extend(o.arrows.iter().map(|&(a, b, l)| (a + k, b + k, l)));
+        self.incoming.extend(o.incoming.iter().map(|(i, n)| (i + k, *n)));
+    }
+    pub fn lanes_in(&self, r: std::ops::Range<usize>) -> usize {
+        self.arrows.iter().filter(|a| r.contains(&a.0)).map(|a| a.2 + 1).max().unwrap_or(0).min(8)
+    }
+    /// An address in the function row `i` belongs to (none for the bytes between functions).
+    pub fn rva_at(&self, i: usize) -> Option<u64> {
+        match self.items.get(i)? { Item::Insn(x) => Some(x.rva), Item::Label(_, r) | Item::Head(r) => Some(*r), Item::Gap { .. } => None }
+    }
     pub fn insns(&self) -> impl Iterator<Item = &Insn> {
         self.items.iter().filter_map(|i| if let Item::Insn(x) = i { Some(x) } else { None })
     }
@@ -135,13 +193,12 @@ fn parse_insn_ppc(line: &str, start_rva: u64, base: u64) -> Option<Insn> {
     })
 }
 
-pub fn parse(text: &str, start_rva: u64, size: u64, base: u64) -> Disasm {
-    let mut d = Disasm { start_rva, size, ..Default::default() };
+/// Labels and instructions of a `--raw` listing, in the order they are printed.
+pub fn parse_items(text: &str, start_rva: u64, base: u64) -> Vec<Item> {
+    let mut items = vec![];
     for line in text.lines() {
         let t = line.trim_end();
-        if t.starts_with("//") {
-            d.header.push(t.to_string());
-        } else if t.starts_with("loc_") {
+        if t.starts_with("loc_") {
             let name = t.split(':').next().unwrap_or("").to_string();
             // x64 annotates the label with `// +0xNN` (offset from the function start); PowerPC names it
             // loc_<VA> with the absolute VA baked into the name, so fall back to VA - base there.
@@ -149,33 +206,45 @@ pub fn parse(text: &str, start_rva: u64, size: u64, base: u64) -> Disasm {
                 Some(off) => start_rva + off,
                 None => name.strip_prefix("loc_").and_then(|h| u64::from_str_radix(h, 16).ok()).map(|va| va.wrapping_sub(base)).unwrap_or(start_rva),
             };
-            d.items.push(Item::Label(name, rva));
+            items.push(Item::Label(name, rva));
         } else if t.trim_start().starts_with("+0x") {
-            if let Some(i) = parse_insn(t, start_rva, base) {
-                d.items.push(Item::Insn(i));
-            }
+            items.extend(parse_insn(t, start_rva, base).map(Item::Insn));
         } else if t.trim_start().starts_with("0x") {
             // PowerPC `func --raw` / `ppc dis`: "0x<VA>  <WORD>  <mnem ops>  ; comment" (absolute VA, one
             // 4-byte big-endian word, no `+0x` offset). x64 never starts a line this way.
-            if let Some(i) = parse_insn_ppc(t, start_rva, base) {
-                d.items.push(Item::Insn(i));
-            }
-        } else if d.signature.is_empty() && !t.is_empty() && t != "{" && t != "}" && d.items.is_empty() {
-            d.signature = t.to_string();
+            items.extend(parse_insn_ppc(t, start_rva, base).map(Item::Insn));
         }
     }
-    let rvas: Vec<(u64, usize)> = d.items.iter().enumerate().filter_map(|(i, it)| if let Item::Insn(x) = it { Some((x.rva, i)) } else { None }).collect();
-    let labels: Vec<(u64, usize)> = d.items.iter().enumerate().filter_map(|(i, it)| if let Item::Label(_, r) = it { Some((*r, i)) } else { None }).collect();
-    for it in d.items.iter_mut() {
-        if let Item::Insn(x) = it {
-            if let (true, Some(va)) = (x.is_branch, x.target_va) {
-                let r = va.wrapping_sub(base);
-                x.local_to = labels.iter().find(|(lr, _)| *lr == r).or_else(|| rvas.iter().find(|(ir, _)| *ir == r)).map(|(_, i)| *i);
-            }
-        }
+    items
+}
+
+pub fn parse(text: &str, start_rva: u64, size: u64, base: u64) -> Disasm {
+    let mut d = Disasm::from_items(parse_items(text, start_rva, base), base);
+    (d.start_rva, d.size, d.first, d.last) = (start_rva, size, start_rva, start_rva);
+    for t in text.lines().map(|l| l.trim_end()) {
+        if t.starts_with("loc_") || t.trim_start().starts_with("+0x") || t.trim_start().starts_with("0x") { break; }
+        if t.starts_with("//") { d.header.push(t.to_string()); }
+        else if d.signature.is_empty() && !t.is_empty() && t != "{" && t != "}" { d.signature = t.to_string(); }
     }
-    d.by_rva = d.items.iter().enumerate().filter_map(|(i, it)| if let Item::Insn(x) = it { Some((x.rva, i)) } else { None }).collect();
     d
+}
+
+/// A lane for each arrow, so that arrows which overlap do not lie on each other.
+pub fn lane_layout(arrows_in: &[(usize, usize)]) -> (Vec<(usize, usize, usize)>, usize) {
+    let mut arrows: Vec<(usize, usize)> = arrows_in.to_vec();
+    arrows.sort_by_key(|&(a, b)| (a.max(b) - a.min(b), a));
+    let mut placed: Vec<(usize, usize, usize)> = vec![];
+    let mut nl = 0;
+    for (a, b) in arrows {
+        let (lo, hi) = (a.min(b), a.max(b));
+        let mut lane = 0;
+        while placed.iter().any(|&(pa, pb, pl)| pl == lane && lo <= pa.max(pb) && hi >= pa.min(pb)) {
+            lane += 1;
+        }
+        nl = nl.max(lane + 1);
+        placed.push((a, b, lane));
+    }
+    (placed, nl.min(8))
 }
 
 #[cfg(test)]

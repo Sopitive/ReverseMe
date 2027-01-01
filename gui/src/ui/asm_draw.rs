@@ -39,7 +39,7 @@ pub fn draw_arrows(ui: &Ui, p: &Pal, arrows: &[(usize, usize, usize)], first: us
         if hi < first || lo >= end {
             continue;
         }
-        let x = left + gut - 6.0 - lane as f32 * 9.0;
+        let x = (left + gut - 6.0 - lane as f32 * 9.0).max(left + 2.0);   // a neighbour may need more lanes than there are
         let hot = hot_item == Some(a) || hot_item == Some(b);
         let col = if hot { p.accent } else { p.muted.gamma_multiply(0.6) };
         let st = Stroke::new(if hot { 1.8 } else { 1.0 }, col);
@@ -51,23 +51,6 @@ pub fn draw_arrows(ui: &Ui, p: &Pal, arrows: &[(usize, usize, usize)], first: us
         let d = Pos2::new(left + gut - 3.0, yb);
         pt.add(egui::Shape::convex_polygon(vec![d, Pos2::new(d.x - 5.0, d.y - 3.5), Pos2::new(d.x - 5.0, d.y + 3.5)], col, Stroke::NONE));
     }
-}
-
-pub fn lane_layout(arrows_in: &[(usize, usize)]) -> (Vec<(usize, usize, usize)>, usize) {
-    let mut arrows: Vec<(usize, usize)> = arrows_in.to_vec();
-    arrows.sort_by_key(|&(a, b)| (a.max(b) - a.min(b), a));
-    let mut placed: Vec<(usize, usize, usize)> = vec![];
-    let mut nl = 0;
-    for (a, b) in arrows {
-        let (lo, hi) = (a.min(b), a.max(b));
-        let mut lane = 0;
-        while placed.iter().any(|&(pa, pb, pl)| pl == lane && lo <= pa.max(pb) && hi >= pa.min(pb)) {
-            lane += 1;
-        }
-        nl = nl.max(lane + 1);
-        placed.push((a, b, lane));
-    }
-    (placed, nl.min(8))
 }
 
 /// (text, colour) pieces of an operand string (the graph view paints blocks with these).

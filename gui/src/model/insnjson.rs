@@ -46,6 +46,8 @@ pub struct InsnTable {
     pub image_base: u64,
     pub insns: Vec<InsnRec>,
     pub labels: Vec<(String, u64)>,
+    /// The functions in the table (the first is `fn_rva`).
+    pub fns: Vec<u64>,
     index: HashMap<u64, usize>,
 }
 
@@ -94,11 +96,20 @@ pub fn parse(text: &str) -> Result<InsnTable, String> {
     if t.insns.is_empty() {
         return Err("no instructions in the output".into());
     }
+    t.fns = vec![t.fn_rva];
     t.index = t.insns.iter().enumerate().map(|(i, x)| (x.rva, i)).collect();
     Ok(t)
 }
 
 impl InsnTable {
+    /// Add another function's instructions.
+    pub fn join(&mut self, o: InsnTable) {
+        let k = self.insns.len();
+        self.index.extend(o.index.iter().map(|(r, i)| (*r, i + k)));
+        self.insns.extend(o.insns);
+        self.labels.extend(o.labels);
+        self.fns.extend(o.fns);
+    }
     pub fn get(&self, rva: u64) -> Option<&InsnRec> {
         self.index.get(&rva).map(|&i| &self.insns[i])
     }
