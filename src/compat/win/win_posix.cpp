@@ -119,7 +119,8 @@ bool rmwin_memory(unsigned long long* total, unsigned long long* avail) {
     *total = m.ullTotalPhys; *avail = m.ullAvailPhys < m.ullAvailPageFile ? m.ullAvailPhys : m.ullAvailPageFile; return true;
 }
 unsigned long long rmwin_own_memory() {
-    PROCESS_MEMORY_COUNTERS_EX c{}; return GetProcessMemoryInfo(GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS*)&c, sizeof c) ? c.PrivateUsage : 0;
+    PROCESS_MEMORY_COUNTERS_EX c{}; if (!GetProcessMemoryInfo(GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS*)&c, sizeof c)) return 0;
+    return c.PrivateUsage > c.WorkingSetSize ? c.PrivateUsage : c.WorkingSetSize;   // (Wine reports what is swapped out as the private part)
 }
 long rmwin_nprocs(void) { unsigned n = std::thread::hardware_concurrency(); return n ? (long)n : 1; }
 
