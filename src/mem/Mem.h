@@ -30,8 +30,8 @@ struct Room { uint64_t total = 0, avail = 0; };   // bytes; total 0: not known, 
 
 #ifdef _WIN32
 }
-bool rmwin_memory(unsigned long long* total, unsigned long long* avail);   // compat/win/win_posix.cpp
-unsigned long long rmwin_own_memory();
+extern "C" bool rmwin_memory(unsigned long long* total, unsigned long long* avail);   // compat/win/win_posix.cpp
+extern "C" unsigned long long rmwin_own_memory();
 namespace mem {
 inline Room Read() { unsigned long long t = 0, a = 0; return rmwin_memory(&t, &a) ? Room{ t, a } : Room{}; }
 inline uint64_t Own() { return rmwin_own_memory(); }
