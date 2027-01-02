@@ -3,6 +3,7 @@
 // only when RM_NO_LIVE is 0 under RM_LINUX (see build.sh / rm_config.h). It is
 // deliberately self-contained POSIX and does not use the Win32 compat shims.
 
+#include "live/QueuedTrap.h"
 #include "TempPath.h"
 #include "LiveLinux.h"
 #include "LiveDisplace.h"
@@ -911,7 +912,7 @@ void CleanupAndExit(int code) {
     if (g.paused) stopped[g.pausedTid] = (SIGTRAP << 8) | 0x7f;
     std::vector<pid_t> ts; for (auto& kv : g.tids) ts.push_back(kv.first);
     for (pid_t t : ts) if (!stopped.count(t)) ptrace(PTRACE_INTERRUPT, t, 0, 0);
-    for (pid_t t : ts) if (!stopped.count(t)) { int st = 0; if (waitpid(t, &st, __WALL) >= 0) stopped[t] = st; }
+    for (pid_t t : ts) if (!stopped.count(t)) { int st = 0; if (waitpid(t, &st, __WALL) >= 0) stopped[t] = TakeQueuedTrap(t, st); }
     if (!ts.empty()) {
         pid_t any = ts.front();
         for (auto& kv : g.bps) {

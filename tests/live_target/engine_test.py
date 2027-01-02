@@ -11,7 +11,7 @@
 # and store. Builds rmtarget.exe with x86_64-w64-mingw32-gcc into workdir (default a temp dir). Exit 1 on any FAIL.
 import json, subprocess, sys, time, os, tempfile
 import glob, queue, shutil, struct, threading
-PARTS = ["debug", "scripts", "exceptions", "startup", "stripped", "threads", "views", "tools", "record", "record-elf", "agent"]
+PARTS = ["debug", "scripts", "exceptions", "startup", "stripped", "threads", "views", "tools", "record", "record-elf", "queued", "agent"]
 args = sys.argv[1:]; PART = None
 if args: args[0] = os.path.abspath(args[0])
 sys.stdout.reconfigure(line_buffering=True)
@@ -20,7 +20,7 @@ S = os.path.abspath(args[1]) if len(args) > 1 else tempfile.mkdtemp(prefix="rm-l
 if not PART:
     run = []
     if not args[0].lower().endswith(".exe"): PARTS.remove("agent")   # the injected agent DLL is the Windows build's
-    else: PARTS.remove("record-elf")   # a Linux program: the Linux build only
+    else: PARTS.remove("record-elf"); PARTS.remove("queued")   # a Linux program: the Linux build only
     for x in PARTS:
         d = os.path.join(S, "part-" + x); os.makedirs(d, exist_ok=True)
         run.append((x, subprocess.Popen([sys.executable, os.path.abspath(__file__), args[0], d, "--part", x], stdout=open(os.path.join(d, "log.txt"), "w"), stderr=subprocess.STDOUT)))   # a file: a target left behind would hold a pipe open
@@ -491,6 +491,25 @@ if PART == "tools":
     rc, out, er = cli("profile", str(p2), "--dur", "2", "--hz", "200", "--out", "prof")
     check("profile: the busy function tops the table, the session is written", rc == 0 and "spin.exe!" in out and all(os.path.getsize(os.path.join(S, "prof", x)) for x in ("top.txt", "collapsed.txt", "flame.svg")), (rc, out[:500], er[-300:]))
     check("attach to it", call("attach", pid=p2)["ok"]); call("kill"); call("attach", pid=pid); call("kill"); finish()
+if PART == "queued":   # a hit the kernel still holds back when the thread answers the request to stop
+    subprocess.run(["gcc", "-O1", "-no-pie", "-pthread", "-o", S + "/hits", os.path.join(os.path.dirname(src), "hits.c")], check=True)
+    at = next(int(l.split()[0], 16) for l in subprocess.run(["nm", S + "/hits"], capture_output=True, text=True, check=True).stdout.splitlines() if l.endswith(" inner"))
+    pid = call("launch", argv=[S + "/hits"], cwd=S)["pid"]; time.sleep(0.3)
+    check("attach", call("attach", pid=pid)["ok"]); a = call("dbg_attach"); check("debugger attaches", a["ok"], a)
+    b = call("bp_add", kind="sw", addr=hex(at), action="log", log="x"); on = inside = pauses = 0; until = time.time() + 6
+    while time.time() < until:
+        call("dbg_pause"); pauses += 1
+        for t in call("dbg_status")["threads"]: on += int(t["rip"], 16) == at; inside += int(t["rip"], 16) == at + 1
+        call("dbg_continue"); time.sleep(0.002)
+    n1 = call("bp_list")["bps"][0]["hits"]; time.sleep(0.3); n2 = call("bp_list")["bps"][0]["hits"]
+    check("paused again and again: no thread is shown inside the breakpoint's instruction", on > 0 and not inside, (pauses, on, inside)); check("and the hits go on", n2 > n1, (n1, n2))
+    until = time.time() + 6; n = 0; a = {"ok": True}
+    while time.time() < until and a["ok"]:
+        call("dbg_detach"); n += 1; time.sleep(0.01); a = call("dbg_attach")
+        if a["ok"] and n % 2: call("bp_remove", bp=b["bp"]["id"])
+        if a["ok"]: b = call("bp_add", kind="sw", addr=hex(at), action="log", log="x"); time.sleep(0.01)
+    alive = a["ok"] and all(x not in open("/proc/%d/stat" % pid).read().rsplit(")", 1)[1].split()[0] for x in "ZX")
+    check("detached again and again while hits arrive: the program lives", alive and n > 20, (n, a)); call("kill"); finish()
 if PART in ("record", "record-elf"):   # stepping backwards, and where a value came from, against what the program really did
     shutil.copy(os.path.join(os.path.dirname(src), "recwalk.c"), S)
     ELF = PART == "record-elf"; MOD = "recwalk" if ELF else "recwalk.exe"
