@@ -1,4 +1,4 @@
-/* truthbench: strings, varargs, a lexer/evaluator and a bytecode VM (MIT, Sopitive / ReverseMe). */
+/* truthbench: strings, varargs, a lexer/evaluator and a bytecode VM (Apache-2.0, Sopitive / ReverseMe). */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

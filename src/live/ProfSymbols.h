@@ -365,7 +365,7 @@ struct Resolver {
             std::string effName = m.name;
             auto me = modEff.find(ml); if (me != modEff.end()) effName = me->second.first;
             std::vector<std::string> cands;
-            if (!dbg.pdbPath.empty()) cands.push_back(dbg.pdbPath);
+            if (const std::string rec = safepath::Recorded(dbg.pdbPath); !rec.empty()) cands.push_back(rec);
             std::string pbase = dbg.pdbPath.empty() ? std::string() : baseOf(dbg.pdbPath);
             std::vector<std::string> dirs = { dirOf(m.path) };
             for (auto& d : searchDirs) dirs.push_back(d);

@@ -28,7 +28,7 @@ void AddVerbsUnreal(std::vector<VerbDoc>& v) {
         "Reads the registration tables UnrealHeaderTool compiled into .rdata/.data and rebuilds\n"
         "the reflection graph without running the game: per class its super, package, size,\n"
         "alignment and every property with NAME, TYPE and BYTE OFFSET (plus the bit mask of\n"
-        "bitfield bools). This is what a .usmap or a UE4SS dump lacks: offsets and sizes.\n"
+        "bitfield bools). A .usmap has no offsets or sizes; other dumpers need the game to run.\n"
         "Implemented layout: UE 5.5 (WITH_METADATA=0); nothing is hard-coded to one build.\n",
         RM_UE_HEADER
         "Then one row per class:  <name>  <size>  <props>  <funcs>  <super>\n"
@@ -158,21 +158,26 @@ void AddVerbsUnreal(std::vector<VerbDoc>& v) {
         "all"});
     v.push_back({"uesdk", "", "unreal",
         "dump a C++ SDK header for the whole image (enums, structs, classes with offsets)",
-        "reverseme uesdk <module> [--filter <substr>]\n",
+        "reverseme uesdk <module> [--filter <substr>]\n"
+        "reverseme uesdk <module> --usmap <file>\n",
         "<module>   the game executable\n",
         "--filter <substr>   only emit types whose name contains it (case-insensitive)\n"
+        "--usmap <file>      write a .usmap mapping file instead: what FModel, CUE4Parse and UAssetGUI need to\n"
+        "                    open the assets of a game that saves them without property names. Made from the\n"
+        "                    program file alone; the game does not have to run\n"
         RM_UE_DLL,
         "Emits one offset-annotated C++ header for every recovered UENUM, USTRUCT and UCLASS: each\n"
         "enum with its enumerator values, each struct/class with per-field BYTE OFFSETS and C++\n"
         "types (fields in ascending offset order), the class size, implemented interfaces, and one\n"
         "declaration per UFUNCTION carrying its native exec address (UFunction::Func) and flags.\n"
-        "This is what a .usmap or UE4SS header lacks: real offsets and sizes. Redirect to a file.\n",
+        "With real offsets and sizes, which a .usmap lacks. Redirect to a file.\n",
         "A reference/layout header (read-memory-at-offset accurate), NOT drop-in compilable: there\n"
         "is no forward-declaration ordering and names are the reflected names. Each field prints as\n"
         "`/*0xOFFSET*/ Type Name;`; bitfield bools as `/*0xOFFSET:MASK*/ uint8_t Name : 1;`.\n"
         RM_UE_EXIT,
         "reverseme uesdk HaloCampaignEvolved.exe --filter Weapon > weapon_sdk.h\n"
-        "reverseme uesdk MyGame.exe > sdk.h\n",
+        "reverseme uesdk MyGame.exe > sdk.h\n"
+        "reverseme uesdk MyGame.exe --usmap MyGame.usmap\n",
         "ueclass ueclasses uestructs ueenums",
         "all"});
     v.push_back({"uestaticclass", "", "unreal",

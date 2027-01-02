@@ -167,7 +167,8 @@ struct Tpi {
                 std::string el = typeName(rd32(d), depth + 1);
                 size_t u; int64_t bytes = numeric(d + 8, n - 8, u);
                 int64_t es = sizeOf(rd32(d)); int64_t cnt = es > 0 ? bytes / es : 0;
-                return el + "[" + std::to_string(cnt) + "]";
+                const size_t br = el.find('[');                 // an array of arrays: the outer dimension comes first, as in C
+                return br == std::string::npos ? el + "[" + std::to_string(cnt) + "]" : el.substr(0, br) + "[" + std::to_string(cnt) + "]" + el.substr(br);
             }
             case LF_BITFIELD: { if(n < 4) return "int"; return typeName(rd32(d), depth + 1); }
             case LF_PROCEDURE: case LF_MFUNCTION: return "void *";   // function pointer slot
@@ -219,10 +220,13 @@ struct Tpi {
         if(r->leaf == LF_UNION) out.isUnion = true;
         if(r->leaf == LF_ENUM) out.isEnum = true;
         uint32_t field;
-        if(r->leaf == LF_ENUM){ if(n < 8) return out; out.enumBase = typeName(rd32(d + 4)); field = rd32(d + 8); out.size = sizeOf(rd32(d + 4)); }
+        if(r->leaf == LF_ENUM){ if(n < 12) return out; out.enumBase = typeName(rd32(d + 4)); field = rd32(d + 8); out.size = sizeOf(rd32(d + 4)); }
         else if(r->leaf == LF_UNION){ if(n < 8) return out; field = rd32(d + 4); size_t u; out.size = numeric(d + 8, n - 8, u); }
         else { if(n < 16) return out; field = rd32(d + 4); size_t u; out.size = numeric(d + 16, n - 16, u); }
         if(field) decodeFieldList(field, out);
+        // some compilers write a negative value of a signed enum as its unsigned bits (-4 as 4294967292)
+        if(out.isEnum && out.size > 0 && out.size < 8 && out.enumBase.compare(0, 8, "unsigned") != 0 && out.enumBase != "bool")
+            for(auto& e : out.evals){ const int sh = (int)(64 - out.size * 8); if(e.second > 0) e.second = (int64_t)((uint64_t)e.second << sh) >> sh; }
         return out;
     }
 

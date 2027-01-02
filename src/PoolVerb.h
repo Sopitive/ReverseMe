@@ -312,6 +312,7 @@ inline bool FetchTeamPool(std::string& dir, std::string& why) {
     size_t n = 0;
     for (size_t i = 0; i < rep["files"].size(); ++i) {
         std::string f = rep["files"][i]["file"].str(), local = dir + "/" + f;
+        if (!safepath::IsPlainName(f) || f[0] == '.' || !f.ends_with(".rmpool")) { fprintf(stderr, "// team pool: a file name the server gave is not a pool file's; skipped\n"); continue; }
         if (std::filesystem::exists(local, ec) && (double)std::filesystem::file_size(local, ec) == rep["files"][i]["size"].num()) { ++n; continue; }
         rmjson::Object b; b["file"] = f; rmjson::Value g;
         if (!teamverb::Post(c, "/pool/get", b, g, why)) return false;

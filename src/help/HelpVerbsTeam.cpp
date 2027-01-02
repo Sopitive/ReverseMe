@@ -49,7 +49,12 @@ void AddVerbsTeam(std::vector<VerbDoc>& v) {
         "Every step of the debugged thread is recorded: rec_back goes back (into, over, out, run, to, leave,\n"
         "begin), rec_goto shows a moment, rec_start records on its own (until: return), rec_list lists the\n"
         "steps, rec_origin says which instructions a register or memory got its value through, rec_entry what the\n"
-        "current function was called with.\n",
+        "current function was called with.\n"
+        "ptr_scan looks for pointer paths (module+off -> +a -> +b) to an address, ptr_rescan keeps those that lead\n"
+        "to an address of a later run; ptr_status, ptr_results, ptr_cancel, ptr_clear, ptr_save, ptr_load. The\n"
+        "program is never paused; a limit that ended the search is in the notes of ptr_status.\n"
+        "struct_view reads an address as a type of the module's user types (see types), or raw; struct_types,\n"
+        "struct_at, struct_edit and struct_apply list, find, change and apply those types.\n",
         "Replies and events on stdout, messages on stderr.\n",
         "reverseme live-server --self-test\n",
         "attach status",

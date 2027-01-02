@@ -76,6 +76,30 @@ pub fn row_target(t: &Table, row: &[String], image_base: u64) -> Option<u64> {
     Some(if v >= image_base { v - image_base } else { v })
 }
 
+/// What a click on a cell does: the address shows the data itself, "used in" opens that function, a number of uses lists them all.
+/// None: a plain cell, a click selects the row.
+pub fn cell_action(t: &Table, row: &[String], col: usize, image_base: u64) -> Option<Action> {
+    let num = |c: usize| row.get(c).and_then(|x| crate::util::parse_num(x)).filter(|v| *v != 0);
+    let own = || t.addr_col.and_then(num).map(|v| if v >= image_base { v - image_base } else { v });
+    match t.cols.get(col)?.as_str() {
+        "func" | "in_rva" => num(col).map(Action::GotoAddr),
+        "refs" | "call_sites" => {
+            num(col)?;
+            let name = t.cols.iter().position(|c| c == "text" || c == "name").and_then(|c| row.get(c)).map(|s| {
+                let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
+                if s.chars().count() > 60 { s.chars().take(60).collect::<String>() + "\u{2026}" } else { s }
+            });
+            let at = own()?;
+            Some(Action::ShowXrefs(crate::model::xrefs::XrefQuery::Addr(at, name.unwrap_or_else(|| crate::util::hex(at)))))
+        }
+        _ if Some(col) == t.addr_col => own().map(Action::GotoAddr),
+        _ => None,
+    }
+}
+
+/// The cell under `x`. (A clipped cell reports more width than it shows, so the next one begins inside it.)
+fn cell_at(rects: &[egui::Rect], x: f32) -> Option<usize> { rects.iter().rposition(|q| q.left() - 4.0 <= x) }
+
 /// A readable heading for a result column (`call_sites` -> "Call sites"). The SQL console keeps the raw names.
 fn heading(col: &str) -> String {
     match col {
@@ -105,7 +129,7 @@ pub fn show(ui: &mut Ui, id: TableId, ts: &mut TableState, image_base: u64, md: 
             }
         }
     });
-    ui.label(RichText::new(format!("{}  Double-click a row to open it.", id.help())).color(p.muted));
+    ui.label(RichText::new(format!("{}  Coloured cells are links; double-click a row to open it.", id.help())).color(p.muted));
     ui.separator();
     body(ui, Some(id), ts, image_base, Some(md), acts);
 }
@@ -181,6 +205,7 @@ fn grid(ui: &mut Ui, t: &Table, ts: &mut TableState, image_base: u64, md: Option
     }
     let mut click: Option<usize> = None;
     let mut sel: Option<usize> = None;
+    let mut link: Option<Action> = None;
     tb.header(rh + 4.0, |mut h| {
         for (i, c) in t.cols.iter().enumerate() {
             h.col(|ui| {
@@ -203,30 +228,38 @@ fn grid(ui: &mut Ui, t: &Table, ts: &mut TableState, image_base: u64, md: Option
             let r = &t.rows[ri];
             let mut rects: Vec<egui::Rect> = vec![];
             for (ci, cell) in r.iter().enumerate() {
-                let (rect, _) = row.col(|ui| {
+                let (_, cell_resp) = row.col(|ui| {
                     let is_addr = Some(ci) == t.addr_col || t.cols[ci] == "func";
+                    // a link is painted only: the row takes the click (below), so the right-click menu works on it too
+                    let link = cell_action(t, r, ci, image_base).is_some();
+                    let over = link && ui.rect_contains_pointer(ui.max_rect());
+                    if over { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
+                    let style = |x: RichText| { let x = if link { x.color(ui.visuals().hyperlink_color) } else { x }; if over { x.underline() } else { x } };
                     // "used in": the function's name; 0 means nothing refers to it
                     if let (Some(md), "func") = (md, t.cols[ci].as_str()) {
                         match crate::util::parse_num(cell).filter(|v| *v != 0) {
-                            Some(v) => { ui.add(egui::Label::new(RichText::new(md.name_of(v)).monospace()).truncate()); }
+                            Some(v) => { ui.add(egui::Label::new(style(RichText::new(md.name_of(v)).monospace())).selectable(false).truncate()); }
                             None => { ui.label(RichText::new("\u{2013}").color(p.faint)); }
                         }
                         return;
                     }
                     let txt = if is_addr { RichText::new(cell).monospace().color(p.addr) } else { RichText::new(cell) };
-                    ui.add(egui::Label::new(txt).truncate());
+                    ui.add(egui::Label::new(style(txt)).selectable(false).truncate());   // (a selectable label keeps the click to itself)
                 });
-                rects.push(rect);
+                rects.push(cell_resp.rect);   // the whole cell, not just its text
             }
             let resp = row.response();
             // which cell was right-clicked: remembered when the menu opens (the pointer moves afterwards)
             let cell_key = resp.id.with("menu-cell");
             if resp.secondary_clicked() {
-                let c = resp.interact_pointer_pos().and_then(|pp| rects.iter().position(|q| q.x_range().contains(pp.x)));
+                let c = resp.interact_pointer_pos().and_then(|pp| cell_at(&rects, pp.x));
                 resp.ctx.data_mut(|d| d.insert_temp(cell_key, c));
             }
             if resp.clicked() {
                 sel = Some(ri);
+                // the second click of a double-click opens the row instead
+                let c = resp.interact_pointer_pos().and_then(|pp| cell_at(&rects, pp.x));
+                link = c.and_then(|c| cell_action(t, r, c, image_base));
             }
             if resp.double_clicked() {
                 click = Some(ri);
@@ -243,7 +276,22 @@ fn grid(ui: &mut Ui, t: &Table, ts: &mut TableState, image_base: u64, md: Option
                     acts.push(Action::CopyLabeled(r.join("\t"), "row".into()));
                     ui.close_menu();
                 }
-                if let Some(tg) = row_target(t, r, image_base) {
+                ui.separator();
+                let (mut any, target) = (false, row_target(t, r, image_base));
+                for c in 0..r.len() {
+                    let Some(a) = cell_action(t, r, c, image_base) else { continue };
+                    let label = match t.cols[c].as_str() {
+                        "func" | "in_rva" => match (md, &a) { (Some(md), Action::GotoAddr(v)) => format!("Open {}", md.name_of(*v)), _ => "Open the function".into() },
+                        "refs" | "call_sites" => format!("Show all {} uses\u{2026}", r[c]),
+                        _ => "Go to the address".into(),
+                    };
+                    any = true;
+                    if ui.button(label).clicked() {
+                        acts.push(a);
+                        ui.close_menu();
+                    }
+                }
+                if let (false, Some(tg)) = (any, target) {
                     if ui.button("Open").clicked() {
                         acts.push(Action::GotoAddr(tg));
                         ui.close_menu();
@@ -255,10 +303,91 @@ fn grid(ui: &mut Ui, t: &Table, ts: &mut TableState, image_base: u64, md: Option
     if sel.is_some() {
         ts.selected = sel;
     }
+    if let (Some(a), None) = (link, click) {
+        acts.push(a);
+    }
     if let Some(ri) = click {
         ts.selected = Some(ri);
         if let Some(tg) = row_target(t, &t.rows[ri], image_base) {
             acts.push(Action::GotoAddr(tg));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn strings() -> Table {
+        let j: Vec<serde_json::Value> = serde_json::from_str(
+            r#"[{"rva":"0x2000","text":"custom  games\nare disabled","refs":3,"func":"0x1000"},{"rva":"0x2040","text":"unused","refs":0,"func":0}]"#).unwrap();
+        let mut t = Table::from_rows(&j);
+        t.cols = vec!["rva".into(), "text".into(), "refs".into(), "func".into()];
+        t.rows = vec![vec!["0x2000".into(), "custom  games\nare disabled".into(), "3".into(), "0x1000".into()], vec!["0x2040".into(), "unused".into(), "0".into(), "0".into()]];
+        t.addr_col = Some(0);
+        t
+    }
+
+    #[test]
+    fn cells_of_a_string_lead_somewhere() {
+        let t = strings();
+        let go = |r: usize, c: usize| cell_action(&t, &t.rows[r], c, 0x1_8000_0000);
+        assert!(matches!(go(0, 0), Some(Action::GotoAddr(0x2000))));
+        assert!(go(0, 1).is_none());
+        assert!(matches!(go(0, 2), Some(Action::ShowXrefs(crate::model::xrefs::XrefQuery::Addr(0x2000, n))) if n == "custom games are disabled"));
+        assert!(matches!(go(0, 3), Some(Action::GotoAddr(0x1000))));
+        // nothing uses the second one: no dead links
+        assert!(matches!(go(1, 0), Some(Action::GotoAddr(0x2040))));
+        assert!(go(1, 2).is_none() && go(1, 3).is_none());
+    }
+
+    /// Real pointer events on the drawn table: what each click along the first row does.
+    #[test]
+    fn clicks_on_the_drawn_row() {
+        use egui::{pos2, Event, PointerButton, Pos2, RawInput, Rect};
+        let t = strings();
+        let (mut links, mut xrefs, mut plain, mut menu) = (vec![], 0, 0, 0);
+        for x in (6..880).step_by(8) {
+            for button in [PointerButton::Primary, PointerButton::Secondary] {
+                let ctx = egui::Context::default();
+                let mut ts = TableState::default();
+                rebuild_view(&mut ts, &t);
+                let mut acts = vec![];
+                let mut time = 0.0;
+                let mut frame = |events: Vec<Event>, ts: &mut TableState, acts: &mut Vec<Action>| {
+                    time += 0.05;
+                    let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(900.0, 300.0))), time: Some(time), events, ..Default::default() };
+                    let _ = ctx.run(input, |ctx| { egui::CentralPanel::default().show(ctx, |ui| grid(ui, &t, ts, 0x1_8000_0000, None, acts)); });
+                };
+                for _ in 0..3 { frame(vec![], &mut ts, &mut acts); }
+                let at = pos2(x as f32, 44.0);
+                let press = |pressed| Event::PointerButton { pos: at, button, pressed, modifiers: Default::default() };
+                frame(vec![Event::PointerMoved(at)], &mut ts, &mut acts);
+                frame(vec![press(true)], &mut ts, &mut acts);
+                frame(vec![press(false)], &mut ts, &mut acts);
+                frame(vec![], &mut ts, &mut acts);
+                if button == PointerButton::Secondary {
+                    assert!(acts.is_empty(), "a right click followed a link at x={x}");
+                    let mut texts = String::new();
+                    time += 0.05;
+                    let out = ctx.run(RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(900.0, 300.0))), time: Some(time), ..Default::default() },
+                        |ctx| { egui::CentralPanel::default().show(ctx, |ui| grid(ui, &t, &mut ts, 0x1_8000_0000, None, &mut acts)); });
+                    for s in &out.shapes { if let egui::Shape::Text(x) = &s.shape { texts += x.galley.text(); } }
+                    menu += (texts.contains("Show all 3 uses") && texts.contains("Go to the address")) as u32;
+                    continue;
+                }
+                assert!(acts.len() <= 1);
+                match acts.pop() {
+                    Some(Action::GotoAddr(a)) => links.push(a),
+                    Some(Action::ShowXrefs(_)) => xrefs += 1,
+                    Some(_) => panic!("unexpected action"),
+                    None => plain += (ts.selected == Some(0)) as u32,
+                }
+            }
+        }
+        println!("links {links:?} xrefs {xrefs} plain {plain} menu {menu}");
+        assert!(links.contains(&0x2000) && links.contains(&0x1000) && xrefs > 0, "links {links:?}, uses {xrefs}");
+        assert!(plain > 20, "the text cell selects the row: {plain}");
+        assert!(menu > 80, "the right-click menu opens on every cell: {menu}");
     }
 }

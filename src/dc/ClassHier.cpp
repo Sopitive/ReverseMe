@@ -1,5 +1,6 @@
 // dc/ClassHier.cpp -- RTTI class hierarchy and class-hierarchy analysis queries (see ClassHier.h).
 #include "dc/ClassHier.h"
+#include "SafePath.h"
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -24,7 +25,7 @@ std::string DecodeRttiName(const std::string& dec) {
         if (e == std::string::npos) break; i = e + 1;
     }
     std::string q; for (size_t k = parts.size(); k-- > 0; ) { if (parts[k].empty()) continue; if (!q.empty()) q += "::"; q += parts[k]; }
-    return q.empty() ? dec : q;
+    return safepath::Comment(q.empty() ? dec : q);      // (printed inside comments)
 }
 
 namespace {

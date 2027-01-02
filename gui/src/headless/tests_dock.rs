@@ -287,3 +287,44 @@ fn open_messages_leave_the_recompile_page_usable() {
         assert_eq!(h.core.loaded().unwrap().extra.recomp.sel, Some(HELPER_RVA), "and can be clicked");
     }
 }
+
+/// A name in the top bar always goes to its view and never takes one away; the icons on the right show and hide.
+#[test]
+fn names_in_the_bar_go_somewhere_and_icons_switch() {
+    use crate::app::tabs::TableId;
+    let mut h = harness();
+    h.frame();
+    let at = |h: &Harness, id: egui::Id| h.ctx.data(|d| d.get_temp::<Rect>(id)).expect("drawn").center();
+    let name = |n: &'static str| egui::Id::new(("bar", n));
+    let strings = TabKind::Table(TableId::Strings);
+    for _ in 0..2 {   // twice: the second click changes nothing
+        let p = at(&h, name("Functions")); h.click(p);
+        for _ in 0..2 { h.frame(); }
+        assert!(h.core.settings.show_left && dock(&mut h).has(Pane::Functions) && h.core.dialogs.list_focused);
+    }
+    for _ in 0..2 {
+        let p = at(&h, name("Strings")); h.click(p);
+        for _ in 0..3 { h.frame(); }
+        let l = h.core.loaded().unwrap();
+        assert!(l.tabs[l.active] == strings && dock(&mut h).has(Pane::Functions) && !h.core.dialogs.list_focused);
+    }
+    shot(&mut h, "bar");
+    let left = egui::Id::new(("bar-panel", true, false));
+    for want in [false, true] {
+        let p = at(&h, left); h.click(p);
+        for _ in 0..2 { h.frame(); }
+        assert_eq!(dock(&mut h).has(Pane::Functions), want);
+    }
+    // hidden, then asked for by name: back
+    let p = at(&h, left); h.click(p);
+    h.frame();
+    let p = at(&h, name("Functions")); h.click(p);
+    for _ in 0..2 { h.frame(); }
+    assert!(dock(&mut h).has(Pane::Functions));
+    let p = at(&h, egui::Id::new("bar-focus")); h.click(p);
+    h.frame();
+    assert_eq!(dock(&mut h).shape(), "[D];");
+    let p = at(&h, name("Functions")); h.click(p);
+    for _ in 0..2 { h.frame(); }
+    assert!(dock(&mut h).has(Pane::Functions) && dock(&mut h).has(INFO), "asking for the list ends focus mode");
+}

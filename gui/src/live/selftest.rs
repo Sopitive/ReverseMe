@@ -6,10 +6,10 @@ use super::app::Live;
 use crate::headless::soft::Raster;
 use std::time::{Duration, Instant};
 
-struct H { ctx: egui::Context, live: Live, raster: Raster, t0: Instant, size: (usize, usize), events: Vec<egui::Event> }
+pub(super) struct H { pub(super) ctx: egui::Context, pub(super) live: Live, raster: Raster, t0: Instant, size: (usize, usize), events: Vec<egui::Event> }
 
 impl H {
-    fn frame(&mut self) {
+    pub(super) fn frame(&mut self) {
         let mut raw = egui::RawInput::default();
         raw.screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(self.size.0 as f32, self.size.1 as f32)));
         raw.time = Some(self.t0.elapsed().as_secs_f64());
@@ -28,7 +28,7 @@ impl H {
         self.raster.clear(bg);
         self.raster.paint(&prims, 1.0);
     }
-    fn settle(&mut self, secs: f32, done: impl Fn(&Live) -> bool) -> bool {
+    pub(super) fn settle(&mut self, secs: f32, done: impl Fn(&Live) -> bool) -> bool {
         let end = Instant::now() + Duration::from_secs_f32(secs);
         loop {
             self.frame();
@@ -37,13 +37,17 @@ impl H {
             std::thread::sleep(Duration::from_millis(30));
         }
     }
+    /// Click at a point.
+    pub(super) fn click(&mut self, at: egui::Pos2) {
+        for pressed in [true, false] { self.events = vec![egui::Event::PointerMoved(at), egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() }]; self.frame(); }
+    }
     /// Turn the wheel over a point.
     fn wheel(&mut self, at: egui::Pos2, y: f32) {
         self.events = vec![egui::Event::PointerMoved(at), egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, y), modifiers: Default::default() }];
         for _ in 0..4 { self.frame(); std::thread::sleep(Duration::from_millis(12)); }
     }
-    fn wait(&mut self, secs: f32) { let end = Instant::now() + Duration::from_secs_f32(secs); while Instant::now() < end { self.frame(); std::thread::sleep(Duration::from_millis(30)); } }
-    fn shot(&mut self, dir: &Option<std::path::PathBuf>, name: &str) {
+    pub(super) fn wait(&mut self, secs: f32) { let end = Instant::now() + Duration::from_secs_f32(secs); while Instant::now() < end { self.frame(); std::thread::sleep(Duration::from_millis(30)); } }
+    pub(super) fn shot(&mut self, dir: &Option<std::path::PathBuf>, name: &str) {
         let Some(d) = dir else { return };
         for _ in 0..3 { self.frame(); }
         let p = d.join(format!("{name}.png"));
@@ -53,7 +57,8 @@ impl H {
 
 pub fn run(args: &[String]) -> i32 {
     let arg = |k: &str| args.iter().position(|a| a == k).and_then(|i| args.get(i + 1)).cloned();
-    let Some(target) = arg("--target") else { eprintln!("--self-test needs --target <rmtarget.exe>"); return 2 };
+    let (data, data_prefix, only) = (arg("--data-target"), arg("--prefix").unwrap_or_default(), args.iter().any(|a| a == "--only-data"));
+    let Some(target) = arg("--target").or(data.clone().filter(|_| only)) else { eprintln!("--self-test needs --target <rmtarget.exe>"); return 2 };
     let shots = arg("--shots").map(std::path::PathBuf::from);
     if let Some(d) = &shots { let _ = std::fs::create_dir_all(d); }
     let mut fails = 0;
@@ -74,6 +79,12 @@ pub fn run(args: &[String]) -> i32 {
     let size = (1300, 860);
     let mut h = H { ctx, live, raster: Raster::new(size.0, size.1, egui::Color32::BLACK), t0: Instant::now(), size, events: vec![] };
     check("connected to the live server", h.live.client.is_some(), h.live.error.clone());
+    if only {
+        if let Some(d) = &data { super::selftest_data::run(&mut h, &mut check, &shots, d, &data_prefix); }
+        let _ = std::fs::remove_dir_all(&annot);
+        println!("\n{fails} failed");
+        return (fails > 0) as i32;
+    }
     h.live.launch();
     let up = h.settle(40.0, |l| l.pid.is_some());
     check("Launch starts the target and attaches to it", up, h.live.error.clone());
@@ -711,13 +722,14 @@ pub fn run(args: &[String]) -> i32 {
         check("profiler: launched a target to profile", false, h.live.error.clone());
     }
     kill(pid5);
+    if let Some(d) = &data { super::selftest_data::run(&mut h, &mut check, &shots, d, &data_prefix); }
 
     let _ = std::fs::remove_dir_all(&annot);
     println!("\n{fails} failed");
     (fails > 0) as i32
 }
 
-fn kill(pid: i64) {
+pub(super) fn kill(pid: i64) {
     let mut c = if cfg!(windows) { let mut c = std::process::Command::new("taskkill"); c.args(["/F", "/PID"]); c } else { std::process::Command::new("kill") };
     let _ = c.arg(pid.to_string()).stdout(std::process::Stdio::null()).status();
 }

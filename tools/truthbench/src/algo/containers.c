@@ -1,4 +1,4 @@
-/* truthbench: linked list, hash table, ring buffer (MIT, Sopitive / ReverseMe). */
+/* truthbench: linked list, hash table, ring buffer (Apache-2.0, Sopitive / ReverseMe). */
 #include <stdlib.h>
 #include <string.h>
 #include "tb.h"

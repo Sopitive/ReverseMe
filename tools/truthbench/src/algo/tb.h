@@ -1,4 +1,4 @@
-/* truthbench hand-written corpus: shared declarations (MIT, Sopitive / ReverseMe). */
+/* truthbench hand-written corpus: shared declarations (Apache-2.0, Sopitive / ReverseMe). */
 #ifndef TB_H
 #define TB_H
 #include <stddef.h>

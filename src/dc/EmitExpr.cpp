@@ -809,6 +809,11 @@ std::string CPrinter::exprP(const EP& e, int& prec, bool fl) {
         for (size_t i = 1; i < argEnd; ++i) {
             if (i > 1) s += ", ";
             const ParamInfo* pi = sm && i - 1 < sm->params.size() ? &sm->params[i - 1] : nullptr;
+            if (fn.sysv && i <= 8 && (e->fregs >> (i - 1) & 1)) {      // a double among `...`: printed as one, or it would be passed as an integer
+                const EP& v = A[i]->op == Op::Bitcast && IsFloatish(*this, A[i]->a[0]) ? A[i]->a[0] : A[i];
+                if (IsFloatish(*this, v)) { s += expr(v, P_ASSIGN + 1); continue; }
+                if (v->size == 8) { s += "COERCE_DOUBLE(" + intExpr(v, P_ASSIGN + 1) + ")"; continue; }
+            }
             if (ownProto && !pi && i <= 4 && (e->fregs >> (i - 1) & 1) && !IsFloatish(*this, A[i]) && A[i]->size <= 8) {   // its xmm slot (prototype above)
                 s += std::string(A[i]->size == 8 ? "COERCE_DOUBLE(" : "COERCE_FLOAT(") + intExpr(A[i], P_ASSIGN + 1) + ")"; continue;
             }
@@ -1397,6 +1402,15 @@ std::string CPrinter::knownCall(const std::string& callee, const EP& e, int& pre
         if (n) s += ", ";
         const EP& x = e->a[i];
         const char* t = n < pr->params.size() ? pr->params[n] : "";
+        // memcpy behind `mov r8d, r8d; jmp memcpy`: only the low half of the count gets there, and the text says so
+        if (n == 2 && call && e->name.empty() && e->a[0]->op == Op::Global) {
+            const Summary* w = memWrapper((uint32_t)e->a[0]->k);
+            if (w && w->wrapExt) {
+                const bool small = x->op == Op::Const && (x->k & 0xFFFFFFFFu) < 0x80000000u;
+                s += small ? expr(Cst(x->k & 0xFFFFFFFFu, 4), P_ASSIGN + 1) : std::string(w->wrapExt == 1 ? "(unsigned int)" : "(int)") + intExpr(x, P_UNARY);
+                continue;
+            }
+        }
         if (!*t) { s += wideArg(x); continue; }
         bool voidp = strstr(t, "void *") != nullptr;
         std::string lit;
@@ -1593,6 +1607,8 @@ std::string CPrinter::vecExpr(const EP& e, char want) {
         return cast("_mm_move_epi64(" + vecExpr(x->a[0], 'i') + ")", 'i');
     if (EP i = ScalarInt(*this, x))
         return cast(std::string(i->size == 8 ? "_mm_cvtsi64_si128(" : "_mm_cvtsi32_si128(") + intExpr(i, P_ASSIGN + 1) + ")", 'i');
+    if (x->size < 4 && e != x)   // a byte or word with zeros above it (vpbroadcastb/w from memory): its bits, not its value as a float
+        return cast(std::string("_mm_cvtsi32_si128((") + (x->size == 1 ? "unsigned __int8)(" : "unsigned __int16)(") + expr(x, P_ASSIGN + 1) + "))", 'i');
     uint8_t sw = x->size;   // a 16-byte register whose variable is a scalar double (`v4`, width 8): its low lane is a double
     if (x->op == Op::Var && web((int)x->k) && web((int)x->k)->isFloat && !isWideVar(x)) sw = web((int)x->k)->width;
     if (sw == 8) return cast("_mm_set_sd(" + expr(x, P_ASSIGN + 1, true) + ")", 'd');

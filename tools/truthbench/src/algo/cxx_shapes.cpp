@@ -1,4 +1,4 @@
-// truthbench: C++ classes, virtual calls, templates, exceptions (MIT, Sopitive / ReverseMe).
+// truthbench: C++ classes, virtual calls, templates, exceptions (Apache-2.0, Sopitive / ReverseMe).
 #include <cstdio>
 #include <cstring>
 #include <cmath>

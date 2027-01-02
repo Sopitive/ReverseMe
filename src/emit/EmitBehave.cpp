@@ -93,7 +93,7 @@ bool ReadModule(const std::string& pePath, Module& m) {
     std::string b = ReadAll(fs::path(pePath));
     if (b.size() < 0x400) return false;
     uint32_t e; memcpy(&e, b.data() + 0x3C, 4);
-    if (e + 0x108 > b.size()) return false;
+    if ((size_t)e + 0x108 > b.size()) return false;
     size_t opt = e + 24;
     memcpy(&m.base, b.data() + opt + 24, 8);
     memcpy(&m.sizeOfImage, b.data() + opt + 56, 4);

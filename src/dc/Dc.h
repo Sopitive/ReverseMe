@@ -47,6 +47,7 @@ struct DecompileOptions {
     LineMap* lineMap = nullptr;   // filled by the printer when set (`func --linemap`); never changes the text
     bool compilable = false; // `func --compilable`: pointer arguments of direct calls cast to the callee's
                              // integer parameters, for a translation unit that prototypes every callee
+    const std::function<void(const struct PrintedFn&)>* printed = nullptr;   // with lineMap: called once with what was printed (dc/Printed.h)
     bool showCookie = false; // `func --gs-cookie`: keep the MSVC /GS stack-cookie set-up and the
                              // __security_check_cookie epilogue check visible (elided by default)
 };
@@ -58,10 +59,12 @@ struct VerifyReport {
 };
 
 class GoModule;
+class SysvModule;
 class Decompiler {
 public:
     explicit Decompiler(std::shared_ptr<Image> im);
     std::shared_ptr<GoModule> go;      // a Go program: names, types and signatures from its own tables (GoAbi.h); null otherwise
+    std::shared_ptr<SysvModule> sysv;  // a Linux program: what its functions take and return (SysvAbi.h); null otherwise
     const Image& image() const { return *im_; }
 
     // Display names (function / data rva -> name). Null = sub_<VA> / IDA-style data names.
@@ -102,6 +105,10 @@ public:
     // A worker hands the summaries it settled (those not in `before`) to the process that forked it: Hdr | records, as the cache file.
     std::vector<uint8_t> exportSummaries(const std::unordered_set<uint32_t>& before) const;
     size_t absorbSummaries(const std::vector<uint8_t>& blob);   // adds the ones not held yet; returns how many
+    size_t openBelow(uint32_t rva);
+    // For a process that only prints a first, quick version (Cli.cpp `func --quick`): callees are looked at `depth` levels down, nothing is saved.
+    void quickOnly(int depth) { quickDepth_ = depth; cacheFile_.clear(); }
+    void reloadIfWritten();       // reloadSummaryCache when the file changed since this process last read it
     size_t reloadSummaryCache();   // summaries other processes persisted since this one loaded: added to the in-memory ones (never replacing)
     void warmSummaries(const std::vector<uint32_t>& rvas);   // settle every callee summary (then persist them): before forking sweep workers
     // Closed-world facts for `--devirt=cha` (VtFacts.h) and the sink a facts sweep collects observations into.
@@ -120,6 +127,7 @@ private:
     uint32_t factsHash_ = 0;                  // facts_->hash(), computed once (syncMode runs on every top-level summary lookup)
     std::vector<std::pair<uint32_t, VtObs>>* obsSink_ = nullptr;
     std::unordered_map<uint32_t, Summary> sums_;
+    std::function<const Summary*(uint32_t)> settled() const { return [this](uint32_t t) -> const Summary* { auto i = sums_.find(t); return i == sums_.end() ? nullptr : &i->second; }; }
     // Tarjan state of the on-demand summary search (see Dc.cpp, summary())
     struct Frame { uint32_t rva; int index, low; bool self; };
     std::vector<Frame> dfs_;                    // summary() analyses in progress
@@ -144,6 +152,8 @@ private:
     void syncMode();
     std::string modeFile(const std::string& file) const;
     size_t cacheDirty_ = 0, cacheLoaded_ = 0;
+    int quickDepth_ = 0;     // quickOnly()
+    int64_t cacheSeen_ = 0;   // the summary file as last read: its write time and size, mixed
 public:
     // Readable output prints void for a function every direct caller ignores (RetUse.h): the set comes from the module scan,
     // persisted next to the summaries (<sha16>.dcvoid) so a single `func` does not repeat it.

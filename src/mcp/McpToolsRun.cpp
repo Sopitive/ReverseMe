@@ -41,8 +41,17 @@ bool Safe(const std::string& v, const char* k, std::string& err) {
         err = std::string("`") + k + "` must be one line"; return false; }
     return true;
 }
+// Models mix up `function`, `target` and `address`. Each takes a name, an RVA or a VA, so any of them will do when the one
+// this tool asks for is missing. Not `name`: in names_set that is the new name.
+const Value& SameThing(const Value& a, const std::string& k) {
+    static const char* const group[] = { "function", "target", "address" };
+    if (k == "function" || k == "target" || k == "address")
+        for (const char* g : group) if (k != g && a[g].isStr() && !a[g].s.empty()) return a[g];
+    return a[k.c_str()];
+}
 bool Need(const Value& a, const char* k, std::string& out, std::string& err) {
-    const Value& v = a[k];
+    const Value& v = a[k].isNull() ? SameThing(a, k) : a[k];
+    if (v.isNum()) { err = std::string("`") + k + "` must be a string, e.g. \"0x180001A30\""; return false; }
     if (!v.isStr() || v.s.empty()) { err = std::string("missing required string argument `") + k + "`"; return false; }
     out = v.s;
     return Safe(out, k, err);
@@ -647,7 +656,7 @@ Value ShapeResult(const Options& opt, const Plan& plan, const Page& pg, const pl
     if (r.timedOut)
         return ErrorResult("timed out after " + std::to_string(timeout > 0 ? timeout : opt.timeoutSec) + " s: " + cmd +
                            "\nNarrow the query, or pass a larger timeout_sec.");
-    const std::string err = CleanStderr(r.err, 6000);
+    const std::string err = CleanStderr(r.err, r.exitCode == 0 ? 1 << 20 : 6000);   // (a success: cut below, where the rest is counted)
     if (r.crashed || r.exitCode != 0) {
         std::string msg = cmd + "\nfailed (" + (r.crashed ? std::string("crashed") : "exit status " + std::to_string(r.exitCode)) + ")";
         if (!err.empty()) msg += ":\n" + err;
@@ -694,7 +703,14 @@ Value ShapeResult(const Options& opt, const Plan& plan, const Page& pg, const pl
           for (const char* k : { "warn", "note", "error", "did you mean", "hint", "caveat", "truncat", "not found", "ambiguous" })
               if (low.find(k) != std::string::npos) { notes += l + "\n"; break; }
       } }
-    if (!notes.empty() && notes.size() < 2000) content.push_back(TextBlock("[stderr]\n" + notes));
+    if (notes.size() > 2000) {       // keep whole lines, and say how many more there were
+        size_t cut = notes.rfind('\n', 2000);
+        if (cut == std::string::npos) { cut = 2000; while (cut && (notes[cut] & 0xC0) == 0x80) --cut; }   // one very long line
+        const long long more = std::count(notes.begin() + (long long)std::min(cut + 1, notes.size()), notes.end(), '\n');
+        notes = notes.substr(0, cut) + "\n[reverseme-mcp] " + (more ? N(more) + " more line(s) of warnings not shown" : std::string("the line was cut")) +
+                "; run the same command in a terminal to see them all.\n";
+    }
+    if (!notes.empty()) content.push_back(TextBlock("[stderr]\n" + Utf8Clean(notes)));
     res["content"] = Value(content);
     res["isError"] = Value(false);
     return Value(res);

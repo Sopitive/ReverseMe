@@ -49,6 +49,8 @@ enum class FK : uint8_t {   // Flags kinds (what produced the flags)
     Cmp, Sub, Add, Test, Logic, Inc, Dec, Neg, Shift, FCmp, Bt, Unknown, Mul /* imul */, UMul /* mul */,
     Adc, Sbb,   // a[3] = the incoming flags (carry in)
     ZeroCount, PopCount,
+    Blsr,       // blsr, blsmsk: CF = the source was zero
+    PTest,      // r, a = byte masks of the two comparisons: all ones = ZF, CF
 };
 
 enum CondCode : uint8_t { CC_O, CC_NO, CC_B, CC_AE, CC_E, CC_NE, CC_BE, CC_A, CC_S, CC_NS, CC_P, CC_NP, CC_L, CC_GE, CC_LE, CC_G };
@@ -300,6 +302,7 @@ struct Function {
     size_t ninsns = 0;                   // instructions lifted into live blocks
     size_t ndecoded = 0;                 // instructions decoded
     bool noSaves = false;   // the convention has no callee-saved registers but the frame pointer (Go): a store of another unwritten register is no save
+    bool sysv = false;      // System V convention (SysvAbi.h): RSI and RDI are arguments, no xmm register is saved
     uint32_t extentEnd = 0;
     // Lift facts for the semantic checker (Sem.cpp): the decoded instruction
     // ranges of the live blocks and the call sites the lifter treats as noreturn.

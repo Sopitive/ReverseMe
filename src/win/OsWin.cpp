@@ -373,3 +373,14 @@ bool Spawn(const SpawnArgs& a, unsigned long flags, int& pid, std::string& err) 
 }
 
 } // namespace liveos
+
+// Without this mode the console prints an escape character instead of obeying it (TermSafe.h). The mode belongs to the console, not to
+// us, so it is put back at exit.
+void rm_win_console_ignore_escapes() {
+    static DWORD old[2]; static HANDLE h[2];
+    for (int i = 0; i < 2; ++i) {
+        h[i] = GetStdHandle(i ? STD_ERROR_HANDLE : STD_OUTPUT_HANDLE);
+        if (!h[i] || h[i] == INVALID_HANDLE_VALUE || !GetConsoleMode(h[i], &old[i]) || !(old[i] & 4) || !SetConsoleMode(h[i], old[i] & ~4u)) h[i] = nullptr;
+    }
+    atexit([] { fflush(stdout); fflush(stderr); for (int i = 1; i >= 0; --i) if (h[i]) SetConsoleMode(h[i], old[i]); });
+}

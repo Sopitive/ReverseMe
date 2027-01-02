@@ -11,7 +11,7 @@ void AddEnvVars(std::vector<EnvVar>& v) {
     v.push_back({"REVERSEME_ANNOT_DIR", S, "the annotations directory itself (overrides REVERSEME_ROOT for names\n"
         "and tags). Point it at a COPY of the store to experiment safely."});
     v.push_back({"REVERSEME_TOOLS", S, "the tools/ directory `sdk refbuild` reads its recipes (sdk/recipes/*.json) and tools/msvc/cl_wine.sh from\n"
-        "(default: next to the binary, REVERSEME_ROOT/tools, ./tools). RM_SDKNAMES_CACHE moves the source / reference cache."});
+        "(default: tools/ next to the binary or above it; never the current folder or REVERSEME_ROOT). RM_SDKNAMES_CACHE moves the source / reference cache."});
     v.push_back({"RM_SDKNAMES_CACHE", S, "moves `sdk refbuild`'s source / reference-build cache (default ~/.cache/reverseme-sdknames).\n"
         "`sdk detect|members|auto`'s tier-2 version detection (docs/SDK.md \"version detection\") looks for already-built\n"
         "references under <this>/refs/<lib>-* the same way; it never builds one itself."});
@@ -25,6 +25,8 @@ void AddEnvVars(std::vector<EnvVar>& v) {
     v.push_back({"REVERSEME_SYMSTORE", S, "symbol store roots (':'-separated; `symstore add` writes the first) where old builds'\n"
         "exe + pdb are kept, symsrv layout. `crash`, `symbolize` and `profile` look there. Default\n"
         "~/.cache/reverseme/symstore."});
+    v.push_back({"DEBUGINFOD_URLS", S, "debuginfod servers (space-separated) `symstore fetch` would ask for an ELF program's debug\n"
+        "file; without it /etc/debuginfod/*.urls, else the public one. Nothing is asked without --yes."});
     v.push_back({"RM_MSVC_CL", S, "the cl `msvcbuild` runs when --cl is not given: cl.exe, or a wrapper that runs it under wine\n"
         "(default: ~/tools/msvc/cl.sh, else cl on PATH)."});
     v.push_back({"RM_MSVC_TOOL", S, "the tool of the toolset a wine cl wrapper runs in place of cl.exe (link.exe, lib.exe); `msvcbuild --link` sets it."});
@@ -130,7 +132,7 @@ void AddEnvVars(std::vector<EnvVar>& v) {
     v.push_back({"RM_IMPORT_ONLY", T, "inside the IDA GUI: categories ida_export.py exports (names,types,protos,locals,comments,\n"
         "funcs,bookmarks; default all)."});
     v.push_back({"REVERSEME_UNDNAME", T, "MSVC demangler used when the built-in one cannot (default llvm-undname)."});
-    v.push_back({"TYPESAFE_API_KEY", T, "API key for the Jev classifier (`classifier`; or JEV_API_KEY, or api_key= in ./.env or ~/.env)."});
+    v.push_back({"TYPESAFE_API_KEY", T, "API key for the Jev classifier (`classifier`; or JEV_API_KEY, or api_key= in ~/.env)."});
     v.push_back({"JEV_API_KEY", T, "alternative name for TYPESAFE_API_KEY."});
     v.push_back({"REVERSEME_POLICY_FILE", T, "read the administrator policy from this file instead of /etc/reverseme/policy.json\n"
         "(%ProgramData%\\ReverseMe\\policy.json on Windows): {\"ai\": false} turns `ai` and every classifier that sends code off this computer off."});

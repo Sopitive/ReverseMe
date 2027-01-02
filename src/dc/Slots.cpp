@@ -71,7 +71,7 @@ void ConvertStackSlots(Function& fn, const SummaryFn& sum, bool preserveHome) {
                 if (s.k != SK::Store || !s.addr || s.addr->op != Op::StackAddr || !s.val || s.val->op != Op::Var) continue;
                 int v = (int)s.val->k; if (fn.vars[v].version != -1) continue;
                 const Loc& l = fn.locs[fn.vars[v].loc];
-                bool cs = fn.noSaves ? l.kind == LocKind::Reg && l.idx == RBP : (l.kind == LocKind::Reg && (l.idx == RBX || l.idx == RBP || l.idx == RSI || l.idx == RDI || l.idx >= R12)) ||
+                bool cs = fn.noSaves ? l.kind == LocKind::Reg && l.idx == RBP : fn.sysv ? l.kind == LocKind::Reg && (l.idx == RBX || l.idx == RBP || l.idx >= R12) : (l.kind == LocKind::Reg && (l.idx == RBX || l.idx == RBP || l.idx == RSI || l.idx == RDI || l.idx >= R12)) ||
                           (l.kind == LocKind::Xmm && l.idx >= 6 && l.idx < 16);
                 auto fw = firstWrite.find(fn.vars[v].loc);
                 if (cs && (fw == firstWrite.end() || fw->second > s.ip)) saveOffs.insert((int64_t)s.addr->k);
@@ -312,6 +312,8 @@ void ConvertStackSlots(Function& fn, const SummaryFn& sum, bool preserveHome) {
                 if (!inner && !reach && x + sz < end) end = sz <= 8 && end - x > 8 ? std::min<int64_t>(end, x + 16) : x + sz;
             }
         }
+        // below `and rsp, -32` (or an alloca) offsets are 16 MiB lower (Lift.cpp): nothing reaches across that gap, which is no memory
+        if (x < -0x1000000) end = std::min(end, std::max(x + 8, -(-x / 0x1000000) * 0x1000000));
         const int64_t lo = x < 0 && countedDown.count(x) ? belowOf(x) : x;
         esc.push_back({ lo, end });
         if (getenv("REVERSEME_DC_TRACE")) fprintf(stderr, "[dc] escaped frame 0x%llX..0x%llX (fn 0x%X)\n", (long long)x, (long long)end, fn.rva);

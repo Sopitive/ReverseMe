@@ -28,11 +28,16 @@ struct ProcResult {
     std::string out, err;
 };
 
+// What the kernel lets a command do (McpConfine.cpp). Made once; nullptr + note when this system cannot.
+struct Confine { int ruleset = -1; std::vector<std::string> env; };
+const Confine* ReadOnlyConfine(const std::vector<std::string>& writable, const std::string& tempDir, std::string& note);
+bool EnterConfine(const Confine& c);
+
 // Runs argv[0] with argv (no shell, no PATH search), stdin on the null device,
 // stdout and stderr captured. timeoutMs <= 0 = no deadline. The child is killed
 // (its whole process group on Linux) at the deadline or when *cancel turns true.
 ProcResult RunProcess(const std::vector<std::string>& argv, int timeoutMs,
-                      const std::atomic<bool>* cancel, size_t maxOut);
+                      const std::atomic<bool>* cancel, size_t maxOut, const Confine* confine = nullptr);
 
 // This executable's absolute path ('/' separators).
 std::string SelfExe();

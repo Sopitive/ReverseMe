@@ -14,7 +14,9 @@ namespace dc {
 constexpr int kMaxStackParams = 60;
 
 class GoModule;
+class SysvModule;
 struct LiftEnv {
+    SysvModule* sysv = nullptr;   // a Linux program: the System V convention (SysvAbi.h)
     GoModule* go = nullptr;    // a Go program: its calling convention and function bounds (GoAbi.h)
     const Image* im = nullptr;
     // Direct callee never returns (summary-driven). May be null.

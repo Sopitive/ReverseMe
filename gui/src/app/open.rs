@@ -111,11 +111,19 @@ impl Core {
     }
 
     pub fn start_background_loads(&mut self) {
+        if let (Some(dir), Some((m, sha, at))) = (self.jobs.be.as_ref().map(|b| b.env.store_dir()), self.loaded().map(|l| (l.md.name.clone(), l.md.sha.clone(), l.md.names_at))) {
+            let jobs = self.jobs.clone();
+            self.names_watch.follow(&jobs, &m, dir, &sha, at);
+        }
         self.load_comments();
         self.load_patches();
         self.load_numfmts();
         let Screen::Main(l) = &mut self.screen else { return };
         let (md, name) = (l.md.clone(), l.md.name.clone());
+        if let Some(f) = md.funcs.iter().filter(|f| f.size >= 16).min_by_key(|f| f.size).map(|f| f.rva) {
+            let n = name.clone();
+            self.jobs.spawn("Getting the decompiler ready", move |be, c| crate::model::loaders::get_ready(be, &n, f, c), |_, _| {});
+        }
         let c = spawn_attribution(&self.jobs, md.clone());
         l.attribution.start(c);
         let n2 = name.clone();

@@ -1,5 +1,6 @@
 // live/CallLog.cpp -- see CallLog.h.
 #ifndef _WIN32   // Linux only: ptrace, perf_event_open, /proc (the Windows build has its own live backend)
+#include "TempPath.h"
 #include "live/CallLog.h"
 #include "live/LiveTarget.h"
 #include "live/Inject.h"
@@ -246,10 +247,7 @@ void ResumeAll(std::vector<Stopped>& st) { for (auto& s : st) ptrace(PTRACE_DETA
 
 // ---- the session file ----
 std::string SessionPath(int pid) {
-    const char* rt = getenv("XDG_RUNTIME_DIR");
-    std::string dir = std::string(rt && *rt ? rt : "/tmp") + "/reverseme";
-    mkdir(dir.c_str(), 0700);
-    return dir + "/calllog-" + std::to_string(pid) + ".txt";
+    return tmppath::RunDir() + "/calllog-" + std::to_string(pid) + ".txt";
 }
 struct LogSession {
     int pid = 0; std::string module; uint64_t base = 0;

@@ -142,11 +142,12 @@ bool Decompile(const std::string& pePath, uint32_t rva, bool ir, const NameFn& f
 }
 
 bool DecompileLineMap(const std::string& pePath, uint32_t rva, const NameFn& fnName, const NameFn& dataName,
-                      std::string& out, std::string& err, dc::LineMap& lm, const dc::Inspection* inspect) {
+                      std::string& out, std::string& err, dc::LineMap& lm, const dc::Inspection* inspect,
+                      const std::function<void(const dc::PrintedFn&)>* printed) {
     dc::Decompiler* d = Get(pePath, err);
     if (!d) return false;
     d->fnName = fnName; d->dataName = dataName; d->typeDb = g_types; d->flowOn = g_flow;
-    dc::DecompileOptions o; o.compilable = g_compilable; o.siteMarks = false; o.nameLocals = g_nameLocals; o.showCookie = g_showCookie; o.inspect = inspect; o.lineMap = &lm;   // (showCookie: the GUI GS-cookie box)
+    dc::DecompileOptions o; o.compilable = g_compilable; o.siteMarks = false; o.nameLocals = g_nameLocals; o.showCookie = g_showCookie; o.inspect = inspect; o.lineMap = &lm; o.printed = printed;   // (showCookie: the GUI GS-cookie box)
     return d->decompile(rva, out, err, o);
 }
 
@@ -351,6 +352,7 @@ bool ScanGadgets(const std::string& pePath, std::vector<Gadget>& out, std::strin
 bool Emulate(const std::string& pePath, uint32_t rva, const EmuIn& in, EmuOut& out, std::string& err) {
     dc::Decompiler* d = Get(pePath, err);
     if (!d) { err = "load failed: " + err; return false; }
+    if (d->sysv) { err = "this runs functions with Windows' calling convention; Linux programs are not supported here yet"; return false; }
     std::string why;
     if (!dc::SemEmuAvailable(why)) { err = why; return false; }
     bool ok = false;
@@ -836,6 +838,8 @@ void WarmSummaries(const std::string& pePath, const std::vector<uint32_t>& rvas,
     if (d) d->warmSummaries(rvas, jobs, isolate);
 }
 void PreWarm(const std::string& pePath, uint32_t rva) {
+    // a long-lived process (the app's) picks up what the background analysis of the same file has settled meanwhile
+    if (!getenv("REVERSEME_DC_NOCACHE")) { std::string e; if (dc::Decompiler* d = Get(pePath, e)) d->reloadIfWritten(); }
 #ifndef _WIN32
     if (getenv("REVERSEME_DC_NOCACHE") || getenv("REVERSEME_DC_DEPTH")) return;
     std::string err; dc::Decompiler* d = Get(pePath, err);
@@ -846,6 +850,11 @@ void PreWarm(const std::string& pePath, uint32_t rva) {
     (void)pePath; (void)rva;
 #endif
 }
+size_t OpenBelow(const std::string& pePath, uint32_t rva) {
+    std::string e; dc::Decompiler* d = Get(pePath, e); if (!d) return 0;
+    d->reloadIfWritten(); return d->openBelow(rva);
+}
+void QuickOnly(const std::string& pePath, int depth) { std::string e; if (dc::Decompiler* d = Get(pePath, e)) d->quickOnly(depth); }
 void ReloadSummaries(const std::string& pePath) {
     std::string err; dc::Decompiler* d = Get(pePath, err);
     if (d) d->reloadSummaryCache();

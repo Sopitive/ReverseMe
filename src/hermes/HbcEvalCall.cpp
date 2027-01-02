@@ -17,7 +17,8 @@ void FnCtx::EvalCall(int i) {
         else if (!strncmp(oi.name, "CallBuiltin", 11)) { argc = in.v[2]; callee = Txt("builtin#" + std::to_string(in.v[1])); }
         else { argc = in.v[2]; callee = Use(in.v[1], true, true); }
         if (argc) thisE = frameArg(argc, 0);
-        for (uint32_t k = 1; k < argc; ++k) args.push_back(frameArg(argc, k));
+        const uint32_t room = std::min(f.frameSize, 65536u);      // (a damaged operand claims up to 4 billion)
+        for (uint32_t k = 1; k < argc; ++k) { if (k > room) { args.push_back(Txt("<" + std::to_string(argc - k) + " more, outside the frame>")); break; } args.push_back(frameArg(argc, k)); }
     }
     Expr e; e.strs = callee.strs; std::string at;
     bool req = callee.text == "require" || callee.text == "importDefault" || callee.text == "importAll" || callee.hint == "require" || callee.hint == "importDefault" || callee.hint == "importAll";

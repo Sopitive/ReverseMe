@@ -215,9 +215,14 @@ fn strings(ui: &mut Ui, st: &FnState, acts: &mut Vec<Action>) {
             ui.label(RichText::new(format!("{} string(s) used", t.rows.len())).strong());
             for r in &t.rows {
                 let rva = crate::util::parse_num(&r[0]).unwrap_or(0);
-                if ui.link(RichText::new(format!("\"{}\"", r[1])).color(p.string)).on_hover_text("Show these bytes").clicked() {
-                    acts.push(Action::GotoAddr(rva));
-                }
+                ui.horizontal_wrapped(|ui| {
+                    if ui.link(RichText::new(format!("\"{}\"", r[1])).color(p.string)).on_hover_text("Show these bytes").clicked() {
+                        acts.push(Action::GotoAddr(rva));
+                    }
+                    if ui.link("uses").on_hover_text("List every place that uses this text").clicked() {
+                        acts.push(Action::ShowXrefs(crate::model::xrefs::XrefQuery::Addr(rva, r[1].chars().take(60).collect())));
+                    }
+                });
             }
         }
         Slot::Failed(e) => {

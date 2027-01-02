@@ -140,6 +140,51 @@ void AddVerbsFlow(std::vector<VerbDoc>& v) {
         "whyreached reach callsites fieldread howto:reachability",
         "all"});
 
+    v.push_back({"slice", "", "flow",
+        "only the lines of a decompiled function that matter for one of them",
+        "reverseme slice <module> <fn> --at <address> | --to <callee> | --line N [--json]\n"
+        "reverseme slice <module> <fn> --var <name> [--at <address> | --line N] [--json]\n"
+        "reverseme slice <module> <fn> ... --forward [--json]\n",
+        "<module>   the binary (file name); `<module>+0xRVA` also works\n"
+        "<fn>       the function: name, RVA, VA or sub_<VA> (may be left out with --at)\n",
+        "--at <address>   the line an instruction belongs to: RVA, VA or +offset into the function\n"
+        "--line N         line N as `func --linemap` counts them\n"
+        "--to <callee>    every call of this function: name, RVA or import name\n"
+        "--var <name>     a variable as the C names it (v5, a1): every line that sets it. With --at or\n"
+        "                 --line: its value when that line starts\n"
+        "--forward        what the line or value affects, instead of what leads to it\n"
+        "--json           one object: direction, target, target_lines[], shown, total, uncertain,\n"
+        "                 inputs[], notes[], lines[] {n, role, text, primary, insns[]}. n is the line\n"
+        "                 number of `func --linemap`; role is target, kept, uncertain, context (only\n"
+        "                 encloses a kept line) or frame (brace, label, declaration)\n"
+        "--no-class --no-user-types --no-project   as for `func`\n"
+        "--dll <path>     analyse this file under the module name\n",
+        "Backwards (the default) keeps every statement that can change what the target line computes\n"
+        "or whether and how often it runs: values through variables, the stack, memory and loops, the\n"
+        "conditions around it, and each return, break, goto or call that does not return which would\n"
+        "skip it. Removing the other lines leaves the target's values as they were.\n"
+        "Kept because uncertain: what could not be ruled out, such as a store through an unrelated\n"
+        "pointer, or memory that a call may read or change. These lines are marked /*?*/. Two accesses\n"
+        "count as separate only when both are fixed stack or global addresses, or the same unchanged\n"
+        "pointer with different offsets, or a stack variable whose address is never given away. Small\n"
+        "callees are read to see whether they touch memory at all.\n"
+        "Not covered: exceptions, other threads, and a loop or call that is left out and never ends\n"
+        "(the notes count them). The decompiled text is taken as correct (`func --check` tests it).\n"
+        "Exit status: 0 ok, 1 no such line, variable or call, 2 usage or file, 3 cannot decompile,\n"
+        "4 no such function.\n",
+        "  // slice back from 0x180012345: 9 of 64 lines shown, 2 of them kept because uncertain ...\n"
+        "  // depends on the caller's a1, a3      parameters whose incoming value matters\n"
+        "  v5 = *(_DWORD *)(a1 + 8);\n"
+        "  // ... 12 lines                        left out here\n"
+        "  *(_DWORD *)(a2 + 4) = v5;  /*?*/       kept because uncertain\n"
+        "  return v6;  /*<== target*/\n"
+        "An `if` whose body is left out prints `;` there, so the text stays C.\n",
+        "reverseme slice mylib.dll ApplyWidget --at 0x1A3F0\n"
+        "reverseme slice mylib.dll ApplyWidget --to CreateFileW\n"
+        "reverseme slice mylib.dll ApplyWidget --var a2 --forward\n",
+        "func whyreached guards callsites",
+        "all"});
+
     v.push_back({"whyreached", "whyhere reachedwhen", "flow",
         "branch conditions under which one instruction runs",
         "reverseme whyreached <module> <addr> [--max-may N | --no-may] [--json]\n",

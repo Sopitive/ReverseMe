@@ -29,8 +29,8 @@ void RemoveCookie(Function& fn) {
             // callee-saved register spill (its incoming value means nothing to this function)
             if (s.k == SK::Store && s.val && s.val->op == Op::Var && fn.vars[(int)s.val->k].version == 0) {
                 const Loc& l = fn.locs[fn.vars[(int)s.val->k].loc];
-                if ((l.kind == LocKind::Reg && (l.idx == RBX || l.idx == RBP || l.idx == RSI || l.idx == RDI || l.idx >= R12)) ||
-                    (l.kind == LocKind::Xmm && l.idx >= 6 && l.idx < 16)) { s.k = SK::Nop; s.val = s.addr = nullptr; continue; }
+                if ((l.kind == LocKind::Reg && (l.idx == RBX || l.idx == RBP || (!fn.sysv && (l.idx == RSI || l.idx == RDI)) || l.idx >= R12)) ||
+                    (l.kind == LocKind::Xmm && !fn.sysv && l.idx >= 6 && l.idx < 16)) { s.k = SK::Nop; s.val = s.addr = nullptr; continue; }
             }
             if (s.k == SK::Store && HasCookie(s.val)) { s.k = SK::Nop; s.val = s.addr = nullptr; continue; }
             if (s.k == SK::Call && s.val && s.val->op == Op::Call && s.val->a.size() == 2 && HasCookie(s.val->a[1]) && s.dst < 0) {

@@ -79,6 +79,8 @@ void AddVerbsHermes(std::vector<VerbDoc>& v);     // hermes (HelpVerbsHermes.cpp
 void AddVerbsLua(std::vector<VerbDoc>& v);        // lua (HelpVerbsLua.cpp)
 void AddVerbsWasm(std::vector<VerbDoc>& v);       // wasm (HelpVerbsWasm.cpp)
 void AddVerbsPdb(std::vector<VerbDoc>& v);        // pdb (HelpVerbsPdb.cpp)
+void AddVerbsProto(std::vector<VerbDoc>& v);      // protobuf, typediff (HelpVerbsProto.cpp)
+void AddVerbsDwarf(std::vector<VerbDoc>& v);      // dwarf (HelpVerbsDwarf.cpp)
 void AddVerbsDriver(std::vector<VerbDoc>& v);     // driver (HelpVerbsDriver.cpp)
 void AddVerbsWaAppx(std::vector<VerbDoc>& v);     // appx (HelpVerbsWaAppx.cpp)
 void AddVerbsRpc(std::vector<VerbDoc>& v);        // rpc (HelpVerbsRpc.cpp)

@@ -1,6 +1,7 @@
 #pragma once
 // code/CodeCmds.h -- the sub-commands of `reverseme code` and its dispatcher RunCode.
 #include "code/CodeVerb.h"
+#include "TermSafe.h"
 
 namespace rmcode {
 
@@ -58,7 +59,7 @@ inline int CodeSearchCmd(CodeArgs& A) {
         }
         return false; };
     if ((wantSrc && !run(false, src)) || (wantFn && !run(true, fns))) { fprintf(stderr, "[ERROR] code search: %s\n", err.c_str()); return 1; }
-    bool color = !A.json && isatty(1);
+    bool color = !A.json && isatty(1) && *termsafe::Colour("x");
     if (A.json) {
         std::string o = "[";
         for (auto* v : { &src, &fns }) for (auto& h : *v) { o += (o.size() > 1 ? "," : "") + HitJson(h); }

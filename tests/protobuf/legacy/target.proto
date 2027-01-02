@@ -1,0 +1,3 @@
+syntax = "proto2";
+import public "legacy/target_sub.proto";
+message Target { optional int32 t = 1; }

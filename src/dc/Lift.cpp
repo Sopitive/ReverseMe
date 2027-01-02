@@ -15,6 +15,7 @@
 #include "dc/RetUse.h"
 #include "dc/Passes.h"
 #include "dc/GoAbi.h"
+#include "dc/SysvAbi.h"
 #include "capstone/capstone.h"
 #include <optional>
 #include <array>
@@ -338,12 +339,20 @@ public:
         unsigned R = 999, B = 999, I = 999, Jr = 999, TB = 999; uint32_t tableRva = 0, mapRva = 0; int entKind = 0;  // 1 = rva32, 2 = abs64
         uint64_t idxAt = 0, mapAt = 0;
         size_t k = 0;
+        uint64_t tb = base;               // what the entries are relative to: the image base (MSVC), the table itself (GCC, Clang)
         auto isImageBaseLea = [&](const Insn& in, unsigned reg) {
             if (in.id != X86_INS_LEA || in.x.op_count != 2) return false;
             if (Canon(in.x.operands[0].reg) != reg) return false;
             const auto& m = in.x.operands[1].mem;
             if (m.base != X86_REG_RIP || m.index != X86_REG_INVALID) return false;
-            uint64_t t = in.addr + in.size + m.disp; return t == base;
+            uint64_t t = in.addr + in.size + m.disp;
+            if (env.sysv) { if (im.vaToRva(t) == 0xFFFFFFFFu || in.addr > jmp.addr + 0x10000) return false; tb = t; return true; }
+            return t == base;
+        };
+        auto anyLea = [&](unsigned reg) {   // set up elsewhere in the function; the nearest one before the jump when they can differ
+            if (!env.sysv) { for (auto& kv : insns) if (isImageBaseLea(kv.second, reg)) return true; return false; }
+            for (auto i = insns.find(jmp.addr); i != insns.begin();) if (isImageBaseLea((--i)->second, reg)) return true;
+            return false;
         };
         if (op0.type == X86_OP_MEM) {
             // jmp qword [B + I*8 + T]  (B = image base)  or  jmp [T + I*8] absolute disp
@@ -352,7 +361,7 @@ public:
             if (m.base == X86_REG_INVALID) { tableRva = im.vaToRva((uint64_t)m.disp); entKind = 2; }
             else { B = Canon(m.base); tableRva = (uint32_t)m.disp; entKind = 2;
                 bool found = false; for (auto* in : slice) if (isImageBaseLea(*in, B)) { found = true; break; }
-                if (!found) for (auto& kv : insns) if (isImageBaseLea(kv.second, B)) { found = true; break; }
+                if (!found) found = anyLea(B);
                 if (!found) return jt; }
         } else if (op0.type == X86_OP_REG) {
             R = Canon(op0.reg);
@@ -360,7 +369,10 @@ public:
             for (; k < slice.size(); ++k) {
                 const Insn& in = *slice[k];
                 if (in.id == X86_INS_ADD && in.x.op_count == 2 && in.x.operands[0].type == X86_OP_REG && in.x.operands[1].type == X86_OP_REG
-                    && Canon(in.x.operands[0].reg) == R) { B = Canon(in.x.operands[1].reg); ++k; break; }
+                    && Canon(in.x.operands[0].reg) == R) { B = Canon(in.x.operands[1].reg); ++k;
+                    // (`add base, entry; jmp base`: the other way round)
+                    if (env.sysv) for (size_t q = k; q < slice.size(); ++q) { const Insn& l = *slice[q]; if (l.id != X86_INS_MOVSXD || l.x.op_count != 2 || l.x.operands[1].type != X86_OP_MEM || l.x.operands[1].mem.scale != 4) continue; if (Canon(l.x.operands[0].reg) == B) std::swap(R, B); break; }
+                    break; }
                 if (in.x.op_count >= 1 && in.x.operands[0].type == X86_OP_REG && Canon(in.x.operands[0].reg) == R) break;
             }
             if (B == 999) {
@@ -383,6 +395,28 @@ public:
                     if ((in.id == X86_INS_MOV || in.id == X86_INS_MOVSXD) && in.x.op_count == 2 && in.x.operands[0].type == X86_OP_REG
                         && Canon(in.x.operands[0].reg) == R && in.x.operands[1].type == X86_OP_MEM) {
                         const auto& m = in.x.operands[1].mem;
+                        // GCC without optimization: `lea rdx, [idx*4]; lea rax, [table]; mov eax, [rdx+rax]`
+                        if (env.sysv && m.scale == 1 && !m.disp && m.base != X86_REG_INVALID && m.index != X86_REG_INVALID) {
+                            uint64_t from = 0; const Insn* idx = nullptr; unsigned P[2] = { Canon(m.base), Canon(m.index) }; bool set[2] = {};
+                            for (size_t q = k + 1; q < slice.size() && !(set[0] && set[1]); ++q) {
+                                const Insn& l = *slice[q]; if (!l.x.op_count || l.x.operands[0].type != X86_OP_REG) continue;
+                                for (int i = 0; i < 2; ++i) {
+                                    if (set[i] || Canon(l.x.operands[0].reg) != P[i]) continue;
+                                    set[i] = true;
+                                    if (isImageBaseLea(l, P[i])) { from = tb; continue; }
+                                    if (l.id != X86_INS_LEA) continue;
+                                    const auto& s = l.x.operands[1].mem;
+                                    if (s.base == X86_REG_INVALID && s.scale == 4 && s.index != X86_REG_INVALID && !s.disp) idx = &l;
+                                }
+                            }
+                            if (!from || !idx) return jt;
+                            bool same = false;      // the table the entries are added to has to be the one they are read from
+                            for (auto* l : slice) if (isImageBaseLea(*l, B)) { same = tb == from; break; }
+                            if (!same) return jt;
+                            I = Canon(idx->x.operands[1].mem.index); TB = B; tableRva = 0; entKind = 1; idxAt = idx->addr;
+                            while (k < slice.size() && slice[k] != idx) ++k;
+                            ++k; break;
+                        }
                         if (m.scale != 4 || m.base == X86_REG_INVALID) return jt;
                         // the table may be read through another register holding the image base, set
                         // up before the loop (`lea rcx,[base]` ... `mov ecx,[rcx+rax*4+T]; lea rax,[base];
@@ -390,7 +424,7 @@ public:
                         if (Canon(m.base) != B) {
                             unsigned B2 = Canon(m.base); bool f2 = false;
                             for (size_t q = k + 1; q < slice.size() && !f2; ++q) if (isImageBaseLea(*slice[q], B2)) f2 = true;
-                            if (!f2) for (auto& kv : insns) if (isImageBaseLea(kv.second, B2)) { f2 = true; break; }
+                            if (!f2) f2 = anyLea(B2);
                             if (!f2) return jt;
                         }
                         I = Canon(m.index); TB = Canon(m.base); tableRva = (uint32_t)m.disp; entKind = 1; idxAt = in.addr; ++k; break;
@@ -398,10 +432,15 @@ public:
                 }
                 if (!entKind) return jt;
                 bool found = false; for (auto* in : slice) if (isImageBaseLea(*in, B)) { found = true; break; }
-                if (!found) for (auto& kv : insns) if (isImageBaseLea(kv.second, B)) { found = true; break; }
+                if (!found) found = anyLea(B);
                 if (!found) return jt;
             }
         } else return jt;
+        if (env.sysv) {                   // the displacement is from the table's own address
+            if (B == 999) { if (entKind != 2) return jt; }
+            else if (entKind == 2) { bool found = false; for (auto* in : slice) if (isImageBaseLea(*in, B)) { found = true; break; } if (!found) return jt; tableRva += im.vaToRva(tb); }
+            else tableRva += im.vaToRva(tb);
+        }
         // optional byte map: movzx I32, byte [B + Jr + map]
         for (size_t q = k; q < slice.size(); ++q) {
             const Insn& in = *slice[q];
@@ -454,7 +493,7 @@ public:
         auto entry = [&](uint64_t i, uint64_t& tgt) -> bool {
             uint64_t ti = i;
             if (mapRva) { if (!im.valid(mapRva + (uint32_t)i, 1)) return false; ti = im.u8(mapRva + (uint32_t)i); }
-            if (entKind == 1) { uint32_t r = im.u32(tableRva + (uint32_t)ti * 4); tgt = base + r; }
+            if (entKind == 1) { uint32_t r = im.u32(tableRva + (uint32_t)ti * 4); tgt = env.sysv ? tb + (int64_t)(int32_t)r : base + r; }
             else { tgt = im.u64(tableRva + (uint32_t)ti * 8); }
             return inFn(tgt);
         };
@@ -463,6 +502,7 @@ public:
                                                                      : im.valid(tableRva + (uint32_t)i * 8, 8) && !im.u64(tableRva + (uint32_t)i * 8)); };
         if (!count) {   // unbounded: read while entries look like code inside the function (past a gap when more follow it: sub_1802D6F48's
             for (uint64_t i = 0; i < 512; ++i) {   // 30 cases, 12 zeros, 9 cases -- its last nine were lost)
+                if (i && env.sysv && !mapRva && env.sysv->pointedAt(tableRva + (uint32_t)i * (entKind == 1 ? 4 : 8))) break;   // another table starts here
                 uint64_t t; if (entry(i, t)) { count = i + 1; continue; }
                 if (!count || !gap(i)) break;
             }
@@ -923,8 +963,31 @@ public:
         if (g && g->kind == GoSig::StackAbi) for (int k = 0; k < stack; ++k) store(StackAddrE(ci->spAtCall + 8 * k), IntrinE("__stack_result", width(k), { Cst((uint64_t)k * 8, 4), Cst((uint64_t)(cur ? cur->addr : 0), 8) }), width(k));
     }
 
+    // System V: six integer and eight float registers, the stack from rsp; results in rax, rdx, xmm0, xmm1 (resolved after SSA: SysvAbi.cpp)
+    void emitSysvCall(EP target, uint32_t targetRva, std::string importName, bool tail, bool noRet) {
+        if (targetRva) if (const uint32_t t = env.sysv->real(targetRva); t != targetRva) { targetRva = t; target = GlobalE(t); }   // (the name printed comes from `target`)
+        if (targetRva) if (const std::string* n = env.sysv->stub(targetRva)) { importName = *n; targetRva = 0; }
+        auto ci = std::make_shared<CallInfo>();
+        ci->target = target; ci->targetRva = targetRva; ci->importName = importName; ci->tail = tail; ci->noReturn = noRet; ci->spAtCall = tail ? st.sp + 8 : st.sp;
+        ci->raxAtCall = regRead64(RAX);
+        for (int r : kSysvInt) ci->candArgs.push_back(regRead64(r));
+        for (int x = 0; x < 8; ++x) ci->candArgs.push_back(VarE(xmmPh(x), 16));
+        const int stack = targetRva ? std::min<int>(env.sysv->sig(targetRva).stack, kMaxStackParams) : 8;
+        for (int k = 0; k < stack; ++k) ci->candArgs.push_back(Mk(Op::Load, 8, { StackAddrE(ci->spAtCall + 8 * k) }));
+        Stmt s; s.k = SK::Call; s.call = ci;
+        s.defs = { gprPh(RAX), gprPh(RDX), xmmPh(0), xmmPh(1) };                 // (the order ResolveSysvCalls expects)
+        for (int r : { RCX, RSI, RDI, R8, R9, R10, R11 }) s.defs.push_back(gprPh(r));
+        for (int x = 2; x < 16; ++x) s.defs.push_back(xmmPh(x));
+        s.defs.push_back(flagsPh());
+        emit(std::move(s));
+        if (cur) lastRaxIp = lastXmm0Ip = cur->addr;
+        for (int r : { RAX, RCX, RDX, RSI, RDI, R8, R9, R10, R11 }) st.fr[r].reset();
+        st.rax.reset();
+    }
+
     void emitCall(EP target, uint32_t targetRva, const std::string& importName, bool tail, bool noRet) {
         if (env.go) return emitGoCall(target, targetRva, importName, tail, noRet);
+        if (env.sysv) return emitSysvCall(target, targetRva, importName, tail, noRet);
         auto ci = std::make_shared<CallInfo>();
         ci->target = target; ci->targetRva = targetRva; ci->importName = importName; ci->tail = tail; ci->noReturn = noRet;
         ci->spAtCall = tail ? st.sp + 8 : st.sp;
@@ -1247,6 +1310,28 @@ public:
                 opWrite(1, VarE(t, s0)); return; }
             unsupported(); return;
         }
+        case X86_INS_SHLX: case X86_INS_SHRX: case X86_INS_SARX:          // BMI2: no flags, the count in any register
+            opWrite(0, Mk(id == X86_INS_SHLX ? Op::Shl : id == X86_INS_SHRX ? Op::Shr : Op::Sar, s0, { opRead(1), Mk(Op::Low, 1, { opRead(2) }) })); return;
+        case X86_INS_RORX: { const uint64_t n = (uint64_t)O(2).imm & (s0 == 8 ? 63 : 31); opWrite(0, n ? Mk(Op::Ror, s0, { opRead(1), Cst(n, 1) }) : opRead(1)); return; }
+        case X86_INS_ANDN: {
+            int t = ph(LocKind::Tmp, (int64_t)in.addr, s0); assign(t, Mk(Op::And, s0, { Mk(Op::Not, s0, { opRead(1) }), opRead(2) }));
+            opWrite(0, VarE(t, s0)); setFlags(FK::Logic, s0, VarE(t, s0), nullptr, nullptr); return; }
+        case X86_INS_BLSR: case X86_INS_BLSMSK: case X86_INS_BLSI: {
+            int ta = ph(LocKind::Tmp, (int64_t)in.addr, s0), t = ph(LocKind::Tmp, (int64_t)in.addr + 1, s0); assign(ta, opRead(1));
+            EP a = VarE(ta, s0), less = Mk(Op::Sub, s0, { a, Cst(1, s0) });
+            assign(t, id == X86_INS_BLSR ? Mk(Op::And, s0, { a, less }) : id == X86_INS_BLSMSK ? Mk(Op::Xor, s0, { a, less }) : Mk(Op::And, s0, { a, Mk(Op::Neg, s0, { a }) }));
+            opWrite(0, VarE(t, s0)); setFlags(id == X86_INS_BLSI ? FK::Neg : FK::Blsr, s0, VarE(t, s0), a, nullptr); return; }
+        case X86_INS_BZHI: {
+            int tn = ph(LocKind::Tmp, (int64_t)in.addr, 1), ta = ph(LocKind::Tmp, (int64_t)in.addr + 1, s0); assign(tn, Mk(Op::Low, 1, { opRead(2) })); assign(ta, opRead(1));
+            EP n = VarE(tn, 1), a = VarE(ta, s0);
+            opWrite(0, Mk(Op::Ite, s0, { Mk(Op::Ult, 1, { n, Cst(s0 * 8, 1) }), Mk(Op::And, s0, { a, Mk(Op::Sub, s0, { Mk(Op::Shl, s0, { Cst(1, s0), n }), Cst(1, s0) }) }), a }));
+            clobberFlags(); return; }
+        case X86_INS_MULX: {             // high, low = rdx * source (the high half wins when both are one register)
+            int ta = ph(LocKind::Tmp, (int64_t)in.addr, s0), tb = ph(LocKind::Tmp, (int64_t)in.addr + 1, s0);
+            assign(ta, regRead(s0 == 8 ? X86_REG_RDX : X86_REG_EDX)); assign(tb, opRead(2));
+            opWrite(1, Mk(Op::Mul, s0, { VarE(ta, s0), VarE(tb, s0) })); opWrite(0, Mk(Op::UMulHi, s0, { VarE(ta, s0), VarE(tb, s0) })); return; }
+        case X86_INS_MOVBE: if (s0 == 2) break; opWrite(0, IntrinE(s0 == 8 ? "_byteswap_uint64" : "_byteswap_ulong", s0, { opRead(1) })); return;
+        case X86_INS_CLD: return;        // the direction flag is clear at every entry; nothing lifted here sets it
         case X86_INS_BSWAP: opWrite(0, IntrinE(s0 == 8 ? "_byteswap_uint64" : "_byteswap_ulong", s0, { opRead(0) })); return;
         case X86_INS_BSF: case X86_INS_BSR: case X86_INS_TZCNT: case X86_INS_LZCNT: case X86_INS_POPCNT: {
             EP src = opRead(1);
@@ -1383,9 +1468,35 @@ public:
         };
         auto starts = [&](const char* const* l) { for (; *l; ++l) if (m.rfind(*l, 0) == 0) return true; return false; };
 
+        if (m == "ptest") {              // ZF = no common bit, CF = nothing of b outside a: each half compared with zero, byte by byte
+            auto zero = [&](const char* op, EP a, EP b) { return IntrinE("_mm_pmovmskb", 4, { vec("pcmpeqb", { vec(op, { a, b }), Cst(0, 16) }) }); };
+            const bool same = isVec(0) && isVec(1) && O(0).reg == O(1).reg, two = wide(0);
+            EP a = low(0), b = low(1), ah = two ? high(0) : nullptr, bh = two ? high(1) : nullptr;
+            EP z = same ? IntrinE("_mm_pmovmskb", 4, { vec("pcmpeqb", { a, Cst(0, 16) }) }) : zero("pand", a, b), c = same ? Cst(0xFFFF, 4) : zero("pandn", a, b);
+            if (two) { z = Mk(Op::And, 4, { z, same ? IntrinE("_mm_pmovmskb", 4, { vec("pcmpeqb", { ah, Cst(0, 16) }) }) : zero("pand", ah, bh) }); if (!same) c = Mk(Op::And, 4, { c, zero("pandn", ah, bh) }); }
+            int tz = ph(LocKind::Tmp, (int64_t)in.addr * 4 + 1, 4), tc = ph(LocKind::Tmp, (int64_t)in.addr * 4 + 2, 4); assign(tz, z); assign(tc, c);
+            setFlags(FK::PTest, 4, VarE(tz, 4), VarE(tc, 4), nullptr); return true;
+        }
+        if ((m == "pblendvb" || m == "blendvps" || m == "blendvpd") && (n == 4 || n == 3 || n == 2)) {   // each element from b where the mask's top bit is set
+            const bool vex = n == 4; const int ia = vex ? 1 : 0, ib = vex ? 2 : 1;
+            auto half = [&](bool up, int slot) {
+                EP a = up ? high(ia) : low(ia), b = up ? high(ib) : low(ib), k = vex ? up ? high(3) : low(3) : regRead(X86_REG_XMM0);
+                k = m == "pblendvb" ? vec("pcmpgtb", { Cst(0, 16), k }) : vec("psrad", { m == "blendvps" ? k : vec("pshufd", { k, Cst(0xF5, 1) }), Cst(31, 1) });
+                int t = ph(LocKind::Tmp, (int64_t)in.addr * 4 + slot, 16); assign(t, k); EP s = VarE(t, 16);
+                return vec("por", { vec("pand", { s, b }), vec("pandn", { s, a }) });
+            };
+            if (wide(0)) { EP lo = half(false, 2); return put(lo, half(true, 3)); }
+            return put128(half(false, 2));
+        }
         static const char* moves[] = { "movaps", "movups", "movapd", "movupd", "movdqa", "movdqu", "lddqu", "movntps", "movntpd", "movntdq", nullptr };
         if (starts(moves) && n == 2) return put(low(1), high(1));
         if (m == "broadcastf128" || m == "broadcasti128") return put(low(1), low(1));
+        if (m == "pbroadcastb" || m == "pbroadcastw") {
+            const bool b = m == "pbroadcastb"; const uint8_t w = b ? 1 : 2;
+            EP v = Mk(Op::ZExt, 16, { isMem(1) ? Mk(Op::Load, w, { at(1, 0) }) : Mk(Op::Low, w, { regRead(O(1).reg) }) });
+            v = b ? vec("pshufb", { v, Cst(0, 16) }) : vec("pshufd", { vec("pshuflw", { v, Cst(0, 1) }), Cst(0, 1) });
+            return wide(0) ? put(v, v) : put128(v);
+        }
         if (m == "broadcastss" || m == "pbroadcastd" || m == "broadcastsd" || m == "pbroadcastq") {
             const bool d = m == "broadcastss" || m == "pbroadcastd"; const uint8_t w = d ? 4 : 8;
             EP v = Mk(Op::ZExt, 16, { isMem(1) ? Mk(Op::Load, w, { at(1, 0) }) : Mk(Op::Low, w, { regRead(O(1).reg) }) });
@@ -1485,7 +1596,7 @@ public:
         if (std::any_of(x.operands, x.operands + x.op_count, [&](const cs_x86_op& o) {
                 return (o.type == X86_OP_REG && RI(o.reg).kind == 2 && RI(o.reg).size == 32) || (o.type == X86_OP_MEM && o.size == 32); }))
             return liftYmm(in, m);
-        if (m == "broadcastss" || m == "broadcastsd" || m == "maskmovps" || m == "maskmovpd") return liftYmm(in, m);
+        if (m == "ptest" || m == "pblendvb" || m == "blendvps" || m == "blendvpd" || m == "broadcastss" || m == "broadcastsd" || m.rfind("pbroadcast", 0) == 0 || m == "maskmovps" || m == "maskmovpd") return liftYmm(in, m);
         // movlps/movlpd/movhps/movhpd: one 64-bit half from memory, the other kept (VEX: from the first source)
         if ((m == "movlps" || m == "movlpd" || m == "movhps" || m == "movhpd") && isXmm(0) && O(x.op_count - 1).type == X86_OP_MEM) {
             EP keep = regRead(O(x.op_count == 3 ? 1 : 0).reg);

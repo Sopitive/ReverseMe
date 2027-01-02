@@ -57,6 +57,11 @@ impl Jobs {
         cancel
     }
 
+    /// Something for the window's own thread, from any other.
+    pub fn post(&self, f: impl FnOnce(&mut Core) + Send + 'static) {
+        if self.tx.send(Box::new(f)).is_ok() { self.ctx.request_repaint(); }
+    }
+
     pub fn busy(&self) -> Vec<ActiveJob> {
         self.active.lock().unwrap().clone()
     }

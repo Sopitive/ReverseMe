@@ -23,6 +23,7 @@
 #include "ModelApi.h"
 #include "mcp/Mcp.h"
 #include "Policy.h"
+#include "TermSafe.h"
 #include <atomic>
 #include <thread>
 
@@ -250,12 +251,12 @@ inline int Chat(const std::vector<std::string>& pos, const std::string& modelFla
             Array results;
             for (size_t i = 0; i < content.size(); ++i) {
                 const Value& blk = content[i]; std::string ty = blk["type"].str();
-                if (ty == "thinking" && !blk["thinking"].str().empty()) { if (jsonl) { Object o; o["text"] = blk["thinking"].str(); emit("thinking", o); } else printf("\x1b[2m(%s)\x1b[0m\n", blk["thinking"].str().c_str()); }
+                if (ty == "thinking" && !blk["thinking"].str().empty()) { if (jsonl) { Object o; o["text"] = blk["thinking"].str(); emit("thinking", o); } else printf("%s(%s)%s\n", termsafe::Colour("\x1b[2m"), blk["thinking"].str().c_str(), termsafe::Colour("\x1b[0m")); }
                 else if (ty == "text") { if (jsonl) { Object o; o["text"] = blk["text"].str(); emit("text", o); } else printf("%s\n", blk["text"].str().c_str()); }
                 else if (ty == "tool_use") {
                     std::string args = rmjson::Dump(blk["input"]);
                     if (!runTools) continue;
-                    if (jsonl) { Object o; o["name"] = blk["name"]; o["input"] = blk["input"]; emit("tool_call", o); } else printf("\x1b[36m[%s %s]\x1b[0m\n", blk["name"].str().c_str(), args.substr(0, 200).c_str());
+                    if (jsonl) { Object o; o["name"] = blk["name"]; o["input"] = blk["input"]; emit("tool_call", o); } else printf("%s[%s %s]%s\n", termsafe::Colour("\x1b[36m"), blk["name"].str().c_str(), args.substr(0, 200).c_str(), termsafe::Colour("\x1b[0m"));
                     std::string text; bool isErr = false;
                     rmmcp::RunAgentTool(blk["name"].str(), args, text, isErr);
                     if (text.size() > 40000) text = text.substr(0, 40000) + "\n[output cut at 40000 characters: narrow the query (paging / filter arguments)]";
@@ -272,7 +273,7 @@ inline int Chat(const std::vector<std::string>& pos, const std::string& modelFla
             Object m; m["role"] = "user"; m["content"] = Value(results); history.push_back(Value(m));   // every result of the turn in one message
         }
         save();
-        if (!jsonl) { if (total > 0) printf("\x1b[2m// %s so far\x1b[0m\n", Money(total).c_str()); }
+        if (!jsonl) { if (total > 0) printf("%s// %s so far%s\n", termsafe::Colour("\x1b[2m"), Money(total).c_str(), termsafe::Colour("\x1b[0m")); }
         else { Object o; o["usd_total"] = total; emit("turn_done", o); }
         if (!prompt.empty()) break;
     }

@@ -16,7 +16,7 @@ cjson/      cJSON              1.7.18    MIT (cjson/LICENSE)
             https://github.com/DaveGamble/cJSON/archive/refs/tags/v1.7.18.tar.gz
             3aa806844a03442c00769b83e99970be70fbef03735ff898f4811dd03b9f5ee5
             files: cJSON.c cJSON.h cJSON_Utils.c cJSON_Utils.h
-algo/       truthbench         -         MIT, Sopitive / ReverseMe (written for this benchmark)
-main.c      truthbench driver  -         MIT, Sopitive / ReverseMe
+algo/       truthbench         -         Apache-2.0, Sopitive / ReverseMe (written for this benchmark)
+main.c      truthbench driver  -         Apache-2.0, Sopitive / ReverseMe
 
 The third-party files are unmodified copies of the release archives.

@@ -26,11 +26,23 @@ Exit codes: 0 ok, 1 usage or unknown symbol, 2 unreadable / not ELF / no disasse
 * Disassembly through Capstone for **x86, x86-64, ARM (ARM and Thumb: an ARM symbol with the low bit set is
   Thumb), AArch64, MIPS and PowerPC**. Branch and call targets that land on a symbol print its name.
 
-## What it does not do (yet)
+## Stripped programs
 
-`elf` is a reader and disassembler. The decompiler, xrefs, `sql`, the names store and `pool` work on Windows PE
-and Xbox 360 images, not on ELF. A stripped binary has no function symbols, so `--funcs` is empty and `--dis`
-needs an address.
+A stripped binary has no function symbols, so `--funcs` is empty and `--dis` needs an address.
+
+## Decompiling
+
+The decompiler, xrefs and the call graph work on linked ELF files for **x86-64, ARM and AArch64**: give their path to `func`,
+`funcs`, `xref` and the other analysis commands.
+
+For x86-64 (Linux's own calling convention):
+
+* Functions come from the unwind data, so stripped programs work too. Calls through the PLT go to the function they mean.
+* The machine code does not say in which order integers and floating-point arguments were declared. They print integers first.
+* Arguments and results are worked out from the code; a function nobody calls may show a result it does not have, or miss one.
+* A function that returns two registers ends in `__results(a, b)`, and `__result(2)` is the second result of the call before it. C has no such thing: to compile such a function, write that part yourself.
+* `emulate` and `rebuild` do not take Linux programs: they run functions with Windows' calling convention.
+* 32-bit x86 and relocatable files (`.o`) are only read and disassembled.
 
 ## Examples
 

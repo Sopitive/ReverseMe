@@ -1,0 +1,37 @@
+syntax = "proto3";
+package shop.v1;
+import "google/protobuf/timestamp.proto";
+import public "shop/v1/common.proto";
+import "shop/v1/options.proto";
+option java_package = "com.example.shop";
+option java_multiple_files = true;
+option optimize_for = CODE_SIZE;
+option (build) = -7;
+
+enum State { option allow_alias = true; option (kind) = -9; STATE_UNKNOWN = 0; OPEN = 1 [(text) = "open \"now\"\n"]; ACTIVE = 1; CLOSED = -3 [deprecated = true]; reserved 5, 10 to 20, 100 to max; reserved "OLD", "GONE"; }
+
+message Order {
+  option (stored) = true;
+  string id = 1;
+  optional int32 count = 2;
+  repeated Item items = 3;
+  map<string, Item> by_name = 4;
+  map<int32, State> states = 15 [deprecated = true];
+  oneof pay { option (mark) = 77; string card = 5; Cash cash = 6 [(label) = "bar"]; }
+  google.protobuf.Timestamp at = 7;
+  repeated int32 numbers = 8 [packed = false];
+  string odd_name = 9 [json_name = "Strange", (label) = "é\t\001", (tags) = 1, (tags) = 2, (level) = HIGH, (weight) = 0.1];
+  optional bool flag = 10;
+  Common.Kind kind = 11;
+  reserved 12, 20 to 30, 1000 to max; reserved "old_id";
+  message Item { string name = 1; double price = 2; enum Size { S = 0; L = 1; } Size size = 3; Order parent = 4; }
+  message Cash { bytes coins = 1; }
+}
+message Empty {}
+
+service Shop {
+  option (blob) = "\000\377x";
+  rpc Get(Order) returns (Empty) { option (http) = { get: "/v1/{id}" codes: [1, 2, 300] also { get: "x" level: HIGH } [shop.v1.note]: "n" raw: "\001\200" ratio: 2.5 Part { n: -4 } Part { } }; option idempotency_level = IDEMPOTENT; }
+  rpc Watch(stream Order) returns (stream Order.Item);
+  rpc Up(stream Order) returns (google.protobuf.Timestamp) { option deprecated = true; }
+}

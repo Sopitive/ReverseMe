@@ -3,6 +3,7 @@
 // `crash` reads the dump, names the faulting instruction and unwinds; this puts it together: the failed operation and the register
 // that explains it, the decompiled fault function and its first callers, what each of them seems to do, what Unreal wrote about the
 // same crash, and an earlier diagnosis of the same one. Statements say how sure they are; nothing is guessed from the module list.
+#include "TempPath.h"
 #include "crash/CrashReport.h"
 #include "mcp/McpPlatform.h"
 #include "rm_json.h"
@@ -175,7 +176,7 @@ Code Decompile(const Module& m, U64 offset, const std::optional<Image>& image, b
         for (auto [key, sub] : { std::pair{ "REVERSEME_ANNOT_DIR", "annotations" }, std::pair{ "REVERSEME_CACHE_DIR", "cache" } }) {
             const char* v = getenv(key); fs::path d = v && *v ? Path(v) : project / sub; if (fs::is_directory(d, e)) plat::SetEnv(key, Utf8(fs::absolute(d)));
         }
-        auto* t = new fs::path(fs::temp_directory_path() / F("rm_crashreport_%ld", (long)getpid())); fs::create_directories(*t); plat::SetEnv("REVERSEME_ROOT", Utf8(*t));
+        auto* t = new fs::path(tmppath::File("crashreport")); fs::create_directories(*t); plat::SetEnv("REVERSEME_ROOT", Utf8(*t));
         return std::unique_ptr<fs::path, void (*)(fs::path*)>(t, [](fs::path* p) { std::error_code x; fs::remove_all(*p, x); delete p; });
     }();
     const Str rows = Invoke({ "reverseme", "func", m.name, Hex(offset), "--dll", Utf8(image->path), "--linemap" });

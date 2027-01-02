@@ -1,5 +1,6 @@
 // sdk/RefBuildIo.cpp -- download / extract / glob / run for `sdk refbuild` (see RefBuildIo.h).
 #include "sdk/RefBuildIo.h"
+#include "SafePath.h"
 #include "winapp/AppxZip.h"
 #include <algorithm>
 #include <cerrno>
@@ -50,12 +51,13 @@ bool ParseUrl(const std::string& u, Url& o, std::string& err) {
 }
 
 // One GET. status/location/body out; false only when no HTTP response was obtained.
-bool GetOnce(const Url& u, int& status, std::string& location, std::string& body, std::string& err) {
+bool GetOnce(const Url& u, const GetOpts& o, int& status, std::string& location, std::string& body, std::string& err) {
+    auto over = [&](uint64_t n) { if (!o.maxBytes || n <= o.maxBytes) return false; err = "the file is larger than the limit of " + std::to_string(o.maxBytes >> 20) + " MB"; return true; };
     jev::Conn conn;
     if (!conn.Open(u.host, u.port, err, u.tls)) return false;
     std::string req = "GET " + u.path + " HTTP/1.1\r\nHost: " + u.host +
                       ((u.tls ? u.port != 443 : u.port != 80) ? ":" + std::to_string(u.port) : std::string()) +
-                      "\r\nUser-Agent: reverseme-refbuild\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n";
+                      "\r\nUser-Agent: " + std::string(o.agent) + "\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n";
     if (!conn.WriteAll(req, err)) return false;
     std::string buf; size_t hdrEnd = 0;
     if (!conn.FillUntil(buf, "\r\n\r\n", hdrEnd)) { err = "connection closed before any response headers arrived"; return false; }
@@ -75,17 +77,19 @@ bool GetOnce(const Url& u, int& status, std::string& location, std::string& body
             size_t sz = (size_t)strtoull(rest.substr(0, nl).c_str(), nullptr, 16);
             rest.erase(0, nl + 2);
             if (sz == 0) break;
+            if (over(sz) || over(body.size() + sz)) return false;
             if (!conn.Fill(rest, sz + 2)) { err = "truncated chunked body"; return false; }
             body.append(rest, 0, sz); rest.erase(0, sz + 2);
         }
     } else if (jev::HeaderValue(head, "content-length", cl)) {
         size_t want = (size_t)strtoull(cl.c_str(), nullptr, 10);
+        if (over(want)) return false;
         conn.Fill(rest, want);
         if (rest.size() < want) { err = "truncated body (" + std::to_string(rest.size()) + " of " + cl + " bytes)"; return false; }
         body = rest.substr(0, want);
     } else {
         size_t before;
-        do { before = rest.size(); conn.Fill(rest, rest.size() + 1); } while (rest.size() > before);
+        do { before = rest.size(); if (over(before)) return false; conn.Fill(rest, rest.size() + 1); } while (rest.size() > before);
         body = std::move(rest);
     }
     return true;
@@ -93,17 +97,19 @@ bool GetOnce(const Url& u, int& status, std::string& location, std::string& body
 } // namespace
 #endif
 
-bool Download(const std::string& url, const std::string& dest, std::string& err) {
+bool Download(const std::string& url, const std::string& dest, std::string& err, const GetOpts& o) {
     std::error_code ec; fs::create_directories(fs::path(dest).parent_path(), ec);
     std::string body;
 #ifdef _WIN32
-    if (!rmwin::HttpGet(url, "reverseme-refbuild", body, err)) return false;
+    if (!rmwin::HttpGet(url, o.agent, body, err)) return false;
+    if (o.maxBytes && body.size() > o.maxBytes) { err = "the file is larger than the limit"; return false; }
 #else
     std::string cur = url;
     for (int hop = 0;; ++hop) {
         Url u; if (!ParseUrl(cur, u, err)) return false;
+        if (o.keepTls && hop && !u.tls && url.compare(0, 6, "https:") == 0) { err = "the server sends the request on to an unencrypted address"; return false; }
         int status = 0; std::string loc;
-        if (!GetOnce(u, status, loc, body, err)) return false;
+        if (!GetOnce(u, o, status, loc, body, err)) return false;
         if (status >= 300 && status < 400 && !loc.empty()) {
             if (hop >= 10) { err = "too many redirects"; return false; }
             if (loc.find("://") != std::string::npos) cur = loc;
@@ -117,7 +123,7 @@ bool Download(const std::string& url, const std::string& dest, std::string& err)
     }
 #endif
     std::string tmp = dest + ".part";
-    { std::ofstream o(tmp, std::ios::binary | std::ios::trunc); o.write(body.data(), (std::streamsize)body.size()); if (!o) { err = "cannot write " + tmp; return false; } }
+    { std::ofstream f(tmp, std::ios::binary | std::ios::trunc); f.write(body.data(), (std::streamsize)body.size()); if (!f) { err = "cannot write " + tmp; return false; } }
     (fs::rename)(tmp, dest, ec);                 // parenthesised: rm_win_posix.h defines a rename() macro
     if (ec) { err = "cannot rename " + tmp + ": " + ec.message(); return false; }
     return true;
@@ -171,6 +177,14 @@ std::vector<std::string> SplitPath(const std::string& s) {
     for (;;) { size_t b = s.find('/', a); v.push_back(s.substr(a, b == std::string::npos ? std::string::npos : b - a)); if (b == std::string::npos) break; a = b + 1; }
     return v;
 }
+// On Windows a part such as "C:", "a\\..\\b", "x:stream" or "nul" leaves the folder or names no file.
+bool PartOk(const std::string& s) {
+#ifdef _WIN32
+    return safepath::IsPlainName(s);
+#else
+    return s.find('\0') == std::string::npos;
+#endif
+}
 } // namespace
 
 bool ExtractTar(const std::string& archive, const std::string& root, int strip, std::string& err) {
@@ -191,7 +205,7 @@ bool ExtractTar(const std::string& archive, const std::string& root, int strip, 
         std::string name = Nts(h, 100), prefix = Nts(h + 345, 155);
         if (!prefix.empty() && type != 'L' && type != 'K' && type != 'S') name = prefix + "/" + name;
         size_t data = p + 512;
-        if (data + size > tar.size() && type != '5') { err = "truncated tar member " + name; return false; }
+        if (size > tar.size() - data && type != '5') { err = "truncated tar member " + name; return false; }
         if (type == 'x' || type == 'g') {
             std::map<std::string, std::string> kv; ParsePax(&tar[data], (size_t)size, kv);
             if (type == 'g') for (auto& e : kv) gpax[e.first] = e.second;
@@ -205,6 +219,8 @@ bool ExtractTar(const std::string& archive, const std::string& root, int strip, 
         pax.clear(); havePax = false;
         if (eff.count("path")) name = eff["path"];
         if (eff.count("size")) size = strtoull(eff["size"].c_str(), nullptr, 10);
+        if (size > tar.size() - data && type != '5') { err = "truncated tar member " + name; return false; }
+        if (type == '5') size = 0;
         if ((type == '0' || type == 0) && !name.empty() && name.back() == '/') type = '5';
         uint64_t next = data + ((size + 511) & ~(uint64_t)511);
         uint32_t mode = (uint32_t)Nti(h + 100, 8); uint64_t mtime = Nti(h + 136, 12);
@@ -213,13 +229,12 @@ bool ExtractTar(const std::string& archive, const std::string& root, int strip, 
         if ((int)parts.size() <= strip) continue;
         parts.erase(parts.begin(), parts.begin() + strip);
         bool dotdot = false;
-        for (auto& s : parts) { if (s == "..") dotdot = true; if (!s.empty() && s != ".") keep.push_back(s); }
+        for (auto& s : parts) { if (s == ".." || (!s.empty() && s != "." && !PartOk(s))) dotdot = true; if (!s.empty() && s != ".") keep.push_back(s); }
         if (keep.empty() || dotdot || type == '1' || type == '2') continue;
         fs::path out = fs::path(root); for (auto& s : keep) out /= s;
         std::error_code ec;
         if (type == '5') { fs::create_directories(out, ec); continue; }
         if (type != '0' && type != 0 && type != '7') continue;          // devices / fifos / sparse: not source
-        if (data + size > tar.size()) { err = "truncated tar member " + name; return false; }
         if (fs::is_symlink(out, ec)) fs::remove(out, ec);
         if (!WriteFile(out, &tar[data], (size_t)size, err)) return false;
 #ifndef _WIN32
@@ -239,7 +254,7 @@ bool ExtractZip(const std::string& archive, const std::string& root, std::string
     for (auto& e : z.entries) {
         std::string n = e.name; std::vector<std::string> keep;
         for (auto& s : SplitPath(n)) if (!s.empty() && s != "." && s != "..") keep.push_back(s);
-        if (keep.empty()) continue;
+        if (keep.empty() || !std::all_of(keep.begin(), keep.end(), PartOk)) continue;
         fs::path out = fs::path(root); for (auto& s : keep) out /= s;
         std::error_code ec;
         if (n.back() == '/') { fs::create_directories(out, ec); continue; }

@@ -1,0 +1,5 @@
+edition = "2024";
+package ed;
+import option "shop/v1/options.proto";
+export message Shown { int32 a = 1 [(shop.v1.label) = "x"]; local enum Inner { INNER_ZERO = 0; } Inner i = 2; }
+local message Hidden { Shown s = 1; }

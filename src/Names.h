@@ -43,6 +43,7 @@
 #include <cstdint>
 #include <sys/stat.h>
 #include "Annotations.h"
+#include "SafePath.h"
 #include "templ/TCompact.h"   // readable spellings of template names (Display); --full-names turns it off
 
 namespace rmnames {
@@ -241,7 +242,13 @@ struct Provider {
     std::map<uint32_t, std::string> asMap() const { std::map<uint32_t, std::string> m; for (auto& kv : best) m[kv.first] = Shown(kv.second); return m; }
     size_t guesses = 0;
 
-    void add(uint32_t rva, const std::string& nm, Src s, const std::string& by, const std::string& conf = std::string()) {
+    // A name from a program or its symbols ends up in listings, C comments and scripts: no control characters, no end of a comment.
+    static std::string Clean(const std::string& n) {
+        for (size_t i = 0; i < n.size(); ++i) if ((unsigned char)n[i] < 0x20 || n[i] == 0x7F || (n[i] == '/' && i && n[i - 1] == '*')) return safepath::Comment(n);
+        return n;
+    }
+    void add(uint32_t rva, const std::string& given, Src s, const std::string& by, const std::string& conf = std::string()) {
+        const std::string nm = Clean(given);
         if (IsAutoName(nm)) return;
         if (best.count(rva)) { ++shadowed; return; }
         Entry e{ nm, s, by, conf, IsGuess(nm, conf, by) };
@@ -281,6 +288,44 @@ struct Provider {
         if (!si.obj.empty() || !si.decorated.empty()) srcInfo[rva] = std::move(si);
     }
 
+    // The store as last read, in bytes. A process that lives long (the app's, an agent's `repl`) follows it with refresh().
+    uint64_t storeSize = 0;
+    uint64_t StoreSize() const {
+        struct stat st{};
+        return sha.empty() || ::stat(annot::PathForBuild(sha).c_str(), &st) != 0 ? 0 : (uint64_t)st.st_size;
+    }
+    void drop(uint32_t rva) {
+        auto it = best.find(rva); if (it == best.end()) return;
+        auto& v = byLower[Lower(it->second.name)];
+        v.erase(std::remove(v.begin(), v.end(), rva), v.end());
+        if (v.empty()) byLower.erase(Lower(it->second.name));
+        if (it->second.guess && guesses) --guesses;
+        best.erase(it);
+    }
+    // Records other processes appended since: applied as they are (the store only grows). Anything else -- a shorter file, a bulk
+    // import's megabytes -- is read again from the start.
+    void refresh() {
+        const uint64_t now = StoreSize();
+        if (now == storeSize || sha.empty()) return;
+        if (now < storeSize || now - storeSize > (4u << 20)) { const std::string m = module, p = path; const uint64_t b = base; *this = Provider(); load(m, p, b); return; }
+        std::ifstream f(annot::PathForBuild(sha), std::ios::binary);
+        std::string add1((size_t)(now - storeSize), '\0');
+        if (!f.seekg((std::streamoff)storeSize) || !f.read(add1.data(), (std::streamsize)add1.size())) return;
+        size_t end = add1.rfind('\n');
+        if (end == std::string::npos) return;   // a record still being written
+        storeSize += end + 1;
+        for (size_t a = 0; a <= end; ) {
+            size_t e = add1.find('\n', a); const std::string ln = add1.substr(a, e - a); a = e + 1;
+            annot::Record r;
+            if (ln.empty() || ln[0] != '{' || !annot::Parse(ln, r)) continue;
+            const Entry* had = find(r.rva);
+            if (had && had->src == Src::Project) continue;   // the project's own name wins, as in load()
+            if (sharedStubs.count(r.rva)) continue;
+            drop(r.rva);
+            if (!r.name.empty() && !IsAutoName(r.name)) { add(r.rva, r.name, Src::Store, r.by, r.confidence); AliasesFromNote(r.rva, r.name, r.note); SrcFromNote(r.rva, r.note); }
+        }
+    }
+
     void load(const std::string& moduleName, const std::string& dllPath, uint64_t imageBase) {
         module = moduleName; path = dllPath; base = imageBase; loaded = true;
         // 1. project
@@ -289,6 +334,7 @@ struct Provider {
             for (auto& kv : pl) if (!IsAutoName(kv.second)) { add(kv.first, kv.second, Src::Project, "proj"); ++projCount; } }
         // 2. store (keyed by build SHA)
         if (!dllPath.empty()) sha = annot::Sha256File(dllPath);
+        storeSize = StoreSize();   // before it is read: what is appended meanwhile is picked up by refresh()
         if (!sha.empty()) {
             // Shared stubs: `registrations` names every name->handler pair it reads, and on a
             // release build hundreds of HaloScript/console entries share one stub handler
@@ -304,7 +350,8 @@ struct Provider {
             for (auto& kv : hist) {
                 std::map<std::string, std::set<std::string>> perBy;
                 for (auto& bn : kv.second) { size_t k = bn.find('\x1f'); perBy[bn.substr(0, k)].insert(bn.substr(k + 1)); }
-                for (auto& pb : perBy) if (pb.second.size() >= 3) {
+                // (only what that verb wrote: a person or an agent renaming one function three times means its last name)
+                for (auto& pb : perBy) if (pb.first == "registrations" && pb.second.size() >= 3) {
                     char b[48]; snprintf(b, sizeof b, "shared_stub_%llX", (unsigned long long)(base + kv.first));
                     if (!best.count(kv.first)) { best[kv.first] = Entry{ b, Src::Store, pb.first, "", false }; byLower[Lower(b)].push_back(kv.first); }
                     for (auto& nm : pb.second) byLower[Lower(nm)].push_back(kv.first);
@@ -356,6 +403,9 @@ inline void Announce(const Provider& p) {
 
 inline std::map<std::string, Provider>& Cache() { static std::map<std::string, Provider> c; return c; }
 inline void Invalidate() { Cache().clear(); }
+
+// Called between two commands of a long-lived process (Script.h): nothing holds a Provider then.
+inline void RefreshAll() { for (auto& kv : Cache()) kv.second.refresh(); }
 
 inline const Provider& For(const std::string& moduleName, const std::string& dllPath, uint64_t base) {
     char k[40]; snprintf(k, sizeof k, "|%llX", (unsigned long long)base);

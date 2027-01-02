@@ -646,6 +646,55 @@ void AddVerbsNames(std::vector<VerbDoc>& v) {
         "sigs builddiff xdiff names topic:naming",
         "all"});
 
+    v.push_back({"behaves", "", "names",
+        "recognise functions by what they do and propose their names, also when the compiler or optimisation level differs",
+        "reverseme behaves index <module> [--out FILE] [--jobs N] [--fresh]\n"
+        "reverseme behaves match <module> <database|module> [--all | --limit N] [--apply] [--json] [--jobs N]\n"
+        "reverseme behaves eval <module A> <module B> [--wrong] [--json] [--jobs N]\n",
+        "<module>      a module name or a program file, x86-64 (Windows, or Linux)\n"
+        "<database>    a file `behaves index` wrote: names and behaviour of one program, no code\n"
+        "match: the first is the program to name, the second the one that has the names\n"
+        "eval:  two builds that both have names (exports, or an imported PDB or map: help names)\n",
+        "--out FILE    (index) the database file (default <module>.behaves in the current folder)\n"
+        "--all         (match) print every proposal; --limit N prints N (default 60)\n"
+        "--apply       (match) write the proposals as low-confidence names (by=behaves, shown with `?`)\n"
+        "--wrong       (eval) list the wrong ones\n"
+        "--jobs N      threads (default half the processors, at most 14)\n"
+        "--fresh       run the functions again instead of using the result kept for this build\n"
+        "--json        match: {module, from, functions, with_signal, paired, little_in_common, already_named,\n"
+        "              guesses:[{rva, name, guess, from_rva, likeness, next_best, bits, neighbours}]};\n"
+        "              eval: the counts\n",
+        "Every function runs under Unicorn (help emulate) in 12 made-up situations: fixed arguments, fixed\n"
+        "memory contents. Recorded is what does not depend on the build: the final contents of the memory it\n"
+        "changed, what it read, the imports it called with what, what it returned. Calls inside the program\n"
+        "are followed, so inlining does not show; four of the situations skip them, to tell apart functions\n"
+        "that do the same. Pairs are one to one; matched callers and callees decide between near equals.\n"
+        "\n"
+        "EVERY NAME IS A GUESS: the two functions did the same on these inputs, which is not proof that they\n"
+        "are the same. Nothing is proposed for functions that do too little (getters, constants), that several\n"
+        "others equal, or that are short and have no matched neighbour. An existing name always wins, a name\n"
+        "already in use in the program is not given twice, and guesses are not passed on from the source.\n"
+        "When the programs have very little in common it says so, and --apply writes nothing.\n"
+        "\n"
+        "Measured with zlib, lua, SQLite and pugixml built by clang, gcc and MSVC at O1 to O3, every pair of\n"
+        "builds: 97.7 to 100% of the proposed names were right. Of the functions with enough signal 35 to 97%\n"
+        "got a name, fewest in C++ and between MSVC and the others. Weak at: functions that first check their\n"
+        "argument's state (zlib's deflate: the made-up state is refused), small C++ members, changed source.\n"
+        "Builds of the same compiler settings are better served by `builddiff`.\n"
+        "Exit codes: 0 ok, 1 usage, 2 unreadable file, 3 no Unicorn / no names to give / too little in common.\n",
+        "match: `+0xRVA  name?  likeness L (next N), B bits, K neighbour(s)`: likeness 0 to 1 to the function\n"
+        "  whose name it is and to the next best, how rare the shared behaviour is, and how many matched\n"
+        "  callers and callees agree; then why the others were withheld.\n"
+        "eval: functions named in both, with enough signal, right, wrong, withheld; and the same for those\n"
+        "  whose code differs (functions both builds compiled to the same bytes prove little).\n",
+        "reverseme behaves index mylib_with_pdb.dll --out mylib.behaves\n"
+        "reverseme behaves match game.exe mylib.behaves\n"
+        "    names for the library functions linked into game.exe\n"
+        "reverseme behaves match game.exe mylib.behaves --apply\n"
+        "reverseme behaves eval mylib_O1.dll mylib_O3.dll --wrong\n",
+        "builddiff sigs pool xdiff emulate topic:naming",
+        "all (needs Unicorn)"});
+
     v.push_back({"rust", "", "names",
         "Rust binaries: compiler release, crates with versions, and the source file and line of every panic with its function -- even when stripped",
         "reverseme rust <file|module> [--crates | --locations | --funcs] [--own] [--match TEXT] [--json]\n",
@@ -710,6 +759,47 @@ void AddVerbsNames(std::vector<VerbDoc>& v) {
         "reverseme il2cpp GameAssembly.dll --apply\n"
         "    then `func`, `callers` and the GUI show C# names, fields and texts\n",
         "import types go rust",
+        "all"});
+    v.push_back({"delphi", "", "names",
+        "Delphi and Free Pascal / Lazarus programs: units, classes with fields, methods and properties, forms with their event handlers",
+        "reverseme delphi <file|module> [--json]\n"
+        "reverseme delphi <file|module> --units | --classes | --interfaces | --funcs [--match TEXT] [--json]\n"
+        "reverseme delphi <file|module> --classes --c [--match TEXT]\n"
+        "reverseme delphi <file|module> --forms | --events [--match TEXT] [--json]\n"
+        "reverseme delphi <file|module> --apply [--dry-run] [--force]\n",
+        "<file|module> a program or library: Windows PE, 32 or 64 bit; Free Pascal also as ELF with fixed addresses\n",
+        "--units       the units it is made of, and how many classes each has\n"
+        "--classes     every class: parent, size, fields with offsets, methods and properties with addresses, virtual\n"
+        "              methods it adds or overrides, message handlers, interfaces\n"
+        "--c           (implies --classes) the classes as a C header for `reverseme types <module> import`\n"
+        "--interfaces  every interface: GUID, parent, methods where kept, and the classes that have it\n"
+        "--funcs       every function that gets a name, and where the name is from\n"
+        "--forms       every form as text (what the .dfm or .lfm file says), then its events as below\n"
+        "--events      `Button1.OnClick = Button1Click -> 0xADDRESS` for every event of every form\n"
+        "--match TEXT  only names containing TEXT, any case\n"
+        "--json        {file, format, layout, compiler, extended_rtti, counts, notes[, units|classes|interfaces|funcs|forms:[...]]}\n"
+        "--apply       (PE) store names, prototypes and class layouts for the other commands, the way `import` does.\n"
+        "              Names you gave are kept\n"
+        "--dry-run, -n (--apply) say what would be written, write nothing\n"
+        "--force       (--apply) replace names and types that are already there\n",
+        "These compilers write a record for each class, which the running program needs: name, parent, size, tables.\n"
+        "Where the record keeps what differs by version; the version is found by which layout makes the records\n"
+        "consistent, and when none does, or only for a part of them, nothing is listed. Layouts: Delphi 2, 3,\n"
+        "4 to 2007, 2009, 2010 and later (32 bit), XE2 and later (64 bit), Free Pascal 3.0 and 3.2.\n"
+        "  every version     published fields, methods and properties, virtual methods by address, forms\n"
+        "  Delphi 2010 on    also private fields, public methods with parameters, unless the program was built without\n"
+        "Names not in the program are made from what is (`get_Caption`, `on_WM_PAINT`, `virtual_1B0`) and marked so.\n"
+        "32-bit programs: all lists work and --apply stores the names, but `func` and `types` read 64-bit code only.\n"
+        "A packed program shows nothing until unpacked. Exit codes: 0 ok, 1 usage, 2 or 3 unreadable or refused.\n",
+        "Overview: compiler generation, counts of units, classes, fields, methods, forms, events.\n"
+        "--classes: Object Pascal with `{ +0xOFF }` before each field and the address behind each method.\n",
+        "reverseme delphi tool.exe\n"
+        "    which compiler, how many classes and forms\n"
+        "reverseme delphi tool.exe --events --match MainForm\n"
+        "    what runs when a button of the main form is clicked\n"
+        "reverseme delphi tool.exe --apply\n"
+        "    then `func tool.exe TMainForm::Button1Click` shows `Self->Edit1` and the handler's parameters\n",
+        "import types triage resources",
         "all"});
     v.push_back({"go", "", "names",
         "Go binaries: version, every function name with source file and lines, types with fields and methods, interface tables -- even when stripped",

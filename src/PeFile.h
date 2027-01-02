@@ -41,12 +41,19 @@ struct Pe {
     }
 };
 
+inline bool Parse(Pe& pe, std::string& err);   // of pe.d
+
 inline bool Load(const std::string& path, Pe& pe, std::string& err) {
     FILE* f = fopen(path.c_str(), "rb"); if (!f) { err = "cannot open " + path; return false; }
     std::vector<uint8_t>& b = pe.d; b.clear();
     uint8_t buf[1 << 16]; size_t n;
     while ((n = fread(buf, 1, sizeof buf, f)) > 0) b.insert(b.end(), buf, buf + n);
     fclose(f);
+    return Parse(pe, err);
+}
+
+inline bool Parse(Pe& pe, std::string& err) {
+    std::vector<uint8_t>& b = pe.d;
     if (b.size() < 0x40 || b[0] != 'M' || b[1] != 'Z') { err = "not a PE file (no MZ header)"; return false; }
     pe.nt = pe.u32(0x3C);
     if (!pe.ok(pe.nt, 24) || memcmp(&b[pe.nt], "PE\0\0", 4) != 0) { err = "not a PE file (no PE signature)"; return false; }

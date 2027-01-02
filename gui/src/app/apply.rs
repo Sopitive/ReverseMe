@@ -7,18 +7,35 @@ use crate::rm::{Backend, Env};
 use crate::settings::{Settings, StoreMode};
 use std::sync::mpsc::Sender;
 
+/// Where the command line keeps names and saved analysis: the nearest `.reverseme` above the engine, else one beside it
+/// (src/StoreAnchor.h). The app uses the same place, so both always know the same.
+pub fn shared_store(exe: &std::path::Path) -> Option<std::path::PathBuf> {
+    let exe = std::fs::canonicalize(exe).ok()?;
+    let up: Vec<std::path::PathBuf> = exe.ancestors().skip(1).map(|d| d.join(".reverseme")).collect();
+    let found = up.iter().find(|d| d.join("annotations").is_dir()).or_else(|| up.iter().find(|d| d.is_dir())).or_else(|| up.first())?.clone();
+    std::fs::create_dir_all(found.join("annotations")).ok()?;
+    // (an installed engine's folder may belong to the system)
+    let probe = found.join(format!(".w{}", std::process::id()));
+    std::fs::write(&probe, b"").ok()?;
+    std::fs::remove_file(&probe).ok();
+    Some(found)
+}
+
 pub fn make_env(s: &Settings, exe: std::path::PathBuf) -> Env {
-    Env {
-        exe,
-        root: s.project_dir.clone().into(),
-        annot: (s.store_mode == StoreMode::Scratch).then(|| s.scratch_dir.clone().into()),
-        timeout_secs: s.call_timeout_secs,
-        extra: vec![
-            ("REVERSEME_GHIDRA_HOME".into(), s.ghidra_home.clone()),
-            ("REVERSEME_IDADIR".into(), s.ida_dir.clone()),
-            ("REVERSEME_IDA_PYTHON".into(), s.ida_python.clone()),
-        ],
+    let mut extra = vec![
+        ("REVERSEME_GHIDRA_HOME".into(), s.ghidra_home.clone()),
+        ("REVERSEME_IDADIR".into(), s.ida_dir.clone()),
+        ("REVERSEME_IDA_PYTHON".into(), s.ida_python.clone()),
+    ];
+    let mut annot: Option<std::path::PathBuf> = (s.store_mode == StoreMode::Scratch).then(|| s.scratch_dir.clone().into());
+    // a project folder someone chose is theirs; the built-in one shares the command line's store
+    if annot.is_none() && s.project_dir == Settings::default().project_dir {
+        if let Some(d) = shared_store(&exe) {
+            extra.push(("REVERSEME_CACHE_DIR".into(), d.join("cache").to_string_lossy().into_owned()));
+            annot = Some(d.join("annotations"));
+        }
     }
+    Env { exe, root: s.project_dir.clone().into(), annot, timeout_secs: s.call_timeout_secs, extra }
 }
 
 impl Core {
@@ -54,10 +71,24 @@ impl Core {
             show_diff: false,
             hexed: Default::default(),
             team: Default::default(),
+            names_watch: Default::default(),
         };
         core.load_verbs();
+        core.share_names();
         if core.jobs.be.is_some() { core.load_team(); }
         core
+    }
+
+    /// Names given in the app before it shared the command line's store (app/names_merge.rs): brought along, once.
+    fn share_names(&mut self) {
+        let Some(env) = self.jobs.be.as_ref().map(|b| b.env.clone()) else { return };
+        let Some(shared) = env.annot.filter(|_| self.settings.store_mode == StoreMode::Real) else { return };
+        let old = env.root.join(".reverseme");
+        self.jobs.spawn("Bringing your names along", move |_, _| Ok(super::names_merge::merge_once(&old, &shared)), |core, r| match r {
+            Ok(Some(Ok(m))) => core.log.push(m),
+            Ok(Some(Err(e))) => core.fail(crate::rm::RmError::new("names", format!("the names given in the app could not be added to the shared store: {e}"))),
+            _ => {}
+        });
     }
 
     pub fn rebuild_backend(&mut self) {
@@ -67,6 +98,7 @@ impl Core {
         self.cli_version = found.map(|(_, v)| v).unwrap_or_default();
         self.dialogs.locate = self.jobs.be.is_none();
         self.load_verbs();
+        self.share_names();
     }
 
     fn load_verbs(&mut self) {
@@ -271,5 +303,30 @@ impl Core {
 
     pub fn tab_of_active(&mut self) -> Option<TabKind> {
         self.loaded().and_then(|l| l.tabs.get(l.active).copied())
+    }
+}
+
+#[cfg(test)]
+mod store_tests {
+    use super::*;
+
+    #[test]
+    fn the_app_uses_the_command_lines_store() {
+        let d = std::env::temp_dir().join(format!("rmgui-store-{}", std::process::id()));
+        let d = { std::fs::create_dir_all(d.join("repo/build")).unwrap(); std::fs::canonicalize(&d).unwrap() };
+        let exe = d.join("repo/build/reverseme");
+        std::fs::write(&exe, b"").unwrap();
+        let store = d.join("repo/.reverseme");
+        std::fs::create_dir_all(store.join("annotations")).unwrap();
+        assert_eq!(shared_store(&exe), Some(store.clone()));
+        let e = make_env(&Settings { store_mode: StoreMode::Real, ..Settings::default() }, exe.clone());
+        assert_eq!(e.store_dir(), store.join("annotations"));
+        assert!(e.extra.iter().any(|(k, v)| k == "REVERSEME_CACHE_DIR" && *v == store.join("cache").to_string_lossy()));
+        // a project folder or scratch folder someone chose stays theirs
+        let own = Settings { store_mode: StoreMode::Real, project_dir: d.join("mine").to_string_lossy().into_owned(), ..Settings::default() };
+        assert_eq!(make_env(&own, exe.clone()).store_dir(), d.join("mine/.reverseme/annotations"));
+        let scratch = Settings { store_mode: StoreMode::Scratch, scratch_dir: d.join("s").to_string_lossy().into_owned(), ..Settings::default() };
+        assert_eq!(make_env(&scratch, exe).store_dir(), d.join("s"));
+        std::fs::remove_dir_all(&d).ok();
     }
 }

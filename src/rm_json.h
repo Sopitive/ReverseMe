@@ -153,7 +153,7 @@ public:
     Parser(const std::string& text) : t(text) {}
 
     bool Parse(Value& out, std::string& err) {
-        i = 0; e.clear();
+        i = 0; depth = 0; e.clear();
         ws();
         if (!value(out)) { err = e.empty() ? "unexpected end of input" : e; return false; }
         ws();
@@ -177,7 +177,14 @@ private:
         i += n; return true;
     }
 
+    // A reader that calls itself needs a limit: a few hundred KB of '[' would use up the stack.
+    static constexpr int kMaxDepth = 1000;
+    int depth = 0;
+    struct Level { int& d; explicit Level(int& x) : d(x) { ++d; } ~Level() { --d; } };
+
     bool value(Value& v) {
+        Level level(depth);
+        if (depth > kMaxDepth) { e = at("nested too deeply"); return false; }
         if (i >= t.size()) { e = at("expected a value"); return false; }
         switch (t[i]) {
             case '{': return object(v);

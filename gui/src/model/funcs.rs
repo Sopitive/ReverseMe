@@ -23,6 +23,9 @@ pub struct ModuleData {
     pub name: String,
     pub path: String,              // the binary the backend actually read (for a .xex: the materialized .xexpe cache)
     pub open_path: String,         // the path the user opened (the real .xex/.exe on disk); for sibling-symbol + reopen
+    /// The file's sha256 (its name store is called after it) and how much of that store the names here come from.
+    pub sha: String,
+    pub names_at: u64,
     pub image_base: u64,
     pub image_size: u64,
     pub funcs: Vec<Func>,

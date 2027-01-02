@@ -135,7 +135,9 @@ void AddVerbsNavigate(std::vector<VerbDoc>& v) {
     v.push_back({"strings", "strdump", "navigate",
         "list ASCII and UTF-16 string literals in the file",
         "reverseme strings <module> [pattern] [--min N] [--ascii] [--utf16] [--code]\n"
-        "                  [--section <name>] [--max N] [--json]\n",
+        "                  [--section <name>] [--max N] [--json]\n"
+        "reverseme strings <module> --hidden [pattern] [--kind stack|loop|decoder] [--all] [--plain]\n"
+        "                  [--min N] [--ascii] [--utf16] [--max N] [--time S] [--jobs N] [--no-emulator] [--json]\n",
         "<module>   the binary's file name\n"
         "[pattern]  keep only literals that CONTAIN it (case-insensitive substring); `a|b|c`\n"
         "           keeps literals containing any of a, b, c. No other regex syntax.\n",
@@ -145,17 +147,48 @@ void AddVerbsNavigate(std::vector<VerbDoc>& v) {
         "--code               also scan executable sections (off: code bytes look like junk)\n"
         "--section <name>     scan one section only, e.g. .rdata\n"
         "--max N, --limit N   stop after N literals (default: no limit)\n"
+        "--hidden             text built or decoded at run time instead (see below). With it:\n"
+        "  --kind K           only stack, loop or decoder\n"
+        "  --all              low-confidence texts too\n"
+        "  --plain            texts that are also in the file as they are, too\n"
+        "  --time S           stop starting emulator runs after S seconds (default 180)\n"
+        "  --jobs N           threads (default: half the processors, at most 8)\n"
+        "  --no-emulator      stack only\n"
+        "  --json             {module, hidden, count, strings:[{kind, encoding, confidence, rva, va,\n"
+        "                     function, function_rva, decoder, decoder_rva, place, plain, part_of_plain,\n"
+        "                     text}], emulator, and the counts of what was searched and skipped}\n"
         "--json               one JSON object: {module, pattern, min, count, capped, strings:[{encoding,\n"
         "                     rva, va, section, text}]}\n"
         "--dll <path>         see `reverseme help modules` (records the path; use with care)\n",
         "Scans the readable, non-executable sections for runs of printable characters. It only\n"
-        "lists the strings; to also see which functions use them, use `findstr`.\n",
+        "lists the strings; to also see which functions use them, use `findstr`.\n"
+        "\n"
+        "--hidden lists text the program does not store plainly (x64 Windows programs). The file is only\n"
+        "read; the program is never started. Three kinds:\n"
+        "  stack    put together from constants by a function's own instructions, byte by byte or in\n"
+        "           wider pieces; found without an emulator\n"
+        "  loop     decoded by a loop inside one function\n"
+        "  decoder  written by a function that is called with different arguments; it is run once for\n"
+        "           each call site with the arguments found there\n"
+        "loop and decoder run single functions under Unicorn (libunicorn, see `help emulate`); without\n"
+        "it they are left out and the output says so. Only functions with a loop that changes and\n"
+        "stores data are run, a decoder is given up after 12 call sites without text, and a text is kept\n"
+        "only when two runs with different invented values for everything unknown give the same. The last\n"
+        "lines say how many functions and call sites were skipped, and why. Not found: text that needs\n"
+        "input from outside the file, characters outside ASCII, decoders that use AVX.\n"
+        "Confidence: high = starts and ends cleanly (NUL), 6 or more characters, with letter pairs usual\n"
+        "in words; medium = one of these is weaker; low (only with --all) = printable, nothing more. It is\n"
+        "an estimate: a medium text may still be a coincidence or a value formatted at run time.\n",
         "Header: `// strings <module> ~ \"<pattern>\" : N match(es) (min 4, ASCII+UTF-16)`.\n"
         "One line per literal, in address order:\n"
         "  <enc> RVA 0x<rva> (VA 0x<va>, <section>)  \"<text>\"\n"
         "<enc> is ascii or utf16. Tabs print as spaces. `(capped at --max N ...)` = more exist.\n"
-        "Pass the VA to `xref`, `xrefdata` or `ripxref` to find the code that uses one.\n",
+        "Pass the VA to `xref`, `xrefdata` or `ripxref` to find the code that uses one.\n"
+        "With --hidden: `<kind> <enc> <confidence> 0x<va> in <function> [-> <decoder>]  \"<text>\"`. The\n"
+        "address is the first instruction that writes the text (stack), the instruction of the loop that\n"
+        "writes it (loop), or the call (decoder): `func <module> <va>` shows it.\n",
         "reverseme strings mylib.dll error --section .rdata\n"
+        "reverseme strings mylib.dll --hidden --kind decoder\n"
         "reverseme strings haloreach.dll game_engine --max 4\n"
         "    (example on haloreach.dll) campaign_game_engine, survival_game_engine, ... in .rdata\n"
         "reverseme strings reach_tag_test.exe \"player_mapping|object_create\" --max 3\n"

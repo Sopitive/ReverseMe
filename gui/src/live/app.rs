@@ -195,6 +195,9 @@ pub struct Live {
     pub table_lua: String,
     /// The sampling profiler (live/profile.rs): controls, running state, and the folded call tree.
     pub prof: super::profile::ProfileState,
+    /// Pointer scan (live/ptrscan.rs) and structure view (live/structs.rs).
+    pub ptrs: super::ptrscan::PtrState,
+    pub st: super::structs::StructState,
 }
 
 pub const PAGE: usize = 200;
@@ -215,7 +218,7 @@ impl Live {
             mem: MemView { open: false, addr_text: String::new(), addr: 0, bytes: vec![], prev: vec![], changed_at: vec![], edit: None, error: String::new() },
             last_refresh: Instant::now(), table_path: String::new(), dirty: false, pending: None, test, dbg: Default::default(), tab: Default::default(), settings,
             script_dlg: None, notes: Default::default(), views: Default::default(), module_pref: Default::default(), module_sys: Default::default(), x: Default::default(), table_lua: String::new(),
-            prof: Default::default(),
+            prof: Default::default(), ptrs: Default::default(), st: Default::default(),
         };
         l.connect();
         l
@@ -419,6 +422,8 @@ impl Live {
         self.line_step_tick();
         self.dec_poll();
         if self.prof.running { self.profile_tick(); }
+        self.ptr_tick();
+        self.struct_tick();
         if self.scan.running { self.poll_scan(); }
         if self.views.ref_running { self.refs_poll(); }   // a references search goes on whichever tab is shown
         if self.last_refresh.elapsed() < Duration::from_millis(250) { return; }

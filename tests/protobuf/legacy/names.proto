@@ -1,0 +1,18 @@
+// Names that are found in the wrong place when they are written too short.
+syntax = "proto2";
+package legacy.sub.legacy;
+import "legacy/target.proto";
+message string { optional int32 v = 1; }
+message Outer {
+  message Target { optional int32 inner = 1; }
+  message google { optional int32 x = 1; }
+  optional Target near = 1;
+  optional .legacy.sub.legacy.Target far = 2;
+  optional .legacy.sub.Target farther = 3;
+  optional .legacy.sub.legacy.string word = 4;
+  optional .Target top = 5;
+  optional int32 message = 6;
+  optional int32 option = 7;
+  optional Outer self = 8;
+}
+message Target { optional int32 middle = 1; }

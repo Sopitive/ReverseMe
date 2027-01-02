@@ -25,7 +25,7 @@ int32_t Program::classOf(const Type& t) const {
 }
 std::string Program::args(uint64_t list, bool full, int depth) const {
     std::string s; uint64_t n = img.word(list) & 0xffffffff, a = img.word(list + img.P); if (!n || n > 64) return "";
-    for (uint64_t i = 0; i < n; ++i) { Type t; s += (i ? ", " : "") + (typeAt(img.word(a + i * img.P), t) ? typeName(t, full, depth + 1) : std::string("?")); } return "<" + s + ">";
+    for (uint64_t i = 0; i < n; ++i) { if (s.size() > 4096) { s += ", ..."; break; } /* lists that hold each other grow without end */ Type t; s += (i ? ", " : "") + (typeAt(img.word(a + i * img.P), t) ? typeName(t, full, depth + 1) : std::string("?")); } return "<" + s + ">";
 }
 std::string Program::typeName(const Type& t, bool full, int depth) const {
     std::string s; Type e; if (depth > 12) return "...";

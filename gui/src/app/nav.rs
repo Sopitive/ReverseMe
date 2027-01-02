@@ -161,48 +161,7 @@ impl Core {
         let want_asm = !matches!(st.mode, FnMode::Code);
         if want_code && st.decomp.is_empty() {
             st.decomp_key = key.clone();
-            let (m, md2, nm, o) = (module.clone(), md.clone(), names.clone(), st.opts.clone());
-            let mm = module.clone();
-            let c = jobs.spawn(
-                format!("Decompiling {}", md.name_of(rva)),
-                move |be, c| {
-                    let (text, lm) = loaders::decompile_mapped(be, &m, rva, &o, md2.image_base, c)?;
-                    let lib_rvas: std::collections::HashSet<u64> = md2.funcs.iter().filter(|f| f.is_lib()).map(|f| f.rva).collect();
-                    let sym = Symbols { image_base: md2.image_base, names: &nm, image_size: md2.image_size, lib_rvas: Some(&lib_rvas) };
-                    Ok(Arc::new(DecompDoc::new(text.clone(), lex::lex_text(&text, &sym)).with_linemap(lm)))
-                },
-                move |core, r| {
-                    let Some(l) = core.module(&mm) else { return };
-                    let fm = l.md.numfmt.clone();
-                    if let Some(st) = l.fns.get_mut(&rva) {
-                        if st.decomp_key != key { return; }
-                        st.decomp.set(r);
-                        // keep the CLI's text; show it with the number formats applied
-                        st.decomp_raw = st.decomp.ready().cloned();
-                        if let Some(d) = st.decomp_raw.as_ref().and_then(|raw| crate::model::numfmt::apply_doc(raw, &fm)) { st.decomp = Slot::Ready(Arc::new(d)); }
-                        // a new text: positions in the old one mean nothing now
-                        st.code_sel.clear();
-                        st.collapsed.clear();
-                        st.link.asm_items.clear();
-                        st.link.code_lines.clear();
-                        st.link.preview_asm.clear();
-                        st.link.preview_code.clear();
-                        st.link.status.clear();
-                        st.link.last_code = Default::default();
-                        if let (Some(ip), Some(doc)) = (st.inspection_anchor.take(), st.decomp.ready()) {
-                            if let Some(hit) = doc.linemap.as_ref().and_then(|lm| lm.rev.get(&ip)) {
-                                st.scroll_to_line = Some(hit.primary);
-                                // A nearest-only association may help with scrolling, but is not a selection.
-                                if hit.kind != 'n' && hit.primary < doc.lines.len() {
-                                    let sd = super::seldocs::CodeSel::new(doc, st.show_hints, &st.collapsed);
-                                    st.code_sel.press(&sd, crate::model::textsel::Pos::new(hit.primary, 0), 1, false);
-                                    st.sel_line = Some(hit.primary);
-                                }
-                            }
-                        }
-                    }
-                },
-            );
+            let c = spawn_decompile(&jobs, st, &md, &names, rva, Want::First);
             st.decomp.start(c);
         }
         let _ = want_asm;
@@ -250,6 +209,14 @@ impl Core {
         }
     }
 
+    /// The same function again, with what changed in the store since; its present text stays until then.
+    pub fn redecompile_quietly(&mut self, module: &str, rva: u64) {
+        let jobs = self.jobs.clone();
+        let Some(l) = self.module(module) else { return };
+        let (md, names) = (l.md.clone(), l.names.clone());
+        if let Some(st) = l.fns.get(&rva) { spawn_decompile(&jobs, st, &md, &names, rva, Want::Again); }
+    }
+
     pub fn reload_fn(&mut self, rva: u64) {
         if let Some(l) = self.loaded() {
             let old = l.fns.remove(&rva);
@@ -268,4 +235,79 @@ impl Core {
             l.fns.insert(rva, n);
         }
     }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Want {
+    /// Nothing is on screen yet: a first version will do for now.
+    First,
+    /// Something it says has changed.
+    Again,
+    /// A first version is on screen: the complete one.
+    Complete,
+}
+
+/// One at a time: each leaves what it found in the cache, and the next has less to do.
+static COMPLETING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Decompile `rva` in the background. Unless it is the first: a renewed text replaces the one on screen when it is ready, in the same place.
+fn spawn_decompile(jobs: &super::jobs::Jobs, st: &FnState, md: &Arc<crate::model::ModuleData>, names: &Arc<std::collections::HashMap<String, u64>>, rva: u64, want: Want) -> crate::rm::Cancel {
+    let quiet = want != Want::First;
+    let (module, key) = (md.name.clone(), st.decomp_key.clone());
+    let (m, md2, nm, o) = (module.clone(), md.clone(), names.clone(), st.opts.clone());
+    let mm = module.clone();
+    jobs.spawn(
+        format!("Decompiling {}", md.name_of(rva)),
+        move |be, c| {
+            let _turn = (want == Want::Complete).then(|| COMPLETING.lock().unwrap_or_else(|e| e.into_inner()));
+            let (text, lm, preview) = loaders::decompile_mapped(be, &m, rva, &o, md2.image_base, want != Want::Complete, c)?;
+            let lib_rvas: std::collections::HashSet<u64> = md2.funcs.iter().filter(|f| f.is_lib()).map(|f| f.rva).collect();
+            let sym = Symbols { image_base: md2.image_base, names: &nm, image_size: md2.image_size, lib_rvas: Some(&lib_rvas) };
+            let mut doc = DecompDoc::new(text.clone(), lex::lex_text(&text, &sym)).with_linemap(lm);
+            doc.preview = preview;
+            Ok(Arc::new(doc))
+        },
+        move |core, r: Result<Arc<DecompDoc>, _>| {
+            let more = r.as_ref().is_ok_and(|d| d.preview);
+            let jobs = core.jobs.clone();
+            let Some(l) = core.module(&mm) else { return };
+            let (md, names) = (l.md.clone(), l.names.clone());
+            let fm = l.md.numfmt.clone();
+            if let Some(st) = l.fns.get_mut(&rva) {
+                if st.decomp_key != key { return; }
+                let old = st.decomp.ready().map(|d| d.lines.len());
+                let complete = st.decomp.ready().is_some_and(|d| !d.preview);
+                if quiet && r.is_err() && want == Want::Complete { if let Some(d) = st.decomp.ready() { let mut d = (**d).clone(); d.preview = false; st.decomp = Slot::Ready(Arc::new(d)); } }
+                if quiet && (r.is_err() || old.is_none()) { return; }   // the text on screen stays / is being replaced anyway
+                if more { spawn_decompile(&jobs, st, &md, &names, rva, Want::Complete); }
+                if more && complete { return; }   // better than a first version
+                st.decomp.set(r);
+                // keep the CLI's text; show it with the number formats applied
+                st.decomp_raw = st.decomp.ready().cloned();
+                if let Some(d) = st.decomp_raw.as_ref().and_then(|raw| crate::model::numfmt::apply_doc(raw, &fm)) { st.decomp = Slot::Ready(Arc::new(DecompDoc { preview: more, ..d })); }
+                // the same lines with another name in them: everything keeps its place
+                if quiet && old == st.decomp.ready().map(|d| d.lines.len()) { return; }
+                // a new text: positions in the old one mean nothing now
+                st.code_sel.clear();
+                st.collapsed.clear();
+                st.link.asm_items.clear();
+                st.link.code_lines.clear();
+                st.link.preview_asm.clear();
+                st.link.preview_code.clear();
+                st.link.status.clear();
+                st.link.last_code = Default::default();
+                if let (Some(ip), Some(doc)) = (st.inspection_anchor.take(), st.decomp.ready()) {
+                    if let Some(hit) = doc.linemap.as_ref().and_then(|lm| lm.rev.get(&ip)) {
+                        st.scroll_to_line = Some(hit.primary);
+                        // A nearest-only association may help with scrolling, but is not a selection.
+                        if hit.kind != 'n' && hit.primary < doc.lines.len() {
+                            let sd = super::seldocs::CodeSel::new(doc, st.show_hints, &st.collapsed);
+                            st.code_sel.press(&sd, crate::model::textsel::Pos::new(hit.primary, 0), 1, false);
+                            st.sel_line = Some(hit.primary);
+                        }
+                    }
+                }
+            }
+        },
+    )
 }

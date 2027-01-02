@@ -184,6 +184,7 @@ stage() {   # stage <platform> <exe-src> <exe-name> [gui-exe-src] [gui-exe-name]
   for s in "$SRCTREE"/sigs/msvc*.sig; do cp "$s" "$dir/sigs/"; done
   mkdir -p "$dir/sigs/pool"; cp "$SRCTREE"/sigs/pool/*.rmpool "$dir/sigs/pool/"   # names `pool pull` finds without any setup
   cp "$SRCTREE/LICENSE" "$dir/LICENSE"
+  cp "$SRCTREE/NOTICE" "$dir/NOTICE"
   { sed "s/@CAPSTONE_REV@/$CAPSTONE_REV/" "$SRCTREE/tools/release/THIRD_PARTY_HEADER.txt"
     for f in LICENSE.TXT LICENSE_BSD_3_CLAUSE.txt LICENSE_LLVM.TXT; do
       printf '\n\n---------------------------------------------------------------------------\n'

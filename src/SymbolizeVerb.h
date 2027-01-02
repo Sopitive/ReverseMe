@@ -8,6 +8,8 @@
 //   reverseme symbolize victory.exe --find State::dispatch              name -> RVA (for bp / --frame-fn)
 //   reverseme symstore add target/x86_64-pc-windows-msvc/release/victory.exe
 // =============================================================================
+#include "dwarf/DwOpen.h"
+#include "dwarf/SymFetch.h"
 #include "pdb/PdbSym.h"
 #include "SymStore.h"
 #include "help/Help.h"
@@ -31,12 +33,12 @@ inline std::unique_ptr<rmpdb::Symbolizer> LoadFor(const std::string& pe, const s
     symstore::PeId id = symstore::ParseFile(pe);
     if (!id.ok) { why = pe + ": not a PE file"; return nullptr; }
     { std::ifstream f(pe, std::ios::binary); uint8_t h[0x200] = {0}; f.read((char*)h, sizeof h); uint32_t e; memcpy(&e, h + 0x3C, 4);
-      if (e + 24 + 32 <= sizeof h) { uint16_t mg; memcpy(&mg, h + e + 24, 2); if (mg == 0x20B) memcpy(&imageBase, h + e + 24 + 24, 8); else { uint32_t b32; memcpy(&b32, h + e + 24 + 28, 4); imageBase = b32; } } }
+      if ((uint64_t)e + 24 + 32 <= sizeof h) { uint16_t mg; memcpy(&mg, h + e + 24, 2); if (mg == 0x20B) memcpy(&imageBase, h + e + 24 + 24, 8); else { uint32_t b32; memcpy(&b32, h + e + 24 + 28, 4); imageBase = b32; } } }
     if (!id.rsds.ok) { why = pe + " has no CodeView (RSDS) record: built without a PDB"; if (forced.empty()) return nullptr; }
     std::vector<std::string> cands;
     if (!forced.empty()) cands.push_back(forced);
     else {
-        std::string rp = id.rsds.pdbPath; for (auto& c : rp) if (c == '\\') c = '/';
+        std::string rp = safepath::Recorded(id.rsds.pdbPath); for (auto& c : rp) if (c == '\\') c = '/';
         if (rp.size() > 2 && rp[1] == ':') rp = (toupper((unsigned char)rp[0]) == 'Z') ? rp.substr(2) : std::string();
         if (!rp.empty()) cands.push_back(rp);
         std::string dir = std::filesystem::path(pe).parent_path().string(); if (dir.empty()) dir = ".";
@@ -83,7 +85,8 @@ inline int RunSymbolize(int argc, char** argv) {
         return rmhelp::UsageHint("symbolize"); }
     uint64_t base = 0; std::string name, why;
     auto sy = LoadFor(pe, forced, noVerify, base, name, why);
-    if (!sy) { std::cerr << "[ERROR] " << why << "\n"; return 3; }
+    if (!sy) { if (const int rc = rmdwarf::SymbolizeDwarf(argc, argv); rc >= 0) return rc;      // no PDB: DWARF
+        std::cerr << "[ERROR] " << why << "\n"; return 3; }
     std::cerr << "// symbols: " << why << "\n";
     std::string nl = symstore::Lc(name);
 
@@ -147,6 +150,7 @@ inline int RunSymStore(int argc, char** argv) {
         for (int i = 3; i < argc; ++i) { std::string rep; if (symstore::Add(argv[i], rep)) rc = 1; printf("%s", rep.c_str()); }
         return rc;
     }
+    if (sub == "fetch") return rmdwarf::RunSymFetch(argc, argv);
     if (sub == "list" || sub == "ls") {
         std::string want = argc >= 4 ? symstore::Lc(argv[3]) : "";
         std::error_code ec;
@@ -169,6 +173,7 @@ inline int RunSymStore(int argc, char** argv) {
         std::error_code ec; size_t removed = 0;
         auto& r = roots.front();
         for (auto& e : std::filesystem::directory_iterator(r, ec)) {
+            if (e.path().filename() == "_.debug") { printf("  left alone: %s (one folder for the debug files of all ELF programs)\n", e.path().string().c_str()); continue; }
             std::vector<std::pair<std::filesystem::file_time_type, std::filesystem::path>> keys;
             for (auto& k : std::filesystem::directory_iterator(e.path(), ec)) keys.push_back({ k.last_write_time(ec), k.path() });
             std::sort(keys.rbegin(), keys.rend());
@@ -178,7 +183,7 @@ inline int RunSymStore(int argc, char** argv) {
         return 0;
     }
     if (sub == "path") { for (auto& r : roots) printf("%s\n", r.c_str()); return 0; }
-    std::cerr << "usage: reverseme symstore add <pe>... | list [name] | prune [--keep N] | path\n"
+    std::cerr << "usage: reverseme symstore add <pe>... | list [name] | prune [--keep N] | path | fetch <program> [--yes]\n"
                  "   store: $REVERSEME_SYMSTORE (':'-separated, first is written) else ~/.cache/reverseme/symstore\n";
     return rmhelp::UsageHint("symstore");
 }

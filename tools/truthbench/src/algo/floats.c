@@ -1,4 +1,4 @@
-/* truthbench: float and double math (MIT, Sopitive / ReverseMe). */
+/* truthbench: float and double math (Apache-2.0, Sopitive / ReverseMe). */
 #include <math.h>
 #include <float.h>
 #include "tb.h"

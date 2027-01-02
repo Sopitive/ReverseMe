@@ -71,7 +71,7 @@ impl TableId {
     }
     pub fn help(self) -> &'static str {
         match self {
-            TableId::Strings => "Text found in the file. Click a row to see the code that uses it.",
+            TableId::Strings => "Text found in the file. Click Used in to open the code that uses it, or Uses to list every place.",
             TableId::Imports => "Functions this program borrows from other DLLs.",
             TableId::Exports => "Functions this file offers to other programs.",
             TableId::Classes => "C++ classes recovered from run-time type information (RTTI).",

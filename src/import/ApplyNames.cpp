@@ -23,7 +23,7 @@ void PhaseNames(Ctx& c) {
         auto dec = [&]() { if (!it.decorated.empty()) AddBlock(c, it.rva, "names", "decorated", it.decorated); };
         if (had && old->name == it.name) { ++nSame; dec(); continue; }
         bool real = had && !old->name.empty() && !(c.e.isAutoName && c.e.isAutoName(old->name));
-        const bool reread = c.by.rfind("ReverseMe IL2CPP", 0) == 0 && old && old->by == c.by;   // names this reader gave itself: a newer version may know better
+        const bool reread = (c.by.rfind("ReverseMe IL2CPP", 0) == 0 || c.by.rfind("ReverseMe Delphi", 0) == 0) && old && old->by == c.by;   // names this reader gave itself: a newer version may know better
         if (real && !c.o.force && !reread && old->by.compare(0, 4, "sig:") != 0) {
             ++nKept; r.why("names", "kept: the store already has a name there (--force overwrites)", Hex(it.rva) + " " + old->name + " (by " + old->by + ") over " + it.name);
             if (keptEx++ < 5) r.examples.push_back("kept   " + Hex(it.rva) + " " + old->name + " (by " + old->by + ") over " + it.name);

@@ -234,6 +234,8 @@ bool SemCheckRebuilt(Decompiler& d, Image& scratch, uint32_t rva, uint32_t origL
                      const std::vector<uint32_t>& thunkOffs, const SemOptions& o, SemResult& res, std::string& err, const std::vector<uint32_t>* outJumps = nullptr);
 // Is libunicorn loadable? (REVERSEME_UNICORN, the system library, or a venv under tools/.)
 bool SemEmuAvailable(std::string& why);
+void* SemUnicornLib(std::string& why);   // its dlopen handle (null with `why`), for code that runs its own emulator (behav/)
+void* SemEmuSymbol(const char* name);   // a symbol of that library, null when there is none (src/strdec runs its own engine)
 // In-image copies of memset / memcpy / memmove (a statically linked CRT's, `memset_18078932A`): VA -> the C name. The machine
 // runs do them on the emulated memory as they do the imports of those names (behavecmp sets this from syms.tsv).
 void SetSemMemBuiltins(const std::map<uint64_t, std::string>& m);

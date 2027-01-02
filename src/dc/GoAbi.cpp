@@ -425,14 +425,16 @@ std::vector<char> RealUses(const Function& fn) {
     return live;
 }
 
-// ---- one function ----------------------------------------------------------------------------------------------------
-namespace {
-
+// the variable that stands for a register or stack slot before SSA
 int Placeholder(Function& fn, LocKind k, int64_t idx, uint8_t size) {
     Loc l; l.kind = k; l.idx = idx; l.size = size; int li = fn.locOf(l);
     for (size_t v = 0; v < fn.vars.size(); ++v) if (fn.vars[v].loc == li && fn.vars[v].version == -1) return (int)v;
     return fn.newVar(li, -1, size);
 }
+
+// ---- one function ----------------------------------------------------------------------------------------------------
+namespace {
+
 EP Piece(const EP& e, uint8_t size) { return e->size > size ? Mk(Op::Low, size, { e }) : e; }
 
 // The runtime's own work a reader does not want: growing the stack at the entry, and telling the garbage collector about a pointer

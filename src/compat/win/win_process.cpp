@@ -32,8 +32,8 @@ static std::string Utf8(const wchar_t* w, int n) {
 
 // MSVCRT argv quoting (CommandLineToArgvW rules): backslashes are literal unless
 // they precede a quote; quote any arg with whitespace/quotes or that is empty.
-static std::wstring QuoteArg(const std::wstring& a) {
-    if (!a.empty() && a.find_first_of(L" \t\n\v\"") == std::wstring::npos) return a;
+static std::wstring QuoteArg(const std::wstring& a, bool always = false) {
+    if (!always && !a.empty() && a.find_first_of(L" \t\n\v\"") == std::wstring::npos) return a;
     std::wstring r = L"\"";
     for (size_t i = 0;; ++i) {
         size_t bs = 0;
@@ -44,9 +44,41 @@ static std::wstring QuoteArg(const std::wstring& a) {
     }
     return r + L"\"";
 }
+// A bare program or library name -> its full path: this program's folder, the system folders, then the absolute entries of PATH.
+// CreateProcess and LoadLibrary would also look in the current folder (and before PATH), where a folder somebody sent can hold a
+// clang.exe or a unicorn.dll. "" = in none of them.
+std::wstring FindTrusted(const std::wstring& name, const wchar_t* ext) {
+    std::wstring dirs; wchar_t b[MAX_PATH + 1];
+    { std::wstring x = Wide(ExePath()); const size_t s = x.find_last_of(L"\\/"); if (s != std::wstring::npos) dirs = x.substr(0, s) + L";"; }
+    if (UINT n = GetSystemDirectoryW(b, MAX_PATH); n && n < MAX_PATH) dirs += std::wstring(b, n) + L";";
+    if (UINT n = GetWindowsDirectoryW(b, MAX_PATH); n && n < MAX_PATH) dirs += std::wstring(b, n) + L";";
+    std::vector<wchar_t> path(32768); const DWORD pn = GetEnvironmentVariableW(L"PATH", path.data(), (DWORD)path.size());
+    std::wstring all(path.data(), pn < path.size() ? pn : 0), one;
+    for (size_t i = 0; i <= all.size(); ++i) {
+        if (i < all.size() && all[i] != L';') { if (all[i] != L'"') one += all[i]; continue; }
+        const bool sep0 = one.size() > 1 && (one[0] == L'\\' || one[0] == L'/'), sep1 = one.size() > 1 && (one[1] == L'\\' || one[1] == L'/');
+        if ((one.size() > 2 && one[1] == L':' && (one[2] == L'\\' || one[2] == L'/')) || (sep0 && sep1)) dirs += one + L";";
+        one.clear();
+    }
+    std::vector<wchar_t> out(32768); const DWORD n = SearchPathW(dirs.c_str(), name.c_str(), ext, (DWORD)out.size(), out.data(), nullptr);
+    return n && n < out.size() ? std::wstring(out.data(), n) : std::wstring();
+}
+// The command line, its program resolved by FindTrusted. Empty (and the last error set) when it cannot be started safely.
 static std::vector<wchar_t> CmdLine(const std::vector<std::string>& argv) {
-    std::wstring c;
-    for (size_t i = 0; i < argv.size(); ++i) { if (i) c += L' '; c += QuoteArg(Wide(argv[i])); }
+    if (argv.empty()) { SetLastError(ERROR_INVALID_PARAMETER); return {}; }
+    std::wstring prog = Wide(argv[0]);
+    if (prog.find_first_of(L"\\/:") == std::wstring::npos) prog = FindTrusted(prog, L".exe");
+    if (prog.empty()) { SetLastError(ERROR_FILE_NOT_FOUND); return {}; }
+    std::wstring low = prog; for (auto& ch : low) ch = towlower(ch);
+    while (!low.empty() && (low.back() == L'.' || low.back() == L' ')) low.pop_back();
+    const bool batch = low.size() > 4 && (low.compare(low.size() - 4, 4, L".bat") == 0 || low.compare(low.size() - 4, 4, L".cmd") == 0);
+    std::wstring c = QuoteArg(prog, batch);
+    for (size_t i = 1; i < argv.size(); ++i) {
+        const std::wstring a = Wide(argv[i]);
+        // cmd.exe reads a batch file's arguments as shell text: quoted, only these still mean something to it
+        if (batch && a.find_first_of(L"\"%\r\n") != std::wstring::npos) { SetLastError(ERROR_BAD_ARGUMENTS); return {}; }
+        c += L' '; c += QuoteArg(a, batch);
+    }
     std::vector<wchar_t> v(c.begin(), c.end()); v.push_back(0);
     return v;
 }
@@ -113,7 +145,7 @@ bool SpawnDetached(const std::vector<std::string>& argv, bool idlePriority) {
     PROCESS_INFORMATION pi{};
     auto cmd = CmdLine(argv);
     DWORD fl = CREATE_NO_WINDOW | DETACHED_PROCESS | (idlePriority ? IDLE_PRIORITY_CLASS : 0);
-    BOOL ok = CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, TRUE, fl, nullptr, nullptr, &si, &pi);
+    BOOL ok = !cmd.empty() && CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, TRUE, fl, nullptr, nullptr, &si, &pi);
     CloseHandle(si.hStdInput); CloseHandle(si.hStdOutput); CloseHandle(si.hStdError);
     if (!ok) return false;
     CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
@@ -138,7 +170,7 @@ int RunWait(const std::vector<std::string>& argv, const std::vector<std::pair<st
     PROCESS_INFORMATION pi{};
     auto cmd = CmdLine(argv);
     auto envb = EnvBlock(env);
-    BOOL ok = CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, TRUE, CREATE_UNICODE_ENVIRONMENT,
+    BOOL ok = !cmd.empty() && CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, TRUE, CREATE_UNICODE_ENVIRONMENT,
                              envb.data(), nullptr, &si, &pi);
     for (HANDLE h : { si.hStdInput, si.hStdOutput, si.hStdError }) if (h) CloseHandle(h);
     if (!ok) { fprintf(stderr, "[ERROR] cannot run %s (error %lu)\n", argv.empty() ? "?" : argv[0].c_str(), GetLastError()); return -1; }
@@ -161,7 +193,7 @@ int RunFiles(const std::vector<std::string>& argv, const std::string& inFile, co
     si.hStdInput = in; si.hStdOutput = out; si.hStdError = NulHandle(true);
     PROCESS_INFORMATION pi{};
     auto cmd = CmdLine(argv);
-    BOOL ok = CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi);
+    BOOL ok = !cmd.empty() && CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi);
     CloseHandle(in); CloseHandle(out); CloseHandle(si.hStdError);
     if (!ok) return -1;
     WaitForSingleObject(pi.hProcess, INFINITE);
@@ -185,7 +217,7 @@ std::vector<int> RunAllRedirected(const std::vector<std::vector<std::string>>& c
             si.hStdInput = NulHandle(false); si.hStdOutput = out; si.hStdError = out;
             PROCESS_INFORMATION pi{};
             auto cmd = CmdLine(cmds[next]);
-            BOOL ok = CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi);
+            BOOL ok = !cmd.empty() && CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi);
             CloseHandle(si.hStdInput); if (out != INVALID_HANDLE_VALUE) CloseHandle(out);
             if (ok) { CloseHandle(pi.hThread); live.push_back({ pi.hProcess, next }); }
             else rc[next] = 127;
@@ -215,7 +247,7 @@ bool SpawnPiped(const std::vector<std::string>& argv, Child& c, bool quiet) {
     si.hStdInput = inR; si.hStdOutput = outW; si.hStdError = quiet ? NulHandle(true) : Dup(GetStdHandle(STD_ERROR_HANDLE));
     PROCESS_INFORMATION pi{};
     auto cmd = CmdLine(argv);
-    BOOL ok = CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, TRUE, 0, nullptr, nullptr, &si, &pi);
+    BOOL ok = !cmd.empty() && CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, TRUE, 0, nullptr, nullptr, &si, &pi);
     CloseHandle(inR); CloseHandle(outW); if (si.hStdError) CloseHandle(si.hStdError);
     if (!ok) { CloseHandle(inW); CloseHandle(outR); return false; }
     CloseHandle(pi.hThread);
@@ -326,7 +358,7 @@ int RunCapture(const std::vector<std::string>& argv, const std::string& cwd,
     auto cmd = CmdLine(argv);
     auto envb = EnvBlock(env);
     std::wstring wcwd = Wide(cwd);
-    BOOL ok = CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT,
+    BOOL ok = !cmd.empty() && CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT,
                              envb.data(), cwd.empty() ? nullptr : wcwd.c_str(), &si, &pi);
     CloseHandle(si.hStdInput); CloseHandle(w1); CloseHandle(w2);
     if (!ok) {

@@ -3,6 +3,7 @@
 // only when RM_NO_LIVE is 0 under RM_LINUX (see build.sh / rm_config.h). It is
 // deliberately self-contained POSIX and does not use the Win32 compat shims.
 
+#include "TempPath.h"
 #include "LiveLinux.h"
 #include "LiveDisplace.h"
 #include "LivePe.h"
@@ -110,11 +111,7 @@ bool IsProbablyUserPtr(uint64_t v) {
 // the LIVE bases (Wine can relocate).
 // ===========================================================================
 std::string SessionDir() {
-    const char* xdg = getenv("XDG_RUNTIME_DIR");
-    std::string d = (xdg && *xdg) ? (std::string(xdg) + "/reverseme")
-                                  : ("/tmp/reverseme-" + std::to_string(getuid()));
-    mkdir(d.c_str(), 0700);
-    return d;
+    return tmppath::RunDir();
 }
 std::string SessionPath() { return SessionDir() + "/session.json"; }
 std::string AgentSockPath(int pid) { return SessionDir() + "/agent-" + std::to_string(pid) + ".sock"; }

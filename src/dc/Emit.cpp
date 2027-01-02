@@ -1,6 +1,7 @@
 // dc/Emit.cpp — function-level C emission: out-of-SSA, structuring, then
 // signature + declarations + statements in Hex-Rays layout.
 #include "dc/EmitC.h"
+#include "dc/Printed.h"
 #include "dc/VarLoc.h"
 #include "dc/RetUse.h"   // CallersEndWithInt3 (the __declspec(noreturn) evidence)
 #include "dc/Prof.h"
@@ -131,8 +132,10 @@ struct Out {
         add(ip); for (uint64_t a : src) add(a);
         if (!pend.primary) pend.primary = ip ? ip : (src.empty() ? 0 : src[0]);
     }
+    std::vector<PrintedLine> refs; PrintedLine ref;   // which node / statements each line came from (DecompileOptions::printed)
     void flushPend(int nl) {
         if (!rec) return;
+        refs.insert(refs.end(), nl, ref);
         std::sort(pend.insns.begin(), pend.insns.end());
         pend.kind = pend.insns.empty() ? 0 : pendSyn ? 's' : pend.insns.size() == 1 ? 'e' : 'm';
         ents.push_back(pend); pend = LineMapLine(); pendSyn = false;
@@ -547,6 +550,7 @@ struct Out {
 
     void node(const Node& n, int ind, bool last = false) {
         const Function& fn = P.fn;
+        struct Up { PrintedLine& r; PrintedLine old; ~Up() { r = old; } } up{ ref, ref }; ref = PrintedLine{ &n, nullptr, {} };
         switch (n.k) {
         case NK::Seq:
             for (size_t i = 0; i < n.kids.size(); ++i) node(n.kids[i], ind, last && i + 1 == n.kids.size());
@@ -563,6 +567,7 @@ struct Out {
                 std::string t = DcVariant("no-copyrun") ? std::string() : copyRun(n.block, si);
                 // (zeroRun -- register-stored zeros as memset -- measured -1,151 on reach as a general rule: the `memset` variant only)
                 if (t.empty() && DcVariant("memset")) t = zeroRun(n.block, si);
+                ref.st = { (int)si }; if (!t.empty()) for (auto& r : runSkips) if (r.second > (int)si) ref.st.push_back(r.second);
                 if (t.empty()) t = stmt(s);
                 if (t.empty()) { if (close) { --scopeInd; line(ind, "}"); } continue; }
                 if (inlMarks) t += inlineMark(s); else inlineNote(s, ind);
@@ -662,6 +667,7 @@ struct Out {
                 if (a->isDefault != b->isDefault) return !a->isDefault;
                 int64_t x = a->vals.empty() ? 0 : a->vals[0], y = b->vals.empty() ? 0 : b->vals[0]; return x < y; });
             for (const Node* c : cs) {
+                ref.kase = c;
                 // a byte / word index of unsigned type: the case values are its unsigned values (`case 0x80`, not -128)
                 const bool uns = n.cond && n.cond->size < 4 && (P.isUnsignedExpr(n.cond) || n.cond->op == Op::Load);
                 for (auto v : c->vals) {
@@ -671,6 +677,7 @@ struct Out {
                 node(c->kids[0], ind + 2);
                 if (!endsInJump(c->kids[0])) line(ind + 2, "break;");
             }
+            ref.kase = nullptr;
             line(ind, "}");
             return;
         }
@@ -1367,7 +1374,15 @@ std::string EmitC(Decompiler& d, Function& fn, const DecompileOptions& o) {
     }
     std::string rest;
     if (out.inlMarks && out.inl) for (size_t k = 0; k < out.inl->size(); ++k) if (!out.inlDone.count(k)) rest += out.markText((*out.inl)[k], true);
-    return head + bodyText + "}" + rest + "\n";
+    std::string text = head + bodyText + "}" + rest + "\n";
+    if (o.printed && o.lineMap) {
+        out.refs.resize(std::count(bodyText.begin(), bodyText.end(), '\n'));
+        PrintedFn p{ d, fn, root, gotoT, text, (size_t)std::count(head.begin(), head.end(), '\n'), out.refs, {} };
+        for (auto& [w, wi] : P.webs) if (!wi.name.empty()) p.vars.push_back({ wi.name, w, 0, 0, wi.isParam });
+        for (auto& s : P.stackVars) if (!s.name.empty()) p.vars.push_back({ s.name, -1, s.lo, s.hi, s.isParam });
+        (*o.printed)(p);
+    }
+    return text;
 }
 
 } // namespace dc

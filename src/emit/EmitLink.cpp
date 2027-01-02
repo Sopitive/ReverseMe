@@ -83,7 +83,7 @@ static const char* kChkstkS =
 
 // Makefile rules of the `dll` target (appended to the clang and the msvc Makefile)
 std::string Model::dllMakeRules() const {
-    std::string out = module.empty() ? "module.dll" : module;
+    std::string out = module.empty() ? "module.dll" : SafeTargetName(module);      // (make and a shell read it)
     // bytes.S holds the functions kept as original machine code (--bytes / --link primitives + startup). It is
     // only written when some function is kept as bytes, so its object joins the link only then; otherwise the
     // tree is all C and the plain rules below are unchanged.

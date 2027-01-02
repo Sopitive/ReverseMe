@@ -345,7 +345,7 @@ fn status(ctx: &Context, core: &mut Core, acts: &mut Vec<Action>) {
         // the right-hand items first; the message on the left gets the room they leave
         let size = egui::vec2(ui.available_width(), 22.0);
         ui.allocate_ui_with_layout(size, egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let store_tip = format!("Store: {}\n{}\nCtrl+R reloads from it.  Change the store in Settings.", core.store_path(), core.store_sync_hint());
+            let store_tip = format!("Store: {}\n{}\nChange the store in Settings.", core.store_path(), core.store_sync_hint());
             let real = core.store_label() == "project";
             if core.hexed.focused { super::widgets::badge(ui, "Save writes the file itself", p.lib).on_hover_text("The hex editor changes files on disk when you press Save; the version that was there first is kept as .bak"); }
             else { super::widgets::badge(ui, if real { "Edits save to the project" } else { "Edits save to a scratch copy" }, if real { p.lib } else { p.good }).on_hover_text(store_tip); }

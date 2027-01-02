@@ -55,7 +55,7 @@ public:
         std::vector<uint8_t> file((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
         if (file.size() < 0x200 || file[0] != 'M' || file[1] != 'Z') { err = "not a PE"; return false; }
         uint32_t e = rd32(file, 0x3C);
-        if (e + 0x108 > file.size() || rd32(file, e) != 0x4550) { err = "bad PE header"; return false; }
+        if ((uint64_t)e + 0x108 > file.size() || rd32(file, e) != 0x4550) { err = "bad PE header"; return false; }
         uint16_t nsec = rd16(file, e + 6), optSz = rd16(file, e + 20);
         uint32_t opt = e + 24;
         if (rd16(file, opt) != 0x20B) { err = "not PE32+ (x64)"; return false; }
@@ -66,11 +66,13 @@ public:
         auto dir = [&](int i, uint32_t& va, uint32_t& sz) {
             va = sz = 0; if ((uint32_t)i >= ndirs) return;
             va = rd32(file, opt + 112 + i * 8); sz = rd32(file, opt + 112 + i * 8 + 4); };
+        if (!sizeOfImage || sizeOfImage > 0x80000000u) { err = "SizeOfImage is 0 or above 2 GB (damaged header)"; return false; }
         img.assign(sizeOfImage, 0);
         memcpy(img.data(), file.data(), std::min<size_t>(sizeOfHeaders, std::min<size_t>(file.size(), img.size())));
         uint32_t so = opt + optSz;
         for (int i = 0; i < nsec; ++i) {
             uint32_t o = so + i * 40; Section s;
+            if ((uint64_t)o + 40 > file.size()) break;      // a damaged section count
             char nm[9] = {0}; memcpy(nm, &file[o], 8); s.name = nm;
             s.vsize = rd32(file, o + 8); s.va = rd32(file, o + 12); s.rawsize = rd32(file, o + 16);
             s.rawptr = rd32(file, o + 20); s.chars = rd32(file, o + 36);
@@ -204,6 +206,7 @@ private:
 
     void parsePdata(uint32_t va, uint32_t sz) {
         pdataLo = va; pdataHi = va + sz;
+        sz = (uint32_t)std::min<uint64_t>(sz, va < img.size() ? img.size() - va : 0);
         for (uint32_t o = 0; o + 12 <= sz; o += 12) {
             RuntimeFn f; f.begin = u32(va + o); f.end = u32(va + o + 4); f.unwind = u32(va + o + 8);
             if (!f.begin || f.end <= f.begin) continue;
@@ -230,12 +233,13 @@ private:
     }
     void parseImports(uint32_t va, uint32_t sz) {
         if (!va) return;
-        for (uint32_t d = va; valid(d, 20); d += 20) {
+        size_t left = img.size() / 8;             // no image has more entries; descriptors that share one table could claim billions
+        for (uint32_t d = va; valid(d, 20) && left; d += 20) {
             uint32_t ilt = u32(d), nameRva = u32(d + 12), iatRva = u32(d + 16);
             if (!ilt && !nameRva && !iatRva) break;
             std::string dll; asciiRaw(nameRva, dll);
             uint32_t src = ilt ? ilt : iatRva;
-            for (uint32_t k = 0; k < 100000; ++k) {
+            for (uint32_t k = 0; k < 100000 && left; ++k, --left) {
                 uint64_t ent = u64(src + k * 8); if (!ent) break;
                 std::string nm;
                 if (ent & 0x8000000000000000ull) nm = dll + "_Ord" + std::to_string((unsigned)(ent & 0xFFFF));
@@ -248,12 +252,13 @@ private:
     // the cell just starts out pointing at the module's own load thunk. Registering the cells names those calls (NdrClientCall3, ...).
     void parseDelayImports(uint32_t va, uint32_t sz) {
         if (!va) return;
-        for (uint32_t d = va; valid(d, 32); d += 32) {
+        size_t left = img.size() / 8;
+        for (uint32_t d = va; valid(d, 32) && left; d += 32) {
             uint32_t attrs = u32(d), nameRva = u32(d + 4), iatRva = u32(d + 12), intRva = u32(d + 16);
             if (!nameRva && !iatRva) break;
             if (!(attrs & 1) || !iatRva || !intRva) continue;                      // pre-RVA (VA) descriptors do not occur in x64 images
             std::string dll; asciiRaw(nameRva, dll);
-            for (uint32_t k = 0; k < 100000; ++k) {
+            for (uint32_t k = 0; k < 100000 && left; ++k, --left) {
                 uint64_t ent = u64(intRva + k * 8); if (!ent) break;
                 std::string nm;
                 if (ent & 0x8000000000000000ull) nm = dll + "_Ord" + std::to_string((unsigned)(ent & 0xFFFF));

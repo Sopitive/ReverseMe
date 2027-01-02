@@ -52,7 +52,7 @@ void PhaseProtos(Ctx& c) {
             for (int j = 0; j < 8; ++j) if (p.loc.kind == "reg" && p.loc.reg == k[j]) return j & 3;
             return -2;
         };
-        if (f.usercall) { ++usercall; r.why("protos", "custom calling convention (arguments outside rcx/rdx/r8/r9/xmm0-3 cannot be placed; prototype kept as a note)", Hex(f.start) + " " + f.prototype); }
+        if (f.usercall && !f.prototype.empty()) { ++usercall; r.why("protos", "custom calling convention (arguments outside rcx/rdx/r8/r9/xmm0-3 cannot be placed; prototype kept as a note)", Hex(f.start) + " " + f.prototype); }
         types::UProto up; up.name = f.name; up.cc = f.cc; up.variadic = f.variadic; up.noret = f.noreturn;
         bool anyText = false;
         for (size_t i = 0; i < f.params.size() && i < 64; ++i) {

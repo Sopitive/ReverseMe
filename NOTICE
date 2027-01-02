@@ -1,0 +1,5 @@
+ReverseMe
+Copyright 2026-2027 Sopitive
+
+Bundled libraries keep their own licenses; they are in third_party/ and win/ReverseMeDll/thirdparty/, and in
+THIRD_PARTY_LICENSES.txt of a release package.

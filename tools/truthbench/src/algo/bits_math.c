@@ -1,4 +1,4 @@
-/* truthbench: bit manipulation and integer math (MIT, Sopitive / ReverseMe). */
+/* truthbench: bit manipulation and integer math (Apache-2.0, Sopitive / ReverseMe). */
 #include <string.h>
 #include "tb.h"
 

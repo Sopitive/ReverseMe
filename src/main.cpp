@@ -3,6 +3,7 @@
 #include "Cli.h"
 #include "help/Help.h"     // VerbOwnsFlag: verb-declared --out / -o
 #include "rm_config.h"
+#include "TermSafe.h"
 #if RM_LIVE_LINUX
 #include "LiveLinux.h"
 #endif
@@ -175,7 +176,7 @@ int main(int argc, char** argv) {
     std::string outPath;
     const bool haveOut = ExtractOutFlag(argc, argv, outPath);
 
-    if (!haveOut) return RunCli(argc, argv);
+    if (!haveOut) { termsafe::Install(); return RunCli(argc, argv); }
 
     // Redirect stdout to the requested file for the duration of the command.
     // stderr is intentionally left attached to the console so real errors stay
@@ -185,6 +186,7 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "[ReverseMe] could not open --out file: %s\n", outPath.c_str());
         return 2;
     }
+    termsafe::Install();    // after freopen, which glibc cannot do on the streams this installs
 
     const int rc = RunCli(argc, argv);
 

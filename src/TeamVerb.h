@@ -13,6 +13,7 @@
 #include "Paths.h"
 #include "rm_json.h"
 #include "JevClient.h"
+#include "SafePath.h"
 #include <filesystem>
 #include <set>
 #include <map>
@@ -23,10 +24,13 @@ struct Conn { std::string server, user, token; };
 
 inline std::string ConfPath() { return rmpaths::ConfigDir() + "/team.json"; }
 inline std::string Slurp(const std::string& p) { std::ifstream f(p, std::ios::binary); std::stringstream ss; ss << f.rdbuf(); return ss.str(); }
-inline bool Spit(const std::string& p, const std::string& s) {
+inline bool Spit(const std::string& p, const std::string& s, bool secret = false) {
     std::error_code ec; std::filesystem::create_directories(std::filesystem::path(p).parent_path(), ec);
     std::string tmp = p + ".team-tmp";
-    { std::ofstream f(tmp, std::ios::binary | std::ios::trunc); if (!f) return false; f << s; }
+    std::filesystem::remove(tmp, ec);
+    { std::ofstream f(tmp, std::ios::binary | std::ios::trunc); if (!f) return false;
+      if (secret) std::filesystem::permissions(tmp, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write, ec);   // before the token is in it
+      f << s; }
     (std::filesystem::rename)(tmp, p, ec);   // parenthesised: compat/win defines a rename() macro
     return !ec;
 }
@@ -105,7 +109,7 @@ inline bool Sync(const Conn& c, const std::string& module, const std::string& sh
     for (size_t i = 0; i < rep["records"].size(); ++i) {
         const auto& r = rep["records"][i];
         std::string f = r["file"].str();
-        if (f.find("..") != std::string::npos || f.empty() || f[0] == '/') continue;
+        if (!safepath::IsStoreFile(f, sha16) || r["line"].str().find('\n') != std::string::npos) continue;               // the server names the file: only this build's store files
         add[f].push_back(r["line"].str());
         if (r["author"].str() != c.user) { res.fromOthers[r["author"].str()]++; ++res.pulled; }
     }
@@ -149,7 +153,7 @@ inline int Run(int argc, char** argv) {
         if (!Post(c, "/me", {}, rep, why)) { std::fprintf(stderr, "[ReverseMe] team: %s\n", why.c_str()); return 1; }
         c.user = rep["user"].str();
         rmjson::Object o; o["server"] = c.server; o["user"] = c.user; o["token"] = c.token;
-        Spit(ConfPath(), rmjson::Dump(rmjson::Value(o)) + "\n");
+        Spit(ConfPath(), rmjson::Dump(rmjson::Value(o)) + "\n", true);
         std::printf("Connected to %s as %s (%s).\n", c.server.c_str(), c.user.c_str(), rep["role"].str().c_str());
         return 0;
     }

@@ -1,4 +1,4 @@
-# Microsoft PDB files (`pdb`, `import --from pdb`)
+# Microsoft PDB files (`pdb`, `import --from pdb`, `export --to pdb`)
 
 A **PDB** (program database) holds the symbols, types and line info a Microsoft toolchain emits next to an
 `.exe`/`.dll`. `reverseme pdb` reads one **natively** — the MSF container and the PDB info / DBI / TPI streams
@@ -35,6 +35,25 @@ It feeds the PDB's function names + prototypes, typed globals, and struct/union/
 the same annotation-store pipeline the IDA/Ghidra importers use. PDB addresses are already image-relative
 (RVAs), so they line up with the module directly. On a controlled MSVC build the function RVAs matched
 ReverseMe's own function index and every struct layout was byte-for-byte identical to the PDB's.
+
+## Take your work to another debugger: `export --to pdb`
+
+```
+reverseme export <module> --to pdb [<file.pdb>] [--all] [--no-guesses]
+```
+
+Writes everything ReverseMe knows by name into a new PDB: function names with their address and length, prototypes,
+globals with their type, and the structs, unions, enums and typedefs you imported or wrote. `--all` adds the functions
+without a name as `sub_<address>`; `--no-guesses` leaves out low-confidence names.
+
+- The PDB carries the program's own identifier (GUID and age), so a debugger accepts it as that program's PDB. The
+  default file name is the one the program asks for; put it beside the program or on the symbol path.
+- A program linked without a debug record has no identifier. Its PDB has to be loaded by hand.
+- A PDB that ReverseMe did not write is never replaced.
+- Not included: source lines, local variables, and the types ReverseMe worked out by itself (`types`).
+
+`tests/pdb_write.sh` reads the files back with LLVM's `llvm-pdbutil` and `llvm-symbolizer`, and takes a compiler's PDB
+through import and export to check that functions, prototypes and layouts come out the same.
 
 ## How it works
 

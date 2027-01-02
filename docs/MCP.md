@@ -68,7 +68,7 @@ refuses `--dll` unless the server was started with `--allow-write`.
 ## Options
 
 ```
-reverseme mcp [--allow-write] [--allow-live] [--root DIR] [--timeout SECS] [--jobs N]
+reverseme mcp [--allow-write] [--allow-live] [--lean] [--root DIR] [--timeout SECS] [--jobs N]
 reverseme mcp --http [HOST:]PORT [--token TOKEN] [--allow-origin ORIGIN] [...]
 ```
 
@@ -76,6 +76,7 @@ reverseme mcp --http [HOST:]PORT [--token TOKEN] [--allow-origin ORIGIN] [...]
 |---|---|
 | `--allow-write` | Offer `names_set`, `types_apply` and `class_set`; let `run` use verbs that write the store or files (`tag`, `label`, `--apply`, `--dll`, `--out`, `emit`, ...). |
 | `--allow-live` | Offer the live-process tools: `attach`, `read`, `write`, `bp`, `hook`, `call`, `status`, `detach` (plus `trace` / `instrument` when the build has those verbs). |
+| `--lean` | For models with a small context: 22 core tools instead of 40, which cuts the tool descriptions from about 61 KB to 25 KB. `run` still reaches every other verb. Env: `REVERSEME_MCP_LEAN=1`. |
 | `--root DIR` | The folder that contains `.reverseme` (sets `REVERSEME_ROOT` for every call, and the working directory). |
 | `--timeout SECS` | Default deadline of one call (300). A call can pass `timeout_sec` (up to 3600). Env: `REVERSEME_MCP_TIMEOUT`. |
 | `--jobs N` | Calls that run at once (2); more wait their turn. Env: `REVERSEME_MCP_JOBS`. |
@@ -86,7 +87,8 @@ reverseme mcp --http [HOST:]PORT [--token TOKEN] [--allow-origin ORIGIN] [...]
 ## Tools
 
 All tools are read-only unless marked. Addresses are RVAs (`0x1A30`), VAs (`0x180001A30`),
-names, or `sub_<VA>`; an address inside a function means that function.
+names, or `sub_<VA>`; an address inside a function means that function. `function`, `target` and `address` may stand in
+for each other. Warnings of a command are returned with its result; when they are very long, the result says how many were left out.
 
 | Tool | Arguments (required in bold) | Runs |
 |---|---|---|
@@ -139,17 +141,33 @@ that change the target process are `destructiveHint: true`.
 `run` executes `reverseme <verb> <args...>` (no shell; one argument per array element). Each
 command line is classified before it runs:
 
-- **live**: the verbs of the live category (`help live`), `trace`, `instrument`, the live
+- **read-only**: the commands on a fixed list (`src/mcp/McpReadOnly.cpp`), always allowed. They change nothing but the
+  analysis cache, start no other program and send nothing off the machine. A command that is not on the list, or a form of
+  one that is not (`types set-arg`, `uesdk --usmap`), is not read-only, so a new command is refused until someone has looked at it.
+- **writes**: everything else that is not live. Needs `--allow-write`. That includes commands that start a compiler or another
+  program (`rebuild`, `msvcbuild`, `hybrid`, `autofix`, `import --from ida|ghidra`), change settings (`ai`, `classifier`, `team`),
+  or send data to a service you set up (`ask` with a question, `classify`, `locate`, `symstore fetch`), and any command line with
+  `--dll`, `--out`/`-o`/`--out-file`, `--apply` or `--import-*`. `--dry-run` lifts this only for commands that document it.
+- **live**: the verbs of the live category (`help live`), `trace`, `instrument`, `patches --live`, the live
   form of `vtable`. Needs `--allow-live`. `script` can run anything, so it needs both flags.
-- **writes-store**: `label`, `tag`, `untag`, `emit`, `decompile-all`, `classify` and the question form of `ask` (both send
-  data to a remote service; `ask --dry-run` and `ask --list-questions` are read-only), `code index`, `cachegc`, `names import`, `import` (`--from ida|ghidra` is write-class even with `--dry-run`: it runs an external program), `sigs make|clear`,
-  `types import|apply|set-*|unset`, `compare` without `--no-fetch`, and any command line
-  with `--dll`, `--out`/`-o`/`--out-file`, `--apply` or `--import-*` (except `--dry-run`).
-  Needs `--allow-write`.
 - **blocked**: `mcp`, `repl` (interactive), internal `__*` workers.
-- everything else is **read-only** and always allowed.
 
 A refused command comes back as an error result that names the flag the server would need.
+
+## What protects you
+
+Text from an analysed program (names, strings, comments) reaches the model, and can be written to give it orders. Without the
+two flags it does not matter what the model is talked into:
+
+- The list above decides what runs.
+- On Linux 5.13 and later the kernel (Landlock) also confines every command: it cannot write outside the analysis cache, start
+  any program but `reverseme`, or (6.7 and later) make or accept TCP connections. The server says at start whether this is in force. There
+  is no such second wall on Windows, macOS or older kernels; there the list alone decides.
+- Reading is not confined: a tool that takes a path can open any file you can read, and its content goes to the model.
+
+`reverseme ai chat` gives its model the same read-only tools under the same rules. With `--allow-write` a model can start compilers
+and programs by path through `rebuild --cl` and others; with `--allow-live` it can change running processes. Turn them on only for work
+you watch, and not for programs you do not trust.
 
 ## Results, errors and paging
 

@@ -38,6 +38,26 @@ void AddVerbsPdb(std::vector<VerbDoc>& v) {
         "    load the PDB's names/types/prototypes into the store so `func app.exe RenderScene` is enriched\n",
         "import wasm cil hermes",
         "all"});
+    v.push_back({"export", "", "winapp",
+        "write your names, prototypes, typed globals and types as a PDB that other debuggers and disassemblers load",
+        "reverseme export <module> --to pdb [<file.pdb>] [--all] [--no-guesses]\n",
+        "<module>       the program (Windows, x64)\n"
+        "<file.pdb>     where to write; default: the name the program itself asks for, in the current folder\n",
+        "--all          also write functions without a name, as sub_<address>\n"
+        "--no-guesses   leave out names of low confidence (the ones shown with a `?`)\n"
+        "--dll <path>   the program file, when it is not found by name\n",
+        "Puts everything ReverseMe knows by name into a Microsoft PDB: function names with their address and\n"
+        "length, prototypes, globals with their type, and the structs, unions, enums and typedefs you imported\n"
+        "or wrote. WinDbg, Visual Studio, x64dbg, IDA, Ghidra and Binary Ninja read such a file. It carries the\n"
+        "program's own identifier, so a debugger accepts it as that program's PDB. A program linked without a\n"
+        "debug record has no identifier: the PDB then has to be loaded by hand.\n"
+        "An existing PDB that ReverseMe did not write is never replaced. Exit codes: 0 ok, 1 the module was not\n"
+        "found, 2 wrong usage, not a Windows x64 program, or the file cannot be written.\n",
+        "One line with the counts, then how a debugger finds the file.\n",
+        "reverseme export game.exe --to pdb\n"
+        "reverseme export game.exe --to pdb symbols/game.pdb --all\n",
+        "pdb names types import",
+        "all"});
 }
 
 } // namespace rmhelp

@@ -1,4 +1,5 @@
 // LibSig.cpp -- see LibSig.h and docs/SIGS.md.
+#include <unistd.h>   // getpid: two processes may write at once
 #include "LibSig.h"
 
 #include <capstone/capstone.h>
@@ -73,7 +74,7 @@ static std::vector<std::string> Split(const std::string& s, char sep) {
 }
 
 bool SaveDb(const Db& db, const std::string& path, std::string& err) {
-    std::string tmp = path + ".tmp";
+    std::string tmp = path + "." + std::to_string((long)::getpid()) + ".tmp";
     std::ofstream f(tmp, std::ios::binary);
     if (!f) { err = "can't write " + tmp; return false; }
     f << "# reverseme libsig v1 -- one function per F line: name, length, masked bytes (.. = relocated), refs\n";

@@ -6,6 +6,7 @@
 // Done natively, with no WABT / external toolchain. Covers the MVP (core) + 0xFC (bulk/saturating)
 // opcodes; a 0xFD SIMD / 0xFE atomic op is named and stops that function's listing (rare in C/Rust).
 //
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -23,10 +24,10 @@ struct Rd {
     bool eof() const { return pos >= n; }
     uint8_t u8() { if (pos >= n) { bad = true; return 0; } return p[pos++]; }
     uint64_t uleb() { uint64_t v = 0; int sh = 0; while (true) { uint8_t b = u8(); v |= (uint64_t)(b & 0x7F) << sh; if (!(b & 0x80)) break; sh += 7; if (sh > 63) { bad = true; break; } } return v; }
-    int64_t sleb() { int64_t v = 0; int sh = 0; uint8_t b; do { b = u8(); v |= (int64_t)(b & 0x7F) << sh; sh += 7; } while (b & 0x80); if (sh < 64 && (b & 0x40)) v |= -(int64_t)(1ULL << sh); return v; }
+    int64_t sleb() { int64_t v = 0; int sh = 0; uint8_t b; do { b = u8(); if (sh < 64) v |= (int64_t)((uint64_t)(b & 0x7F) << sh); sh += 7; } while ((b & 0x80) && !bad); if (sh < 64 && (b & 0x40)) v |= -(int64_t)(1ULL << sh); return v; }
     uint32_t u32() { return (uint32_t)uleb(); }
     std::string name() { uint32_t len = u32(); std::string s; for (uint32_t i = 0; i < len && !bad; i++) s.push_back((char)u8()); return s; }
-    const uint8_t* take(size_t k) { const uint8_t* r = p + pos; pos += k; if (pos > n) { bad = true; } return r; }
+    void take(size_t k) { if (k > n - pos) { bad = true; pos = n; } else pos += k; }
 };
 
 const char* valType(int t) {
@@ -88,7 +89,7 @@ bool parse(const uint8_t* buf, size_t len, Module& m, std::string& err) {
         if (end > len) { err = "section " + std::to_string(id) + " runs past end of file"; return false; }
         { char b[64]; snprintf(b, sizeof b, "%u %-9s %u bytes", id, id < 13 ? secNames[id] : "?", size); m.sectionLog.push_back(b); }
         switch (id) {
-            case 1: { uint32_t n = r.u32(); for (uint32_t i = 0; i < n && !r.bad; i++) { FuncType ft; uint8_t form = r.u8(); (void)form; uint32_t np = r.u32(); for (uint32_t k = 0; k < np; k++) ft.params.push_back(r.u8()); uint32_t nr = r.u32(); for (uint32_t k = 0; k < nr; k++) ft.results.push_back(r.u8()); m.types.push_back(std::move(ft)); } break; }
+            case 1: { uint32_t n = r.u32(); for (uint32_t i = 0; i < n && !r.bad; i++) { FuncType ft; uint8_t form = r.u8(); (void)form; uint32_t np = r.u32(); for (uint32_t k = 0; k < np && !r.bad; k++) ft.params.push_back(r.u8()); uint32_t nr = r.u32(); for (uint32_t k = 0; k < nr && !r.bad; k++) ft.results.push_back(r.u8()); m.types.push_back(std::move(ft)); } break; }
             case 2: { uint32_t n = r.u32(); for (uint32_t i = 0; i < n && !r.bad; i++) { Import im; im.module = r.name(); im.field = r.name(); im.kind = r.u8();
                         if (im.kind == 0) { im.index = r.u32(); m.importedFuncs++; }       // func: type index
                         else if (im.kind == 1) { r.u8(); uint32_t fl = r.u32(); r.u32(); if (fl & 1) r.u32(); m.tables++; }  // table
@@ -102,7 +103,7 @@ bool parse(const uint8_t* buf, size_t len, Module& m, std::string& err) {
             case 7: { uint32_t n = r.u32(); for (uint32_t i = 0; i < n && !r.bad; i++) { Export e; e.name = r.name(); e.kind = r.u8(); e.index = r.u32(); m.exports.push_back(std::move(e)); } break; }
             case 8: { m.hasStart = true; m.startFunc = r.u32(); break; }
             case 9: { m.elemSegs = (int)r.u32(); r.pos = end; break; }
-            case 10: { uint32_t n = r.u32(); for (uint32_t i = 0; i < n && !r.bad; i++) { uint32_t bsz = r.u32(); m.bodies.push_back({r.pos, bsz}); r.pos += bsz; } break; }
+            case 10: { uint32_t n = r.u32(); for (uint32_t i = 0; i < n && !r.bad; i++) { uint32_t bsz = r.u32(); if (bsz > len - r.pos) { r.bad = true; break; } m.bodies.push_back({r.pos, bsz}); r.pos += bsz; } break; }
             case 11: { m.dataSegs = (int)r.u32(); r.pos = end; break; }
             case 0: {   // custom section
                 std::string cn = r.name();
@@ -111,6 +112,7 @@ bool parse(const uint8_t* buf, size_t len, Module& m, std::string& err) {
                         uint8_t sub = r.u8(); uint32_t ssz = r.u32(); size_t sEnd = r.pos + ssz;
                         if (sub == 0) { m.moduleName = r.name(); }
                         else if (sub == 1) { uint32_t cnt = r.u32(); for (uint32_t i = 0; i < cnt && !r.bad; i++) { uint32_t idx = r.u32(); m.funcNames[idx] = r.name(); } }
+                        if (sEnd > end) break;
                         r.pos = sEnd;
                     }
                 }
@@ -190,7 +192,7 @@ std::string disasmBody(const Module& m, const uint8_t* buf, size_t off, size_t s
         uint8_t op = r.u8();
         Op o = coreOp(op);
         if (op == 0x05 || op == 0x0B) depth = depth > 1 ? depth - 1 : depth;   // else/end dedents
-        snprintf(line, sizeof line, "  %4zX: %*s", ip, (depth - 1) * 2, "");
+        snprintf(line, sizeof line, "  %4zX: %*s", ip, std::min(depth - 1, 40) * 2, "");
         out += line;
         if (o.name == nullptr) { snprintf(line, sizeof line, "0x%02X ??\n", op); out += line; break; }
         if (o.k == K_FC) {
@@ -215,12 +217,12 @@ std::string disasmBody(const Module& m, const uint8_t* buf, size_t off, size_t s
                 else { uint8_t vt = (uint8_t)(bt + 128); if (vt != 0x40) { out += std::string(" ") + valType(vt); } }  // 0x40 = empty/void
                 depth++; break; }
             case K_LABEL: snprintf(line, sizeof line, " %u", r.u32()); out += line; break;
-            case K_BRTABLE: { uint32_t cnt = r.u32(); out += " ["; for (uint32_t i = 0; i < cnt; i++) { if (i) out += " "; out += std::to_string(r.u32()); } out += "] "; out += std::to_string(r.u32()); break; }
+            case K_BRTABLE: { uint32_t cnt = r.u32(); out += " ["; for (uint32_t i = 0; i < cnt && !r.bad; i++) { if (i) out += " "; out += std::to_string(r.u32()); } out += "] "; out += std::to_string(r.u32()); break; }
             case K_CALL: { uint32_t fi = r.u32(); out += " " + std::to_string(fi) + " <" + funcName(m, fi) + ">"; break; }
             case K_CALLIND: { uint32_t ti = r.u32(); r.u32(); out += " (type " + std::to_string(ti) + " " + typeStr(m, ti) + ")"; break; }
             case K_IDX: snprintf(line, sizeof line, " %u", r.u32()); out += line; break;
             case K_TABLEIDX: snprintf(line, sizeof line, " %u", r.u32()); out += line; break;
-            case K_MEMARG: { uint32_t a = r.u32(), of = r.u32(); snprintf(line, sizeof line, " align=%u offset=%u", 1u << a, of); out += line; break; }
+            case K_MEMARG: { uint32_t a = r.u32(), of = r.u32(); snprintf(line, sizeof line, " align=%llu offset=%u", a < 64 ? 1ull << a : 0ull, of); out += line; break; }
             case K_MEMOP: r.u8(); break;
             case K_I32: snprintf(line, sizeof line, " %lld", (long long)r.sleb()); out += line; break;
             case K_I64: snprintf(line, sizeof line, " %lld", (long long)r.sleb()); out += line; break;
@@ -228,7 +230,7 @@ std::string disasmBody(const Module& m, const uint8_t* buf, size_t off, size_t s
             case K_F64: { r.take(8); out += " <f64>"; break; }
             case K_REFNULL: { uint8_t t = r.u8(); out += std::string(" ") + valType(t); break; }
             case K_REFFUNC: { uint32_t fi = r.u32(); out += " " + std::to_string(fi) + " <" + funcName(m, fi) + ">"; break; }
-            case K_SELECTT: { uint32_t cnt = r.u32(); for (uint32_t i = 0; i < cnt; i++) { out += std::string(" ") + valType(r.u8()); } break; }
+            case K_SELECTT: { uint32_t cnt = r.u32(); for (uint32_t i = 0; i < cnt && !r.bad; i++) { out += std::string(" ") + valType(r.u8()); } break; }
             case K_FC: break;
         }
         out += "\n";

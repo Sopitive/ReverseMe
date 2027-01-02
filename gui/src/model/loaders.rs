@@ -69,6 +69,9 @@ const FUNC_SQL: &str = "SELECT f.rva, f.size, f.display, (f.name IS NOT NULL) AS
 FROM functions f LEFT JOIN (SELECT dst, count(*) n FROM xrefs WHERE kind IN ('call','tail') GROUP BY dst) c ON c.dst=f.rva ORDER BY f.rva";
 
 pub fn load_module(be: &Backend, module: &str, cancel: &Cancel) -> Result<ModuleData, RmError> {
+    let meta = be.sql(module, "SELECT key, value FROM meta WHERE key IN ('image_base_int','path','format','sha256')", cancel)?;
+    let sha = meta.iter().find(|m| m["key"] == "sha256").and_then(|m| m["value"].as_str()).unwrap_or("").to_string();
+    let names_at = crate::app::names_watch::store_size(&be.env.store_dir(), &sha);   // (before the names are read)
     let rows = be.sql(module, FUNC_SQL, cancel)?;
     let funcs: Vec<Func> = rows
         .iter()
@@ -83,8 +86,7 @@ pub fn load_module(be: &Backend, module: &str, cancel: &Cancel) -> Result<Module
             })
         })
         .collect();
-    let meta = be.sql(module, "SELECT key, value FROM meta WHERE key IN ('image_base_int','path','format')", cancel)?;
-    let mut md = ModuleData { name: module.to_string(), funcs, ..Default::default() };
+    let mut md = ModuleData { name: module.to_string(), funcs, sha, names_at, ..Default::default() };
     for m in &meta {
         match m["key"].as_str() {
             Some("image_base_int") => md.image_base = m["value"].as_str().and_then(|s| s.parse().ok()).unwrap_or(0),
@@ -217,8 +219,15 @@ pub fn insns(be: &Backend, module: &str, rva: u64, cancel: &Cancel) -> Result<st
     super::insnjson::parse(&t).map(std::sync::Arc::new).map_err(|e| RmError::new("func --raw --json", e).with_detail(t.chars().take(1500).collect::<String>()))
 }
 
+/// `{"preview":N}` on a line of its own before the rest: a first version.
+fn split_preview(text: &str) -> (bool, &str) {
+    match text.split_once('\n') { Some((l, rest)) if l.starts_with("{\"preview\":") => (true, rest), _ => (false, text) }
+}
+
 /// The decompiled C with its line map: `func --linemap`. Falls back to plain C (no map) when the command line cannot say.
-pub fn decompile_mapped(be: &Backend, module: &str, rva: u64, o: &DecOpts, image_base: u64, cancel: &Cancel) -> Result<(String, Option<super::linemap::LineMap>), RmError> {
+/// `first`: a first version will do when the functions below this one are not analysed yet (the third value says so); the complete
+/// one is then asked for with `first` off, which runs in a process of its own and leaves the warm engine free for other functions.
+pub fn decompile_mapped(be: &Backend, module: &str, rva: u64, o: &DecOpts, image_base: u64, first: bool, cancel: &Cancel) -> Result<(String, Option<super::linemap::LineMap>, bool), RmError> {
     let target = crate::util::hex(rva);
     let mut a: Vec<&str> = vec![module, &target, "--linemap"];
     if o.types && types_ready(module) {
@@ -244,19 +253,31 @@ pub fn decompile_mapped(be: &Backend, module: &str, rva: u64, o: &DecOpts, image
         let text = hot_func(be, &a, cancel)?;
         let lm = super::linemap::parse(&text, image_base)
             .map_err(|e| RmError::new("func inspection", e))?;
-        return Ok((lm.text(), Some(lm)));
+        return Ok((lm.text(), Some(lm), false));
     }
     // --linemap prints JSON Lines (one complete record per line), so paging at
     // line boundaries and concatenating the pages back together (run_full_text)
     // reproduces the exact unpaged byte stream -- no record ever splits across
     // a page boundary. Large functions need this: one real function here needed
     // 14 pages (6,894 lines) past the single-call ~5000-line/120KB cap.
-    if let Ok(text) = hot_func(be, &a, cancel) {
-        if let Ok(lm) = super::linemap::parse(&text, image_base) {
-            return Ok((lm.text(), Some(lm)));
+    let text = if first {
+        let quick: Vec<&str> = a.iter().copied().chain(["--quick"]).collect();
+        be.warm_text("func", &quick, cancel).or_else(|_| be.cli_long(&[&["func"], &quick[..]].concat(), cancel, 900))
+    } else {
+        be.cli_long(&[&["func"], &a[..]].concat(), cancel, 900)
+    };
+    if let Ok(text) = text {
+        let (preview, body) = split_preview(&text);
+        if let Ok(lm) = super::linemap::parse(body, image_base) {
+            return Ok((lm.text(), Some(lm), preview));
         }
     }
-    decompile(be, module, rva, o, cancel).map(|t| (t, None))
+    decompile(be, module, rva, o, cancel).map(|t| (t, None, false))
+}
+
+/// Have the running engine read the file now, so that the first function someone opens does not wait for it.
+pub fn get_ready(be: &Backend, module: &str, rva: u64, cancel: &Cancel) -> Result<(), RmError> {
+    be.warm_text("func", &[module, &crate::util::hex(rva), "--linemap", "--devirt=local", "--quick"], cancel).map(|_| ())
 }
 
 pub fn disassemble(be: &Backend, module: &str, rva: u64, cancel: &Cancel) -> Result<String, RmError> {

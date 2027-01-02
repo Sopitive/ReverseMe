@@ -1,4 +1,5 @@
 // types/UserFlow.cpp — the derived argument types of `func --propagate-types`, on disk beside the user types.
+#include <unistd.h>   // getpid: two processes may write at once
 #include "types/User.h"
 #include <cstring>   // rm_json.h uses strlen
 #include "rm_json.h"
@@ -45,7 +46,7 @@ bool SaveUserFlow(const std::string& dir, const std::string& sha, const FlowTabl
     r["args"] = a;
     std::error_code ec;
     std::filesystem::create_directories(dir, ec);
-    std::string p = dir + "/" + sha.substr(0, 16) + ".flow.json", tmp = p + ".tmp";
+    std::string p = dir + "/" + sha.substr(0, 16) + ".flow.json", tmp = p + "." + std::to_string((long)::getpid()) + ".tmp";
     { std::ofstream f(tmp, std::ios::binary); f << rmjson::Dump(Value(r)) << "\n"; if (!f) { err = "can't write " + tmp; return false; } }
     (std::filesystem::rename)(tmp, p, ec);   // parenthesised: the Windows build #defines rename(a, b)
     if (ec) { err = "can't replace " + p + ": " + ec.message(); return false; }

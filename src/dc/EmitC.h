@@ -68,6 +68,7 @@ public:
     std::string typeName(uint8_t size, bool isFloat, bool isUnsigned = false, bool isBool = false) const;
     std::string memType(uint8_t size, bool isFloat) const;
     std::string fnName(uint32_t rva) const;
+    const Summary* memWrapper(uint32_t rva) const;
     std::string calleeName(uint32_t rva) const;   // like fnName, but a pure import-thunk prints as the import it forwards to (memset/memcpy/...)
     std::string vNote(uint64_t ip, bool named) const;   // ` /* devirt: ... */` for a call site the class-hierarchy analysis resolved or narrowed (EmitVars.cpp)
     std::string dataName(uint32_t rva, uint8_t size, bool isFloat = false) const;   // isFloat: flt_/dbl_ auto names

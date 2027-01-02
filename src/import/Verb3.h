@@ -3,6 +3,8 @@
 
 #include "IdbNative.h"
 #include "il2cpp/Il2cpp.h"
+#include "delphi/Delphi.h"
+#include "dwarf/DwOpen.h"
 
 namespace rmpdb { bool ParsePdbToDoc(const std::string& path, rmimport::Doc& d, std::string& err); }
 
@@ -33,7 +35,7 @@ inline int Run(int argc, char** argv) {
         else if (a == "--idalib") forceIdalib = true;      // force the idalib (Python) path
         else pos.push_back(a); }
     if (from.empty()) return Usage();
-    if (from != "ida" && from != "ghidra" && from != "file" && from != "pdb" && from != "il2cpp") { std::cerr << "[ERROR] import: unknown --from '" << from << "' (ida|ghidra|file|pdb|il2cpp)\n"; return Usage(); }
+    if (from != "ida" && from != "ghidra" && from != "file" && from != "pdb" && from != "dwarf" && from != "il2cpp" && from != "delphi") { std::cerr << "[ERROR] import: unknown --from '" << from << "' (ida|ghidra|file|pdb|dwarf|il2cpp|delphi)\n"; return Usage(); }
     {   std::string w; for (char ch : only + ",") { if (ch == ',') { if (!w.empty()) o.only.insert(w); w.clear(); } else if (ch != ' ') w += ch; }
         static const std::set<std::string> ok = { "names", "types", "protos", "locals", "comments", "funcs", "bookmarks" };
         for (auto& w2 : o.only) if (!ok.count(w2)) { std::cerr << "[ERROR] import --only: '" << w2 << "' is not one of names,types,protos,locals,comments,funcs,bookmarks\n"; return 1; } }
@@ -83,6 +85,16 @@ inline int Run(int argc, char** argv) {
     if (from == "il2cpp") {
         il2cpp::Program g; std::string ge; if (!g.load(path, src.empty() ? "" : src[0], ge)) { std::cerr << "[ERROR] il2cpp: " << ge << "\n"; return 3; }
         il2cpp::ToDoc(g, d); gotDoc = true; srcDesc = "Unity metadata " + g.metadataPath;
+    }
+    if (from == "dwarf") {      // in the program, or in the debug file given or found for it
+        std::string derr; int rc = 3;
+        if (!rmdwarf::ParseDwarfToDoc(path, src.empty() ? "" : src[0], o.force, d, srcDesc, derr, rc)) { std::cerr << "[ERROR] DWARF: " << derr << "\n"; return rc; }
+        gotDoc = true;
+    }
+    // Delphi / Free Pascal: the program describes its own classes.
+    if (from == "delphi") {
+        delphi::Program g; std::string ge; if (!g.load(path, ge)) { std::cerr << "[ERROR] delphi: " << ge << "\n"; return 3; }
+        delphi::ToDoc(g, d); gotDoc = true; srcDesc = "the program's own class records (" + g.family + ")";
     }
     if (!gotDoc) {
         if (from == "file") {

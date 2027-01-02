@@ -17,7 +17,7 @@ It uses the same classifier as `classify` and `locate`, chosen with `reverseme c
 
 | classifier | what answers | key / payment |
 |---|---|---|
-| `jev` | TypeSafe's System One model, "Jev": calibrated probabilities | `$TYPESAFE_API_KEY`, `$JEV_API_KEY` or `./.env` |
+| `jev` | TypeSafe's System One model, "Jev": calibrated probabilities | `$TYPESAFE_API_KEY`, `$JEV_API_KEY` or `~/.env` |
 | `ai` | the model set up with `reverseme ai use` (on Claude, `claude-haiku-5-5` by default) | your own Anthropic key (`reverseme ai key` or `$ANTHROPIC_API_KEY`); `reverseme ai enable` |
 | `google` | Google's Gemini Decisions API (`gemini-decision-1`): the same question shapes, calibrated probabilities | `$GEMINI_API_KEY`; $0.10 per million input tokens on the paid tier (free tier: Google may use the requests to improve its products) |
 | `openai` | any OpenAI-compatible endpoint: llama.cpp, Ollama, vLLM, LM Studio, or a hosted service | your key (`--key-env`), or none for a local model |

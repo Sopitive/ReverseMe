@@ -3,7 +3,7 @@ name = "reverseme-gui"
 version = "0.1.0"
 edition = "2021"
 description = "Friendly graphical front-end for the ReverseMe command line"
-license = "MIT"
+license = "Apache-2.0"
 
 # Self-contained: not part of any parent workspace, never built by ../build.sh.
 [workspace]
