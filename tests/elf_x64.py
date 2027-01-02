@@ -55,4 +55,9 @@ for m in made:
         if why: fails.append((f, why.decode()))
     good += len(SIG) - len(fails); bad += len(fails)
     print(f'{"FAIL" if fails else "PASS"}  {m}: {len(SIG) - len(fails)} of {len(SIG)} functions do the same after decompiling' + ''.join(f'\n      {f}: {w}' for f, w in fails))
+# a program given by its path is that program, also when another one of the same name lies in the current folder
+if len(made) > 1:
+    d = f'{W}/other'; os.makedirs(d, exist_ok=True); shutil.copy(f'{W}/{made[1]}.so', f'{d}/{made[0]}.so')
+    def asked(cwd): r = subprocess.run([B, 'func', f'{W}/{made[0]}.so', 'pick'], capture_output=True, text=True, timeout=180, cwd=cwd); return r.returncode, r.stdout
+    same = asked('/') == asked(d); bad += not same; print(f'{"PASS" if same else "FAIL"}  the file asked for, not its namesake in the current folder')
 print(f'{bad} failed'); sys.exit(bad > 0)

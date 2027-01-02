@@ -151,6 +151,7 @@ bool ResolveModule(const std::string& token, std::string& pePath, std::string& x
 namespace { std::map<std::string, std::string>& Elfs() { static std::map<std::string, std::string> m; return m; } }
 bool ElfName(const std::string& token, std::string& name) {
   const std::string b = Base(token);
+  if (b == token && Elfs().count(b)) { name = b; return true; }   // the name of a file already given by its path: not one of that name in the current folder
   if (IsElfFile(token)) { Elfs()[b] = Abs(token); name = b; return true; }
   if (Elfs().count(b)) { name = b; return true; }
   if (const size_t p = b.find(".so"); p != std::string::npos && p && (p + 3 == b.size() || b[p + 3] == '.')) { name = b; return true; }

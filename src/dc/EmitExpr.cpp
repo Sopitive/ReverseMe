@@ -1607,6 +1607,8 @@ std::string CPrinter::vecExpr(const EP& e, char want) {
         return cast("_mm_move_epi64(" + vecExpr(x->a[0], 'i') + ")", 'i');
     if (EP i = ScalarInt(*this, x))
         return cast(std::string(i->size == 8 ? "_mm_cvtsi64_si128(" : "_mm_cvtsi32_si128(") + intExpr(i, P_ASSIGN + 1) + ")", 'i');
+    if (x->size < 4 && e != x)   // a byte or word with zeros above it (vpbroadcastb/w from memory): its bits, not its value as a float
+        return cast(std::string("_mm_cvtsi32_si128((") + (x->size == 1 ? "unsigned __int8)(" : "unsigned __int16)(") + expr(x, P_ASSIGN + 1) + "))", 'i');
     uint8_t sw = x->size;   // a 16-byte register whose variable is a scalar double (`v4`, width 8): its low lane is a double
     if (x->op == Op::Var && web((int)x->k) && web((int)x->k)->isFloat && !isWideVar(x)) sw = web((int)x->k)->width;
     if (sw == 8) return cast("_mm_set_sd(" + expr(x, P_ASSIGN + 1, true) + ")", 'd');
