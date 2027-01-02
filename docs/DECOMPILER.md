@@ -102,7 +102,8 @@ compares or computes a NaN: dc prints `comiss; jbe` as `a <= b` like Hex-Rays do
 
 Requirements: libunicorn 2 at run time (`dlopen`; nothing is linked or vendored). Lookup order:
 `$REVERSEME_UNICORN` (path to `libunicorn.so.2`), the system library, then
-`<REVERSEME_ROOT>/tools/.uvenv/lib/python3*/site-packages/unicorn/lib/libunicorn.so.2`, created by
+`tools/.uvenv/lib/python3*/site-packages/unicorn/lib/libunicorn.so.2` in a folder above the program (never the
+current folder or `REVERSEME_ROOT`: code is not loaded from a folder somebody may have sent), created by
 `python3 -m venv tools/.uvenv && tools/.uvenv/bin/pip install unicorn`.
 
 Limits, by design: summaries are trusted (the stubs follow dc's own callee summaries, so a wrong

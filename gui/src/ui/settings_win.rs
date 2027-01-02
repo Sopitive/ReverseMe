@@ -36,7 +36,7 @@ pub fn settings(ctx: &Context, core: &mut Core, acts: &mut Vec<Action>) {
             path_row(ui, "Scratch folder", &mut s.scratch_dir, true);
         }
         path_row(ui, "Project folder", &mut s.project_dir, true);
-        ui.label(RichText::new("The project folder holds the .reverseme store: the file list, analysis index and annotations.").color(p.muted));
+        ui.label(RichText::new("The project folder holds the list of files. Names and saved analysis are shared with the command line (the .reverseme folder nearest the engine), unless you choose another project folder here.").color(p.muted));
         ui.separator();
         ui.label(RichText::new("External tools (optional)").strong());
         ui.label(RichText::new("Only needed for File > Import from a Ghidra project, or an IDA import with idalib. The built-in IDA reader needs neither. Takes effect after a restart.").color(p.muted));

@@ -71,7 +71,7 @@ void ConvertStackSlots(Function& fn, const SummaryFn& sum, bool preserveHome) {
                 if (s.k != SK::Store || !s.addr || s.addr->op != Op::StackAddr || !s.val || s.val->op != Op::Var) continue;
                 int v = (int)s.val->k; if (fn.vars[v].version != -1) continue;
                 const Loc& l = fn.locs[fn.vars[v].loc];
-                bool cs = fn.noSaves ? l.kind == LocKind::Reg && l.idx == RBP : (l.kind == LocKind::Reg && (l.idx == RBX || l.idx == RBP || l.idx == RSI || l.idx == RDI || l.idx >= R12)) ||
+                bool cs = fn.noSaves ? l.kind == LocKind::Reg && l.idx == RBP : fn.sysv ? l.kind == LocKind::Reg && (l.idx == RBX || l.idx == RBP || l.idx >= R12) : (l.kind == LocKind::Reg && (l.idx == RBX || l.idx == RBP || l.idx == RSI || l.idx == RDI || l.idx >= R12)) ||
                           (l.kind == LocKind::Xmm && l.idx >= 6 && l.idx < 16);
                 auto fw = firstWrite.find(fn.vars[v].loc);
                 if (cs && (fw == firstWrite.end() || fw->second > s.ip)) saveOffs.insert((int64_t)s.addr->k);

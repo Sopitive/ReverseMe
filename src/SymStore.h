@@ -25,6 +25,7 @@
 #include <fstream>
 #include <algorithm>
 #include "pdb/Msf.h"
+#include "SafePath.h"
 #ifdef __linux__
 #include <fcntl.h>
 #include <unistd.h>
@@ -43,7 +44,7 @@ using ReadRva = std::function<bool(uint32_t rva, void* dst, size_t n)>;
 inline PeId ParseImage(const ReadRva& rd) {
     PeId id; uint8_t h[0x400];
     if (!rd(0, h, sizeof h) || h[0] != 'M' || h[1] != 'Z') return id;
-    uint32_t e; memcpy(&e, h + 0x3C, 4); if (e + 24 + 0xF0 > sizeof h || memcmp(h + e, "PE\0\0", 4)) return id;
+    uint32_t e; memcpy(&e, h + 0x3C, 4); if ((uint64_t)e + 24 + 0xF0 > sizeof h || memcmp(h + e, "PE\0\0", 4)) return id;
     memcpy(&id.ts, h + e + 8, 4); memcpy(&id.soi, h + e + 24 + 56, 4); id.ok = true;
     uint16_t magic; memcpy(&magic, h + e + 24, 2);
     size_t dd = e + 24 + (magic == 0x20B ? 112 : 96);
@@ -70,7 +71,7 @@ inline PeId ParseFile(const std::string& path) {
     std::ifstream f(path, std::ios::binary); if (!f) return {};
     std::vector<uint8_t> hdr(0x1000); f.read((char*)hdr.data(), hdr.size()); hdr.resize((size_t)f.gcount());
     if (hdr.size() < 0x200) return {};
-    uint32_t e; memcpy(&e, &hdr[0x3C], 4); if (e + 24 + 0xF0 > hdr.size()) return {};
+    uint32_t e; memcpy(&e, &hdr[0x3C], 4); if ((uint64_t)e + 24 + 0xF0 > hdr.size()) return {};
     uint16_t ns, os; memcpy(&ns, &hdr[e + 6], 2); memcpy(&os, &hdr[e + 20], 2);
     struct S { uint32_t va, vs, rp, rs; }; std::vector<S> secs;
     for (int i = 0; i < ns; ++i) { size_t s = (size_t)e + 24 + os + i * 40; if (s + 40 > hdr.size()) break;
@@ -105,6 +106,7 @@ inline std::vector<std::string> Roots() {
 }
 // <root>/<name>/<key>/<name>; directory names compared case-insensitively (symsrv trees copied off Windows).
 inline std::string Lookup(const std::string& name, const std::string& key) {
+    if (!safepath::IsPlainName(name)) return "";
     std::error_code ec;
     for (auto& r : Roots()) {
         std::string p = r + "/" + name + "/" + key + "/" + name;
@@ -159,7 +161,8 @@ inline int Add(const std::string& pe, std::string& report) {
     // Candidate PDBs, each verified by GUID (a stale pdb beside a fresh exe is the classic trap).
     std::vector<std::string> cands;
     std::string dir = std::filesystem::path(pe).parent_path().string(), pbase = BaseOf(id.rsds.pdbPath);
-    std::string rp = id.rsds.pdbPath; for (auto& c : rp) if (c == '\\') c = '/';
+    if (!safepath::IsPlainName(pbase)) { report += "  the PDB name inside " + name + " is not a plain file name; no PDB stored\n"; return 0; }
+    std::string rp = safepath::Recorded(id.rsds.pdbPath); for (auto& c : rp) if (c == '\\') c = '/';
     if (rp.size() > 2 && rp[1] == ':') rp = rp.substr(2);                    // Z:\home\... (Wine) -> /home/...
     cands.push_back(rp); cands.push_back(dir + "/" + pbase);
     { std::string st = name; size_t d = st.rfind('.'); if (d != std::string::npos) st = st.substr(0, d); cands.push_back(dir + "/" + st + ".pdb"); }

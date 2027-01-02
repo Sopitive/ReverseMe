@@ -125,6 +125,9 @@ struct Summary {
     uint32_t clobbers = 0xFFFFFFFFu;  // volatile registers the callee may change (bit r = gpr r, 16+x = xmm x)
     std::string thunkName;           // pure `jmp [__imp_X]` thunk: the import X it forwards to, so callers
                                      // print `X(...)` (e.g. memset/memcpy) instead of the thunk's sub_ name
+    std::string wrapName;            // a function that only hands its arguments on to memcpy/memmove/memset/memcmp, perhaps through a thunk and
+                                     // with the byte count widened (`mov r8d, r8d; jmp memcpy`): that name, for the readable text only
+    uint8_t wrapExt = 0;             // ... its byte count is taken as: 0 = whole, 1 = unsigned int, 2 = int
 };
 using SummaryFn = std::function<const Summary*(uint32_t rva)>;
 // The variables something really needs: a call's candidate arguments (before ResolveCalls) do not count.
@@ -168,6 +171,7 @@ int ImportArity(const std::string& name);
 struct ImportProto { char ret = 'l'; std::string params; bool variadic = false, noreturn = false; };
 const ImportProto* LookupImportProto(const std::string& name);   // null: not in the table and no C++ name that says it (a leading __imp_ is ignored)
 bool MangledProto(const std::string& name, ImportProto& out);    // MangledProto.cpp: from an MSVC-mangled name
+void UseLinuxProtos();   // a Linux program is open: the names of SysvProtos.h count too
 Summary ImportProtoSummary(const ImportProto& ip);
 int ImportLetterSize(char c);
 std::string ImportFloatParams(const std::string& name);   // "(void *a1, float a2)" for an import taking a float or double (without a prototype C widens a float), else empty

@@ -809,6 +809,11 @@ std::string CPrinter::exprP(const EP& e, int& prec, bool fl) {
         for (size_t i = 1; i < argEnd; ++i) {
             if (i > 1) s += ", ";
             const ParamInfo* pi = sm && i - 1 < sm->params.size() ? &sm->params[i - 1] : nullptr;
+            if (fn.sysv && i <= 8 && (e->fregs >> (i - 1) & 1)) {      // a double among `...`: printed as one, or it would be passed as an integer
+                const EP& v = A[i]->op == Op::Bitcast && IsFloatish(*this, A[i]->a[0]) ? A[i]->a[0] : A[i];
+                if (IsFloatish(*this, v)) { s += expr(v, P_ASSIGN + 1); continue; }
+                if (v->size == 8) { s += "COERCE_DOUBLE(" + intExpr(v, P_ASSIGN + 1) + ")"; continue; }
+            }
             if (ownProto && !pi && i <= 4 && (e->fregs >> (i - 1) & 1) && !IsFloatish(*this, A[i]) && A[i]->size <= 8) {   // its xmm slot (prototype above)
                 s += std::string(A[i]->size == 8 ? "COERCE_DOUBLE(" : "COERCE_FLOAT(") + intExpr(A[i], P_ASSIGN + 1) + ")"; continue;
             }
@@ -1397,6 +1402,15 @@ std::string CPrinter::knownCall(const std::string& callee, const EP& e, int& pre
         if (n) s += ", ";
         const EP& x = e->a[i];
         const char* t = n < pr->params.size() ? pr->params[n] : "";
+        // memcpy behind `mov r8d, r8d; jmp memcpy`: only the low half of the count gets there, and the text says so
+        if (n == 2 && call && e->name.empty() && e->a[0]->op == Op::Global) {
+            const Summary* w = memWrapper((uint32_t)e->a[0]->k);
+            if (w && w->wrapExt) {
+                const bool small = x->op == Op::Const && (x->k & 0xFFFFFFFFu) < 0x80000000u;
+                s += small ? expr(Cst(x->k & 0xFFFFFFFFu, 4), P_ASSIGN + 1) : std::string(w->wrapExt == 1 ? "(unsigned int)" : "(int)") + intExpr(x, P_UNARY);
+                continue;
+            }
+        }
         if (!*t) { s += wideArg(x); continue; }
         bool voidp = strstr(t, "void *") != nullptr;
         std::string lit;

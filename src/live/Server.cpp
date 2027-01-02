@@ -9,6 +9,7 @@
 #include "live/Expr.h"
 #include "live/Asm.h"
 #include "live/AutoAsm.h"
+#include "live/DataCmds.h"
 #include "live/Inject.h"
 #include "live/OsWin.h"
 #include "live/StoreHook.h"
@@ -57,6 +58,8 @@ static StoreLoadFn g_storeLoad; static StoreSetFn g_storeSet;
 void SetStore(StoreLoadFn load, StoreSetFn set) { g_storeLoad = std::move(load); g_storeSet = std::move(set); }
 static SessionLoadFn g_sessLoad; static SessionSaveFn g_sessSave;
 void SetSessions(SessionLoadFn load, SessionSaveFn save) { g_sessLoad = std::move(load); g_sessSave = std::move(save); }
+static TypeStoreFn g_typeStore;
+void SetTypeStore(TypeStoreFn f) { g_typeStore = std::move(f); }
 namespace {
 
 std::string Esc(const std::string& s) {
@@ -252,6 +255,12 @@ bool Term(const Target& t, const std::string& s, size_t& i, uint64_t& out, std::
     char* e = nullptr; out = strtoull(h.c_str(), &e, 16);
     if (!e || *e)   // "haloreach" for haloreach.dll
         for (auto& m : mods) { std::string n = LowerS(m.name); size_t d = n.rfind('.'); if (d != std::string::npos && n.substr(0, d) == low) { out = m.base; return true; } }
+#ifndef _WIN32
+    if (!e || *e) {   // a Linux image: the program itself or a .so
+        std::vector<livedata::Map> mp; for (auto& x : t.maps()) mp.push_back({ x.lo, x.hi, x.perm, x.path });
+        for (auto& m : livedata::ElfImages(mp, [&](uint64_t a, void* d, size_t n) { return t.read(a, d, n); })) if (LowerS(m.name) == low) { out = m.base; return true; }
+    }
+#endif
     if (!e || *e) { err = liveexpr::UnknownName(tok); return false; }
     return true;
 }
@@ -1267,7 +1276,25 @@ public:
         o << "]"; return o.str();
     }
 
+    std::unique_ptr<livedata::Data> data;   // ptr_* and struct_*
+    void makeData() {
+        livedata::Host h;
+        h.pid = [this] { return t.pid; };
+        h.read = [this](uint64_t a, void* d, size_t n) { return t.read(a, d, n); };
+        h.shown = [this](uint64_t a, void* d, size_t n) { size_t got = t.read(a, d, n); if (dbg) dbg->overlay(a, (uint8_t*)d, got); return got; };
+        h.maps = [this] { std::vector<livedata::Map> v; for (auto& m : t.maps()) v.push_back({ m.lo, m.hi, m.perm, m.path }); return v; };
+        h.modules = [this] { std::vector<livedata::Mod> v; for (auto& m : t.modules()) v.push_back({ m.name, m.path, m.base, m.end }); return v; };
+        h.resolve = [this](const std::string& x, uint64_t& a, std::string& e) { return Resolve(t, x, a, e); };
+        h.label = [this](const livedata::Mod& m, uint32_t rva) -> std::string {   // the store's own names only: the full list can take seconds to load
+            Module x{}; x.name = m.name; x.path = m.path; StoreMod* s = storeFor(x, false); if (!s) return "";
+            auto it = s->d.names.find(rva); return it == s->d.names.end() ? "" : it->second;
+        };
+        if (g_typeStore) h.types = g_typeStore;
+        data = std::make_unique<livedata::Data>(h);
+    }
+
     Server() {
+        makeData();
         dbg = std::make_unique<livedbg::Debugger>(
             [this](uint64_t a, void* d, size_t n) { return t.read(a, d, n); },
             [this](uint64_t a, const void* s2, size_t n) { return t.write(a, s2, n); },
@@ -1280,7 +1307,7 @@ public:
             }
         });
     }
-    ~Server() { quit = true; profCancel = 1; if (profThread.joinable()) profThread.join(); { std::lock_guard<std::mutex> g(decMu); decCv.notify_all(); } if (decThread.joinable()) decThread.join(); refCancel = true; if (refThread.joinable()) refThread.join(); for (auto& x : reapers) if (x.joinable()) x.join(); dbg.reset(); sc.cancel = true; if (scanThread.joinable()) scanThread.join(); if (freezer.joinable()) freezer.join(); }
+    ~Server() { quit = true; data->stop(); profCancel = 1; if (profThread.joinable()) profThread.join(); { std::lock_guard<std::mutex> g(decMu); decCv.notify_all(); } if (decThread.joinable()) decThread.join(); refCancel = true; if (refThread.joinable()) refThread.join(); for (auto& x : reapers) if (x.joinable()) x.join(); dbg.reset(); sc.cancel = true; if (scanThread.joinable()) scanThread.join(); if (freezer.joinable()) freezer.join(); }
 
     // Replies go to a private duplicate of the real stdout (Run). The CLI code the decompile worker runs points fd 1 at
     // stderr while it builds an index; a reply written to fd 1 meanwhile went to stderr and the app waited forever.
@@ -1371,7 +1398,7 @@ public:
             sc.cancel = true; if (scanThread.joinable()) scanThread.join(); sc.reset();
             if (dbg->attached()) dbg->detach();
             patches.clear(); scripts.clear(); { std::lock_guard<std::recursive_mutex> g(exportMu); exportCache.clear(); } storeMods.clear(); resetSessions();
-            t = Target{}; t.pid = (int)c;
+            data->stop(); t = Target{}; t.pid = (int)c;
             std::string a = dbg->attach((int)c);
             if (a.find("\"ok\":true") == std::string::npos) { kill(c, SIGKILL); return a; }
             std::string sres = dbg->setStartup(exePath, entry, atEntry);
@@ -1396,7 +1423,7 @@ public:
             patches.clear(); scripts.clear(); { std::lock_guard<std::recursive_mutex> g(exportMu); exportCache.clear(); } storeMods.clear(); resetSessions();
             std::string a = dbg->launch(sa, pid);
             if (a.find("\"ok\":true") == std::string::npos) return a;
-            launched.insert(pid); t = Target{}; t.pid = pid;
+            launched.insert(pid); data->stop(); t = Target{}; t.pid = pid;
             std::string sres = dbg->setStartup("", 0, r["break_at_entry"].boolean(false));
             if (sres.find("\"ok\":true") == std::string::npos) { dbg->detach(); rmwin_kill(pid, SIGKILL); return sres; }
             return "\"ok\":true,\"pid\":" + std::to_string(pid) + ",\"debug\":true";
@@ -1411,7 +1438,7 @@ public:
             std::string why = ReadProblem(nt);
             if (!why.empty()) return fail(why);
             if (dbg && dbg->attached()) dbg->detach();
-            patches.clear();
+            patches.clear(); data->stop();
             t = nt;
             auto mods = t.modules();
             o << "\"ok\":true,\"pid\":" << pid << ",\"modules\":" << mods.size(); return o.str();
@@ -1488,6 +1515,7 @@ public:
             profCancel = 0;
             return "\"ok\":true";
         }
+        if (cmd == "ptr_load" || cmd == "ptr_status" || cmd == "ptr_save" || cmd == "ptr_clear") return data->handle(cmd, r);   // the list outlives the process
         if (!t.pid && cmd != "quit") return fail("attach to a process first");
         if (cmd == "modules") {
             auto v = t.modules(); o << "\"ok\":true,\"modules\":[";
@@ -1599,7 +1627,7 @@ public:
         }
         if (cmd == "kill") {   // Restart: end the target (detaching everything first, as "detach" does)
             int pid = t.pid; if (pid <= 0) return fail("no process");
-            refCancel = true; if (refThread.joinable()) refThread.join(); { std::lock_guard<std::recursive_mutex> g(exportMu); exportCache.clear(); } resetSessions(); storeMods.clear(); scripts.clear(); { std::lock_guard<std::mutex> g(g_symMu); g_syms.clear(); } if (dbg) dbg->detach(); { std::lock_guard<std::mutex> g(freezeMu); freezes.clear(); } sc.cancel = true; if (scanThread.joinable()) scanThread.join(); sc.reset(); t = Target{};
+            data->stop(); refCancel = true; if (refThread.joinable()) refThread.join(); { std::lock_guard<std::recursive_mutex> g(exportMu); exportCache.clear(); } resetSessions(); storeMods.clear(); scripts.clear(); { std::lock_guard<std::mutex> g(g_symMu); g_syms.clear(); } if (dbg) dbg->detach(); { std::lock_guard<std::mutex> g(freezeMu); freezes.clear(); } sc.cancel = true; if (scanThread.joinable()) scanThread.join(); sc.reset(); t = Target{};
 #ifndef _WIN32
             ::kill(pid, SIGKILL);
 #else
@@ -1607,7 +1635,7 @@ public:
 #endif
             return "\"ok\":true";
         }
-        if (cmd == "detach") { refCancel = true; if (refThread.joinable()) refThread.join(); { std::lock_guard<std::recursive_mutex> g(exportMu); exportCache.clear(); } resetSessions(); storeMods.clear(); scripts.clear(); { std::lock_guard<std::mutex> g(g_symMu); g_syms.clear(); } if (dbg) dbg->detach(); { std::lock_guard<std::mutex> g(freezeMu); freezes.clear(); } sc.cancel = true; if (scanThread.joinable()) scanThread.join(); sc.reset(); t = Target{}; return "\"ok\":true"; }
+        if (cmd == "detach") { data->stop(); refCancel = true; if (refThread.joinable()) refThread.join(); { std::lock_guard<std::recursive_mutex> g(exportMu); exportCache.clear(); } resetSessions(); storeMods.clear(); scripts.clear(); { std::lock_guard<std::mutex> g(g_symMu); g_syms.clear(); } if (dbg) dbg->detach(); { std::lock_guard<std::mutex> g(freezeMu); freezes.clear(); } sc.cancel = true; if (scanThread.joinable()) scanThread.join(); sc.reset(); t = Target{}; return "\"ok\":true"; }
         if (cmd == "assemble") return assembleCmd(r, false);
         if (cmd == "patch") return assembleCmd(r, true);
         if (cmd == "patches") { std::ostringstream o2; o2 << "\"ok\":true,\"patches\":["; for (size_t i = 0; i < patches.size(); ++i) o2 << (i ? "," : "") << patchJson(patches[i]); o2 << "]"; return o2.str(); }
@@ -1657,6 +1685,7 @@ public:
         if (cmd.compare(0, 3, "aa_") == 0) return scriptCmd(cmd, r);
         if (cmd.compare(0, 6, "store_") == 0) return storeCmd(cmd, r);
         if (cmd.compare(0, 5, "refs_") == 0) return refsCmd(cmd, r);
+        if (livedata::Data::mine(cmd)) return data->handle(cmd, r);
         if (cmd == "memmap" || cmd == "protect" || cmd == "modlist" || cmd == "threads" || cmd == "callstack" || cmd == "symbols") return viewCmd(cmd, r);
         if (cmd == "quit") { quit = true; return "\"ok\":true"; }
         return fail("unknown command '" + cmd + "'");

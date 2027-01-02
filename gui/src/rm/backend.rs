@@ -33,6 +33,30 @@ pub struct Env {
     pub extra: Vec<(String, String)>,
 }
 
+/// How long a request waits for the warm process before it gets a process of its own.
+const WARM_WAIT: Duration = Duration::from_millis(400);
+/// For a request that says `--quick`: what is before it in line is as short, or the file is being read, which a process of its own would
+/// have to do too. (Windows has no quick versions: there the one before it may take long.)
+const QUICK_WAIT: Duration = if cfg!(windows) { WARM_WAIT } else { Duration::from_secs(8) };
+
+fn lock_within<'a, T>(m: &'a Mutex<T>, wait: Duration, cancel: &Cancel) -> Option<std::sync::MutexGuard<'a, T>> {
+    let end = std::time::Instant::now() + wait;
+    loop {
+        match m.try_lock() {
+            Ok(g) => return Some(g),
+            Err(std::sync::TryLockError::Poisoned(p)) => return Some(p.into_inner()),
+            Err(std::sync::TryLockError::WouldBlock) => {}
+        }
+        if cancel.is_cancelled() || std::time::Instant::now() >= end { return None; }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+impl Env {
+    /// The folder names and notes are kept in.
+    pub fn store_dir(&self) -> PathBuf { self.annot.clone().unwrap_or_else(|| self.root.join(".reverseme").join("annotations")) }
+}
+
 pub struct Backend {
     pub env: Env,
     mcp: Mutex<Option<Arc<Mcp>>>,
@@ -63,7 +87,8 @@ impl Backend {
                 line.push('"'); line.push_str(&a.replace('"', "\\\"")); line.push('"');
             } else { line.push_str(a); }
         }
-        let mut g = self.warm.lock().unwrap();
+        // one command at a time: a function that takes long must not hold up every other one (nor its own assembly)
+        let Some(mut g) = lock_within(&self.warm, if args.contains(&"--quick") { QUICK_WAIT } else { WARM_WAIT }, cancel) else { return Err(RmError::new(&line, "the warm backend is busy")) };
         if g.as_mut().map_or(true, |w| !w.alive()) {
             *g = Some(super::warm::Warm::start(&self.env)?);
         }
@@ -249,4 +274,26 @@ fn to_json(what: &str, r: Reply) -> Result<Value, RmError> {
 pub fn parse_json(what: &str, text: &str) -> Result<Value, RmError> {
     let start = text.find(|c| c == '{' || c == '[').unwrap_or(0);
     serde_json::from_str(&text[start..]).map_err(|e| RmError::new(what, format!("unexpected output (not JSON): {e}")).with_detail(text.chars().take(2000).collect::<String>()))
+}
+
+#[cfg(test)]
+mod lock_tests {
+    use super::*;
+
+    #[test]
+    fn a_busy_engine_is_not_waited_for() {
+        let m = Mutex::new(1);
+        assert!(lock_within(&m, WARM_WAIT, &Cancel::new()).is_some());
+        let held = m.lock().unwrap();
+        let t = std::time::Instant::now();
+        std::thread::scope(|s| { s.spawn(|| assert!(lock_within(&m, Duration::from_millis(50), &Cancel::new()).is_none())); });
+        assert!(t.elapsed() >= Duration::from_millis(50) && t.elapsed() < Duration::from_secs(5));
+        // one that is free again in time is taken
+        std::thread::scope(|s| {
+            let h = s.spawn(|| lock_within(&m, Duration::from_secs(20), &Cancel::new()).is_some());
+            std::thread::sleep(Duration::from_millis(30));
+            drop(held);
+            assert!(h.join().unwrap());
+        });
+    }
 }

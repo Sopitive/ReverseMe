@@ -1,9 +1,7 @@
 #include "PpcUc.h"
+#include "UnicornFind.h"
 #include <cstdlib>
 #include <dlfcn.h>
-#ifndef _WIN32
-#include <glob.h>
-#endif
 #include <vector>
 
 namespace ppc {
@@ -13,19 +11,7 @@ const Api& GetApi() {
     static Api a; static bool tried = false;
     if (tried) return a;
     tried = true;
-    std::vector<std::string> cands;
-    if (const char* e = getenv("REVERSEME_UNICORN")) cands.push_back(e);
-#ifdef _WIN32
-    cands.push_back("unicorn.dll");
-#else
-    cands.push_back("libunicorn.so.2"); cands.push_back("libunicorn.so");
-    for (const char* root : { (const char*)getenv("REVERSEME_ROOT"), (const char*)"." }) {
-        if (!root) continue;
-        glob_t g; std::string pat = std::string(root) + "/tools/.uvenv/lib/python3*/site-packages/unicorn/lib/libunicorn.so.2";
-        if (glob(pat.c_str(), 0, nullptr, &g) == 0) for (size_t i = 0; i < g.gl_pathc; ++i) cands.push_back(g.gl_pathv[i]);
-        globfree(&g);
-    }
-#endif
+    const std::vector<std::string> cands = rmunicorn::Candidates();
     void* h = nullptr;
     for (auto& c : cands) if ((h = dlopen(c.c_str(), RTLD_NOW | RTLD_LOCAL))) break;
     if (!h) { a.why = "libunicorn not found (set REVERSEME_UNICORN=/path/libunicorn.so.2, or pip install unicorn into tools/.uvenv)"; return a; }

@@ -21,6 +21,7 @@
 #include <fstream>
 #include <sstream>
 #include <algorithm>
+#include <filesystem>
 #include <dirent.h>
 #include <unistd.h>
 #include <limits.h>
@@ -201,7 +202,7 @@ int Clr(const std::vector<std::string>& args) {
     std::string exeName = t.winPath.substr(t.winPath.find_last_of("\\/") + 1);
 
     std::string outDir = std::string(getenv("HOME") ? getenv("HOME") : "/tmp") + "/.cache/reverseme/clr";
-    { std::string mk = "mkdir -p '" + outDir + "'"; if (system(mk.c_str()) != 0) {} }
+    { std::error_code ec; std::filesystem::create_directories(outDir, ec); }
     std::string out = outDir + "/" + std::to_string(t.pid) + ".json";
     unlink(out.c_str());
     std::vector<std::string> argv; std::map<std::string, std::string> setEnv;

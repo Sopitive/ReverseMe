@@ -4,14 +4,20 @@ A reverse-engineering tool for compiled programs: a command line and a desktop a
 It decompiles to C, follows cross-references, explains how code is reached, names library code, reads crash
 dumps and can attach to a running process. It needs no IDA or Ghidra, though it imports from both.
 
+**Fast:** in our tests it took a program from nothing to C for every function at least 3 times faster than Ghidra and
+IDA. How much faster depends on your PC and on the program. (`7z.dll` and `notepad++.exe`, each tool starting
+from nothing on the same 16 cores; the tools do not find exactly the same functions.)
+
 ![The desktop app](docs/images/gui.png)
 
-- **Native code:** Windows PE (x64, ARM64, ARMNT), ELF, Mach-O (with Swift and Objective-C), Xbox 360 XEX (PowerPC)
-- **Other formats:** .NET, JVM, WebAssembly, Lua, Hermes, Go and Unity (IL2CPP) metadata
-- **Names:** signature sets, shared name pools, PDB / IDA / Ghidra import, RTTI, a bundled pool of common libraries
+- **Decompiles to C:** Windows PE (x64, ARM64, ARMNT), Linux and Android ELF (x86-64, ARM, AArch64), ARM64 Mach-O (with Swift and Objective-C), Xbox 360 XEX (PowerPC)
+- **Reads and disassembles only:** Intel Mach-O
+- **Other formats:** .NET, JVM, WebAssembly, Lua, Hermes, Go and Unity (IL2CPP) metadata, Delphi classes and forms, protobuf messages
+- **Names:** signature sets, shared name pools, PDB / DWARF / IDA / Ghidra import, RTTI, a bundled pool of common libraries, and matching by what functions do
+- **Takes your work elsewhere:** exports to PDB, C headers and, for Unreal games, `.usmap`
 - **Queries:** the whole analysis as SQL, plus `--json` on most commands
 - **Live:** memory, hooks and breakpoints on Linux, Wine/Proton and Windows
-- **Automation:** an MCP server for coding agents, JavaScript scripts, YARA
+- **Automation:** an MCP server for coding agents ([docs/MCP.md](docs/MCP.md); `mcp --lean` for small models), JavaScript scripts, YARA
 
 Everything runs on your computer. The AI features are optional and off until you turn them on.
 
@@ -78,6 +84,6 @@ Donations are appreciated and help keep development going: [patreon.com/Sopitive
 
 ## Licence
 
-[MIT](LICENSE). Bundled libraries keep their own licences, which are in `third_party/` and `win/ReverseMeDll/thirdparty/`.
+[Apache License 2.0](LICENSE). Versions up to 0.2.24 were released under the MIT license. Bundled libraries keep their own licences, which are in `third_party/` and `win/ReverseMeDll/thirdparty/`.
 
 Use it on software you are allowed to analyse.

@@ -42,6 +42,7 @@ struct Options {
     int timeoutSec = 300;        // default per-call deadline (--timeout, REVERSEME_MCP_TIMEOUT)
     int jobs = 2;                // concurrent tool calls (--jobs, REVERSEME_MCP_JOBS)
     std::string self;            // this executable
+    const plat::Confine* confine = nullptr;  // what a command may touch, enforced by the kernel (a server that only reads; McpConfine.cpp)
 };
 
 // A UTF-8 string as a filesystem path (std::filesystem::u8path is deprecated in C++20).
@@ -67,6 +68,10 @@ enum class Access { Read, Write, Live, Blocked };
 // Classifies a whole command line (argv[0] = verb). `why` names the reason for
 // anything that is not Read. Aliases are resolved through the help registry.
 Access ClassifyCommand(const std::vector<std::string>& argv, std::string& why);
+// The allow list behind it (McpReadOnly.cpp): false + why = not known to be read-only.
+bool ReadOnlyCommand(const std::string& verb, const std::vector<std::string>& argv, std::string& why);
+std::string OptionName(const std::string& arg);      // "--out=x" -> "--out"; anything else unchanged
+void ConfineIfReadOnly(Options& opt, std::string& note);
 
 // The canonical verb for a spelling ("" when the help registry does not know it).
 std::string CanonicalVerb(const std::string& spelling);

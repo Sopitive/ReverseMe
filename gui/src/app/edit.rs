@@ -16,21 +16,21 @@ impl Core {
         }
     }
 
-    /// The on-disk annotation store this GUI reads and writes (so the command line can use the same one).
+    /// The on-disk annotation store this GUI reads and writes: the command line's own, unless the settings say otherwise.
     pub fn store_path(&self) -> String {
-        match self.settings.store_mode {
-            crate::settings::StoreMode::Scratch => self.settings.scratch_dir.clone(),
-            crate::settings::StoreMode::Real => format!("{}/.reverseme/annotations", self.settings.project_dir.trim_end_matches('/')),
+        match (&self.jobs.be, self.settings.store_mode) {
+            (Some(b), _) => b.env.store_dir().to_string_lossy().into_owned(),
+            (None, crate::settings::StoreMode::Scratch) => self.settings.scratch_dir.clone(),
+            (None, crate::settings::StoreMode::Real) => format!("{}/.reverseme/annotations", self.settings.project_dir.trim_end_matches('/')),
         }
     }
 
     /// How to run the command line so its writes land in the same store this GUI uses.
     pub fn store_sync_hint(&self) -> String {
-        match self.settings.store_mode {
-            crate::settings::StoreMode::Scratch =>
-                format!("To share this store with the command line, set REVERSEME_ANNOT_DIR={}", self.settings.scratch_dir),
-            crate::settings::StoreMode::Real =>
-                format!("To share this store with the command line, run reverseme from {} (or set REVERSEME_ROOT to it)", self.settings.project_dir),
+        match &self.jobs.be {
+            Some(b) if b.env.annot.is_some() && self.settings.store_mode == crate::settings::StoreMode::Real =>
+                "The command line and agents use the same store: names they give show here by themselves.".into(),
+            _ => format!("To share this store with the command line, set REVERSEME_ANNOT_DIR={}", self.store_path()),
         }
     }
 
@@ -147,7 +147,7 @@ impl Core {
             },
             move |core, r| if let Some(l) = core.module(&mm) { l.extra.search.sel = 0; l.extra.search.hits.set(r); },
         );
-        if let Some(l) = self.loaded() { l.extra.search.hits.start(cancel); }
+        if let Some(l) = self.loaded() { l.extra.search.ran = mode; l.extra.search.hits.start(cancel); }
     }
 
     /// Xrefs to (IDA X): a local's uses come from the function's own text at once; an address's references are a job.

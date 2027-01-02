@@ -12,7 +12,7 @@ bool Image::loadPpc(const std::string& p, std::string& err) {
     std::vector<uint8_t> file((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     if (file.size() < 0x200 || file[0] != 'M' || file[1] != 'Z') { err = "not a PE"; return false; }
     uint32_t e = rd32(file, 0x3C);
-    if (e + 0x108 > file.size() || rd32(file, e) != 0x4550) { err = "bad PE header"; return false; }
+    if ((uint64_t)e + 0x108 > file.size() || rd32(file, e) != 0x4550) { err = "bad PE header"; return false; }
     if (!ppc::IsPpcMachine(rd16(file, e + 4))) { err = "not a PowerPC PE"; return false; }
     uint16_t nsec = rd16(file, e + 6), optSz = rd16(file, e + 20);
     uint32_t opt = e + 24;
@@ -21,11 +21,13 @@ bool Image::loadPpc(const std::string& p, std::string& err) {
     base = rd32(file, opt + 28);
     sizeOfImage = rd32(file, opt + 56);
     uint32_t sizeOfHeaders = rd32(file, opt + 60);
+    if (!sizeOfImage || sizeOfImage > 0x80000000u) { err = "SizeOfImage is 0 or above 2 GB (damaged header)"; return false; }
     img.assign(sizeOfImage, 0);
     memcpy(img.data(), file.data(), std::min<size_t>(sizeOfHeaders, std::min<size_t>(file.size(), img.size())));
     uint32_t so = opt + optSz;
     for (int i = 0; i < nsec; ++i) {
         uint32_t o = so + i * 40; Section s;
+        if ((uint64_t)o + 40 > file.size()) break;      // a damaged section count
         char nm[9] = {0}; memcpy(nm, &file[o], 8); s.name = nm;
         s.vsize = rd32(file, o + 8); s.va = rd32(file, o + 12); s.rawsize = rd32(file, o + 16);
         s.rawptr = rd32(file, o + 20); s.chars = rd32(file, o + 36);

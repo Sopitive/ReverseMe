@@ -43,6 +43,23 @@ Double-click a cell to edit it: the description, the address (any expression: `0
 keeps writing it ten times a second. **Browse this memory** opens the memory view there. File > Save table / Open
 table keep the list (`.rmlt`, JSON); loading a table with active entries freezes them again.
 
+## Pointers: finding a value again after a restart
+
+Right-click an entry > **Find pointers to this** (or type an address in the **Pointers** tab), then **Find paths**. The
+list shows ways to the address that start at a fixed place, `game.exe+80E0 -> +18 -> +48 -> +2C`, short ones first.
+Many lead there by accident. Start the program again, find the value again, type its new address and press **Keep paths
+that lead here**; the list survives the restart, or use **Save list** / **Load list**. Steps, largest offset, number of
+paths, memory and time are limited by the boxes; when a limit ended the search, the tab says which. The program runs on
+all the time. Only 8-byte pointers and offsets forward from a pointer are followed.
+
+## Structure: memory as named fields
+
+The **Structure** tab shows an address as a tree: arrows open structs, arrays and what pointers lead to, changed values
+are red for a moment, a double-click on a value writes another. Without a type each row is 8 bytes, read as integer, two
+floats, a double, text and pointer: readings, not facts. Select a row to name it and give it a type below. These are the
+module's user types (`reverseme types <module>`), so the decompiler prints the same names. **Keep this type for the
+global** is `types <module> set-global`.
+
 ## Memory view
 
 Hex and text, 512 bytes from the address you go to, refreshed live; the wheel goes on through memory at either end; bytes that changed in the last second are red.
@@ -310,5 +327,6 @@ script's error by line, a table round trip that leaves scripts off; then a label
 a thread, the call stack paused inside Sleep, the three reference searches; then exceptions: an access violation
 stopping at its instruction, skip, a raised exception passed to the program's handler, the settings set to log, a
 crash stopping as unhandled with its call stack; then Launch under the debugger stopping at the entry point, a
-breakpoint set there hitting, and a relaunch where the saved breakpoint stops the program before it runs on. `reverseme live-server --self-test` checks the scanner
+breakpoint set there hitting, and a relaunch where the saved breakpoint stops the program before it runs on. With `--data-target <chain>` (`tests/live_target/chain.c`)
+it also checks the pointer scan over a restart and the structure view; `--only-data` does only that. `reverseme live-server --self-test` checks the scanner
 (it scans its own memory) and the recording (random steps against a plain copy of every state); `tests/live_target/engine_test.py <reverseme>` checks the server's debugger directly.

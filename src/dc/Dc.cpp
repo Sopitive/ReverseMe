@@ -7,6 +7,7 @@
 #include "dc/Prof.h"
 #include "dc/VtFacts.h"
 #include "dc/GoAbi.h"
+#include "dc/SysvAbi.h"
 #include "../ReAnalysis.h"
 #include "capstone/capstone.h"
 #include <chrono>
@@ -22,11 +23,14 @@
 #include "dc/Par.h"
 #include "NativeAnalyze.h"
 #ifndef _WIN32
+#include <sys/resource.h>
 #include <sys/mman.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #endif
 #include <mutex>
+
+#include "ppc/PpcAnalysis.h"
 
 namespace dc {
 
@@ -72,17 +76,19 @@ static void LibParamPtr(ParamInfo& p, char c) {
 bool AnalyzePpc(Decompiler& d, const Image& im, uint32_t rva, Function& fn, std::string& err, int depth);
 static std::string ImportThunkTarget(const Function& fn);   // below: the import a pure `jmp [__imp_X]` thunk forwards to   // src/ppc/lift/PpcDcHook.cpp
 
-Decompiler::Decompiler(std::shared_ptr<Image> im) : im_(std::move(im)) { if (im_) go = GoModule::Open(*im_); }
+Decompiler::Decompiler(std::shared_ptr<Image> im) : im_(std::move(im)) { if (im_) { go = GoModule::Open(*im_); if (!go) sysv = SysvModule::Open(*im_); } }
 
 bool Decompiler::analyze(uint32_t rva, Function& fn, std::string& err, int depth, bool top, const Inspection* inspect, std::string* snapshot, LineMap* map) {
     if (im_->be) return AnalyzePpc(*this, *im_, rva, fn, err, depth);   // Xbox 360 (PowerPC) image
     fn.wantSp = map != nullptr;
-    if (go) return AnalyzeGo(*this, *im_, *go, rva, fn, err, [&](const char* name) {
+    const std::function<void(const char*)> stages = [&](const char* name) {
         if (map && std::string(name) == "ssa") map->track = CaptureVars(fn);
         if (!inspect) return;
         for (const auto& activity : inspect->workflow) if (activity.stage == name) activity.visit(fn);
         if (snapshot && inspect->stage == name && inspect->stage != "final") *snapshot = FormatIr(fn, map);
-    });
+    };
+    if (go) return AnalyzeGo(*this, *im_, *go, rva, fn, err, stages);
+    if (sysv) return AnalyzeSysv(*this, *im_, *sysv, rva, fn, err, stages);
     LiftEnv env;
     env.im = im_.get();
     SetSimplifyImage(im_.get());
@@ -276,6 +282,52 @@ static std::string ImportThunkTarget(const Function& fn) {
     if (name.rfind("__imp_", 0) == 0) name = name.substr(6);
     return name;
 }
+// memcpy & co. behind a short function of their own (Passes.h wrapName): one call, nothing else, every argument in its own place.
+static void NoteMemWrapper(const Function& fn, const std::function<const Summary*(uint32_t)>& sumOf, Summary& s) {
+    if (!s.thunkName.empty() || fn.params.size() != 3 || fn.sysv) return;
+    static const int kArgReg[3] = { RCX, RDX, R8 };
+    std::string name; int ext = 0, n = 0;
+    auto take = [&](const std::string& imp, const EP* target, const EP* args, size_t na) {
+        std::string nm = imp; int inner = 0;
+        if (nm.empty()) {
+            if (!target || !*target || (*target)->op != Op::Global) return false;
+            const Summary* t = sumOf((uint32_t)(*target)->k);
+            if (!t) return false;
+            nm = t->thunkName.empty() ? t->wrapName : t->thunkName; inner = t->thunkName.empty() ? t->wrapExt : 0;
+        }
+        if (nm.rfind("__imp_", 0) == 0) nm = nm.substr(6);
+        if (nm != "memcpy" && nm != "memmove" && nm != "memset" && nm != "memcmp") return false;
+        if (na != 3) return false;
+        for (size_t j = 0; j < 3; ++j) {
+            EP a = args[j]; int w = 0;
+            for (;;) {
+                if (a->op == Op::Low && a->a.size() == 1 && a->size >= 4) a = a->a[0];
+                else if ((a->op == Op::ZExt || a->op == Op::SExt) && a->a.size() == 1 && a->a[0]->size == 4 && j == 2) { if (!w) w = a->op == Op::ZExt ? 1 : 2; a = a->a[0]; }
+                else break;
+            }
+            // memset's fill value is an int: how the function hands on its upper half does not matter
+            if (a->op != Op::Var || fn.vars[(int)a->k].version != 0) return false;
+            int li = fn.vars[(int)a->k].loc;
+            if (li < 0 || li >= (int)fn.locs.size() || fn.locs[li].kind != LocKind::Reg || fn.locs[li].idx != kArgReg[j]) return false;
+            if (j == 2) { if (!w && args[j]->size == 4) w = 1; ext = w ? w : inner; if (w && inner && w != inner) return false; }
+        }
+        name = nm; ++n; return true;
+    };
+    for (auto& B : fn.b) {
+        if (B.dead) continue;
+        if (B.t.k != TK::Ret && B.t.k != TK::Jmp && B.t.k != TK::TailCall && B.t.k != TK::None) return;
+        for (auto& st : B.st) {
+            if (st.k == SK::Nop) continue;
+            if (st.k != SK::Call || !st.call || !st.call->tail || !take(st.call->importName, &st.call->target, st.call->args.data(), st.call->args.size())) return;
+        }
+        if (B.t.k == TK::Ret && B.t.retVal) {
+            EP v = B.t.retVal; while ((v->op == Op::Low || v->op == Op::ZExt) && v->a.size() == 1) v = v->a[0];
+            if (v->op == Op::Call) { if (v->a.empty() || !take(v->name, &v->a[0], v->a.data() + 1, v->a.size() - 1)) return; }
+            else if (n == 0) return;
+        }
+    }
+    if (n == 1) { s.wrapName = name; s.wrapExt = (uint8_t)ext; }
+}
 static Summary FromFn(const Function& fn) {
     Summary s; s.known = true; s.params = fn.params; s.retSize = fn.retSize; s.retFloat = fn.retFloat; s.retHva = fn.retHva; s.retPair = fn.retPair;
     s.noReturn = fn.noReturn; s.retPtr = fn.retPtr; s.clobbers = fn.clobberMask; s.variadic = fn.variadic;
@@ -340,6 +392,7 @@ const Summary* Decompiler::summary(uint32_t rva, int depth) {
 
 const Summary* Decompiler::summaryRaw(uint32_t rva, int depth) {
     if (go) { auto g = sums_.find(rva); if (g == sums_.end()) g = sums_.emplace(rva, GoSummary(go->sig(rva))).first; return &g->second; }
+    if (sysv) { auto g = sums_.find(rva); if (g == sums_.end()) g = sums_.emplace(rva, SysvSummary(sysv->sig(rva))).first; return &g->second; }
     if (dfs_.empty() && open_.empty()) syncMode();   // top level only: never under an analysis in progress
     auto it = sums_.find(rva);
     if (it != sums_.end()) {
@@ -354,6 +407,10 @@ const Summary* Decompiler::summaryRaw(uint32_t rva, int depth) {
         return &it->second;
     }
     if (depth <= 0) { markVolatile(); return nullptr; }   // depth-bounded: order dependent
+    if (quickDepth_) {   // whatever depth was asked for: a first version looks at the nearest callees only, and not at endless many
+        static int looked = 0;
+        if ((int)dfs_.size() >= quickDepth_ || ++looked > 300) { markVolatile(); return nullptr; }
+    }
     if (!im_->isExec(rva)) return nullptr;
     // only real function starts (.pdata primaries or leaf code without unwind data)
     if (im_->ownerOf(rva) != rva) return nullptr;
@@ -367,7 +424,7 @@ const Summary* Decompiler::summaryRaw(uint32_t rva, int depth) {
     auto* savedDeps = deps_; deps_ = nullptr;
     {
         Function fn; std::string err; Summary s;
-        if (analyze(rva, fn, err, depth)) s = FromFn(fn);
+        if (analyze(rva, fn, err, depth)) { s = FromFn(fn); NoteMemWrapper(fn, settled(), s); }
         sums_[rva] = s;
     }
     deps_ = savedDeps;
@@ -404,7 +461,7 @@ bool Decompiler::settleCycle(std::vector<uint32_t> members, int depth) {
         std::unordered_set<uint32_t> d;
         auto* saved = deps_; deps_ = &d;
         Function fn; std::string err; Summary s;
-        if (analyze(m, fn, err, depth)) s = FromFn(fn);
+        if (analyze(m, fn, err, depth)) { s = FromFn(fn); NoteMemWrapper(fn, settled(), s); }
         deps_ = saved;
         ++runs;
         deps[m] = std::move(d);
@@ -414,7 +471,8 @@ bool Decompiler::settleCycle(std::vector<uint32_t> members, int depth) {
     }
     bool vol = volStack_.back() != 0;
     volStack_.pop_back();
-    if (trace) fprintf(stderr, "[dc] cycle of %zu settled in %zu analyses%s\n", members.size(), runs, work.empty() ? "" : " (budget hit)");
+    static const bool say = getenv("REVERSEME_DEVIRT_PROGRESS") && getenv("REVERSEME_DEVIRT_PROGRESS")[0] == '3';
+    if (trace || (say && runs > 200)) fprintf(stderr, "[dc] cycle of %zu settled in %zu analyses%s\n", members.size(), runs, work.empty() ? "" : " (budget hit)");
     return vol;
 }
 
@@ -462,6 +520,20 @@ bool Decompiler::virtualSites(uint32_t rva, std::vector<VSite>& out, std::string
 // the analysis costs its worker, not this process; what a lost worker did not settle is left to whoever needs it next.
 static bool g_warmProgress = false;
 void SetWarmProgress(bool on) { g_warmProgress = on; }
+
+// The functions below `rva` whose summaries are not settled yet: what an ordinary decompile has to do first.
+size_t Decompiler::openBelow(uint32_t rva) {
+    syncMode();
+    if (go || sysv || sums_.count(rva)) return 0;
+    if (im_->ppc()) { std::string e; ppc::GetAnalysis(im_->path, e); }   // (kept by this process, for every quick version after this)
+    std::vector<std::pair<uint32_t, uint32_t>> ext; NativeAnalyze::Report rep; std::string e;
+    if (!NativeAnalyze::Analyze(im_->path, rep, e)) return 0;
+    for (auto& f : rep.functions) ext.push_back({ (uint32_t)f.beginRva, (uint32_t)f.endRva });
+    size_t open = 0;
+    const auto levels = PlanWarmLevels(*im_, { rva }, ext, nullptr);
+    for (auto& level : levels) for (uint32_t r : level) open += !sums_.count(r);
+    return im_->pdataAt(rva) && im_->ownerOf(rva) != rva ? std::max<size_t>(open, 1000) : open;   // (inside a function: nothing is known about what it needs)
+}
 
 void Decompiler::warmSummaries(const std::vector<uint32_t>& rvas, int jobs, bool isolate, size_t minTasks) {
 #ifdef _WIN32
@@ -511,9 +583,13 @@ void Decompiler::warmSummaries(const std::vector<uint32_t>& rvas, int jobs, bool
             if (pid < 0) { close(p[0]); close(p[1]); break; }
             if (pid == 0) {
                 close(p[0]);
+                setpriority(PRIO_PROCESS, 0, 10);   // many at once: never in the way of the desktop, also when the parent runs at normal priority
                 if (isolate) alarm(1800);   // a function that never finishes: this worker dies, the others go on
                 OnBigStack([&] {
-                    for (uint32_t i; (i = next->fetch_add(1)) < tasks.size();) { volStack_.push_back(0); summary(tasks[i], maxDepth); volStack_.pop_back(); }
+                    for (uint32_t i; (i = next->fetch_add(1)) < tasks.size();) { 
+                        const size_t had = sums_.size(); volStack_.push_back(0); summary(tasks[i], maxDepth); volStack_.pop_back();
+                        if (say && getenv("REVERSEME_DEVIRT_PROGRESS")[0] == '3' && sums_.size() > had + 200) fprintf(stderr, "[warm] 0x%X needed %zu functions the plan did not put before it\n", tasks[i], sums_.size() - had - 1);
+                    }
                 });
                 std::vector<uint8_t> out = exportSummaries(before);
                 for (size_t off = 0; off < out.size();) { ssize_t n = write(p[1], out.data() + off, out.size() - off); if (n <= 0) break; off += (size_t)n; }
@@ -533,6 +609,9 @@ void Decompiler::warmSummaries(const std::vector<uint32_t>& rvas, int jobs, bool
     auto runHere = [&](const std::vector<uint32_t>& tasks) {
         OnBigStack([&] { for (uint32_t r : tasks) { volStack_.push_back(0); summary(r, maxDepth); volStack_.pop_back(); } });
     };
+    // what is found out once per file on first use (an Xbox program's functions: 2.5 s) is found out here: every worker would do it again
+    if (planTotal && im_->ppc()) { auto tp = std::chrono::steady_clock::now(); std::string e; ppc::GetAnalysis(im_->path, e);
+        if (say) fprintf(stderr, "[warm] program scan %.2f s\n", std::chrono::duration<double>(std::chrono::steady_clock::now() - tp).count()); }
     // Narrow levels (not worth a fork each) are batched in order and run together: here, or (isolate) in one worker.
     std::vector<uint32_t> narrow;
     auto flushNarrow = [&] {
@@ -681,7 +760,8 @@ bool Decompiler::decompileImpl(uint32_t rva, std::string& out, std::string& err,
     }
     if (inspect) for (const auto& a : inspect->workflow)
         if (!ValidStage(a.stage) || !a.visit) { err = "invalid analysis activity"; return false; }
-    static int envDepth = getenv("REVERSEME_DC_DEPTH") ? atoi(getenv("REVERSEME_DC_DEPTH")) : 0;
+    static const int setDepth = getenv("REVERSEME_DC_DEPTH") ? atoi(getenv("REVERSEME_DC_DEPTH")) : 0;
+    const int envDepth = quickDepth_ ? quickDepth_ : setDepth;
     volStack_.push_back(0);
     // settle the function's own summary (and its cycle) first, so the text agrees with what callers see
     // (always the clean, cookie-removed summary -- so the cache stays coherent for other callers)
@@ -694,7 +774,8 @@ bool Decompiler::decompileImpl(uint32_t rva, std::string& out, std::string& err,
     if (!ok) return false;
     // keep the cache coherent with what we print
     if (!sums_.count(fn.rva)) {
-        sums_[fn.rva] = FromFn(fn);
+        Summary s = FromFn(fn); NoteMemWrapper(fn, settled(), s);
+        sums_[fn.rva] = s;
         if (vol || envDepth > 0) volatile_.insert(fn.rva);
         if (envDepth <= 0) ++cacheDirty_;
     }

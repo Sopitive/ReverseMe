@@ -50,6 +50,7 @@ private:
 bool AnalyzeGo(Decompiler& d, const Image& im, GoModule& go, uint32_t rva, Function& fn, std::string& err, const std::function<void(const char*)>& stage);
 void NameSizedStrings(Function& fn, const Image& im);   // text without a terminator, its length next to it (Go, Rust): printed as the text
 Summary GoSummary(const GoSig& s);
+int Placeholder(Function& fn, LocKind k, int64_t idx, uint8_t size);   // the variable that stands for a location before SSA
 bool RegIndex(unsigned capstoneReg, int& kind, int& idx, int& size);   // Lift.cpp: kind 1 general, 2 xmm
 
 } // namespace dc

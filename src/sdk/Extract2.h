@@ -36,7 +36,7 @@ inline int ExtractTree(const Args& a, Ctx& C, const std::string& mod, const std:
     sdk::Boundary B = sdk::ComputeBoundary(I, C.isMem);
     std::map<uint32_t, std::string> nm = NamesMap(C);
     Tidy TD = BuildTidyFor(C, nm, G);
-    for (size_t f : mem) if (G.kind[f] == "ranges") { if (!TD.cls[f].empty()) { G.kind[f] = "classes"; G.name[f] = TD.cls[f]; } else if (!TD.sub[f].empty()) { G.kind[f] = "subsystems"; G.name[f] = sdk::Ident(TD.sub[f]); } }
+    for (size_t f : mem) if (G.kind[f] == "ranges") { if (!TD.cls[f].empty()) { G.kind[f] = "classes"; G.name[f] = sdk::Ident(TD.cls[f]); } else if (!TD.sub[f].empty()) { G.kind[f] = "subsystems"; G.name[f] = sdk::Ident(TD.sub[f]); } }
     std::map<std::string, std::vector<size_t>> files;                                  // "kind/name" -> member function numbers
     for (size_t f : mem) files[G.kind[f] + "/" + G.name[f]].push_back(f);
     std::string tidyMd = WriteTidyFiles(C, TD, G, nm, out);

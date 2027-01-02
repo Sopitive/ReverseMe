@@ -51,7 +51,7 @@ const std::vector<VerbDoc>& Verbs() {
     static const std::vector<VerbDoc> v = [] {
         std::vector<VerbDoc> r;
         AddVerbsDecompile(r); AddVerbsNavigate(r); AddVerbsXrefs(r); AddVerbsFlow(r);
-        AddVerbsData(r); AddVerbsClasses(r); AddVerbsTypes(r); AddVerbsNames(r); AddVerbsTeam(r); AddVerbsTriage(r); AddVerbsPatch(r); AddVerbsCrypto(r); AddVerbsYara(r); AddVerbsAi(r); AddVerbsHybrid(r); AddVerbsSdk(r); AddVerbsWinapp(r); AddVerbsWaAppx(r); AddVerbsWaToken(r); AddVerbsRpc(r); AddVerbsEtw(r); AddVerbsXex(r); AddVerbsPpc(r); AddVerbsHermes(r); AddVerbsLua(r); AddVerbsWasm(r); AddVerbsPdb(r); AddVerbsDriver(r); AddVerbsImport(r);
+        AddVerbsData(r); AddVerbsClasses(r); AddVerbsTypes(r); AddVerbsNames(r); AddVerbsTeam(r); AddVerbsTriage(r); AddVerbsPatch(r); AddVerbsCrypto(r); AddVerbsYara(r); AddVerbsAi(r); AddVerbsHybrid(r); AddVerbsSdk(r); AddVerbsWinapp(r); AddVerbsWaAppx(r); AddVerbsWaToken(r); AddVerbsRpc(r); AddVerbsEtw(r); AddVerbsXex(r); AddVerbsPpc(r); AddVerbsHermes(r); AddVerbsLua(r); AddVerbsWasm(r); AddVerbsPdb(r); AddVerbsProto(r); AddVerbsDriver(r); AddVerbsImport(r); AddVerbsDwarf(r);
         AddVerbsWhole(r); AddVerbsCompare(r); AddVerbsLive(r); AddVerbsCrash(r);
         AddVerbsUnreal(r); AddVerbsScript(r); AddVerbsSql(r); AddVerbsCode(r); AddVerbsMisc(r);
         return r;
@@ -425,12 +425,16 @@ static const char* VerbKeywords(const char* verb) {
         {"team", "team collaborate collaboration share sync shared names server members idb teams lumina multi user"},
         {"team-server", "team server collaboration host self-hosted members users tokens roles"},
         {"pool", "shared names share team lumina bsim database names across builds binaries patch library port transfer collaborate"},
+        {"typediff", "compare types two builds update patch offsets moved fields changed structs classes enum unreal unity il2cpp mod broke vtable slot"},
+        {"protobuf", "protocol buffers proto protoc grpc message schema descriptor filedescriptorproto definitions extract pbtk"},
         {"il2cpp", "unity il2cpp game c# csharp gameassembly global-metadata.dat metadata classes methods fields offsets dumper"},
+        {"delphi", "delphi free pascal lazarus object pascal borland embarcadero vcl dfm form forms event handler onclick vmt classes rtti published"},
         {"go", "golang go binary pclntab stripped function names goroutine runtime gosym types structs interfaces itab source lines"},
         {"rust", "rust rustc cargo crate crates versions dependencies panic location source file line stripped"},
         {"lua", "lua luac luajit bytecode script game disassemble 5.1 5.2 5.3 5.4 5.5"},
         {"elf", "linux android so shared object arm aarch64 mips firmware embedded disassemble"},
         {"emulate", "emulate emulator run execute unicorn simulate inputs arguments what does it return writes concrete"},
+        {"behaves", "behaviour behavior recognise identify library functions stripped no symbols different compiler optimisation match names emulate fingerprint similarity bsim fnprint"},
         {"calltree", "call tree hierarchy graph"},
         {"callpath", "path from reach chain route how gets"},
         {"xref", "who calls references uses call sites xrefs cross-references"},
@@ -438,7 +442,7 @@ static const char* VerbKeywords(const char* verb) {
         {"addr", "convert address rva va file offset where section"},
         {"funcs", "find function name list search names lookup"},
         {"findstr", "string text message log error find references uses"},
-        {"strings", "string text literal list"},
+        {"strings", "string text literal list hidden obfuscated encoded encrypted decoded stack strings"},
         {"func", "decompile pseudocode source read code disassembly"},
         {"explain", "summary overview understand what does do"},
         {"digest", "find search functions behaviour traits filter where"},
@@ -458,6 +462,7 @@ static const char* VerbKeywords(const char* verb) {
         {"callsites", "arguments values passed parameters constant"},
         {"reach", "dead unused reachable orphan stripped"},
         {"guards", "conditions why nothing happen precondition"},
+        {"slice", "only relevant lines depends affects dataflow where value comes from backward forward program slicing"},
         {"names", "rename names import export ida ghidra symbols"},
         {"label", "rename name function set"},
         {"tag", "note comment annotate record"},

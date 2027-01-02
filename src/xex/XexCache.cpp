@@ -1,5 +1,6 @@
 #include "xex/XexCache.h"
 #include "xex/XexFile.h"
+#include "elf/ElfPe.h"
 #include "StoreAnchor.h"
 #include "sha256.h"
 #include <cstdlib>
@@ -10,11 +11,13 @@
 #include <map>
 #include <unistd.h>
 #include <sstream>
+#include <iostream>
 #include <sys/stat.h>
 
 namespace fs = std::filesystem;
 namespace xexcache {
 namespace {
+const char* kElfRev = "|elfpe-r1";
 const char* kRev = "|xexpe-r1";   // bump when the extracted/flattened output format changes
 
 std::string CacheDir() {
@@ -42,12 +45,20 @@ bool IsXexFile(const std::string& path) {
   char m[4] = {}; f.read(m, 4);
   return f.gcount() == 4 && memcmp(m, "XEX2", 4) == 0;
 }
+bool IsElfFile(const std::string& path) {
+  struct stat st{};
+  if (path.empty() || ::stat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) return false;
+  std::ifstream f(fs::path(path), std::ios::binary);
+  uint8_t h[64] = {}; f.read((char*)h, sizeof h);
+  return f.gcount() == sizeof h && rmelf::IsX64Elf(h, sizeof h);
+}
 }  // namespace xexcache
 
 namespace xexcache {
 bool Materialize(const std::string& xexPath, std::string& pePath, std::string& err) {
   struct stat st{};
   if (::stat(xexPath.c_str(), &st) != 0) { err = "cannot stat " + xexPath; return false; }
+  const bool elf = IsElfFile(xexPath); const char* ext = elf ? ".elfpe" : ".xexpe";
   std::string dir = CacheDir(), idx = dir + "/xexmap.tsv", ab = Abs(xexPath);
   std::string key = std::to_string((long long)st.st_mtime) + "\t" + std::to_string((long long)st.st_size);
   std::string sha16;
@@ -60,19 +71,22 @@ bool Materialize(const std::string& xexPath, std::string& pePath, std::string& e
     }
   }
   if (!sha16.empty()) {
-    std::string cand = dir + "/" + sha16 + ".xexpe";
+    std::string cand = dir + "/" + sha16 + ext;
     if (fs::exists(fs::path(cand))) { pePath = cand; return true; }
   }
   std::vector<uint8_t> f;
   if (!ReadFile(xexPath, f)) { err = "cannot read " + xexPath; return false; }
-  std::string full = rm_sha256_hex(f.data(), f.size()) + kRev;
+  std::string full = rm_sha256_hex(f.data(), f.size()) + (elf ? kElfRev : kRev);
   sha16 = rm_sha256_hex(full.data(), full.size()).substr(0, 16);
-  pePath = dir + "/" + sha16 + ".xexpe";
+  pePath = dir + "/" + sha16 + ext;
   if (!fs::exists(fs::path(pePath))) {
     rmxex::Xex x; std::string used;
     std::vector<uint8_t> pe;
-    if (!rmxex::ParseXex(f, x, err) || !rmxex::ExtractImage(f, x, pe, used, err)) return false;
-    rmxex::FlattenPe(pe);
+    if (elf) { if (!rmelf::ToPe(f, pe, err)) return false; }
+    else {
+      if (!rmxex::ParseXex(f, x, err) || !rmxex::ExtractImage(f, x, pe, used, err)) return false;
+      rmxex::FlattenPe(pe);
+    }
     std::string tmp = pePath + ".tmp" + std::to_string((long long)getpid());
     { std::ofstream o(fs::path(tmp), std::ios::binary | std::ios::trunc);
       o.write((const char*)pe.data(), (std::streamsize)pe.size()); if (!o) { err = "cannot write cache file"; return false; } }
@@ -93,14 +107,14 @@ bool EndsWith(const std::string& s, const char* suf) {
   size_t n = strlen(suf); return s.size() >= n && Lower(s.substr(s.size() - n)) == suf;
 }
 // find <name> in dir (depth levels below)
-bool Search(const std::string& dir, const std::string& name, int depth, std::string& found) {
+bool Search(const std::string& dir, const std::string& name, int depth, std::string& found, bool (*is)(const std::string&) = IsXexFile) {
   std::error_code ec;
   fs::path c = fs::path(dir) / name;
-  if (IsXexFile(c.string())) { found = c.string(); return true; }
+  if (is(c.string())) { found = c.string(); return true; }
   if (depth <= 0) return false;
   for (auto& e : fs::directory_iterator(fs::path(dir), fs::directory_options::skip_permission_denied, ec)) {
     std::error_code e2;
-    if (e.is_directory(e2) && Search(e.path().string(), name, depth - 1, found)) return true;
+    if (e.is_directory(e2) && Search(e.path().string(), name, depth - 1, found, is)) return true;
   }
   return false;
 }
@@ -134,6 +148,25 @@ bool ResolveModule(const std::string& token, std::string& pePath, std::string& x
   return Materialize(xexPath, pePath, err);
 }
 
+namespace { std::map<std::string, std::string>& Elfs() { static std::map<std::string, std::string> m; return m; } }
+bool ElfName(const std::string& token, std::string& name) {
+  const std::string b = Base(token);
+  if (IsElfFile(token)) { Elfs()[b] = Abs(token); name = b; return true; }
+  if (Elfs().count(b)) { name = b; return true; }
+  if (const size_t p = b.find(".so"); p != std::string::npos && p && (p + 3 == b.size() || b[p + 3] == '.')) { name = b; return true; }
+  return false;
+}
+bool ResolveElf(const std::string& name, std::string& pePath, std::string& elfPath, std::string& err) {
+  if (auto i = Elfs().find(Base(name)); i != Elfs().end()) elfPath = i->second;
+  else {
+    const char* roots = std::getenv("REVERSEME_DLL_ROOTS"); std::istringstream ss(roots ? roots : ""); bool found = false;
+    for (std::string r; !found && std::getline(ss, r, ':');) found = !r.empty() && Search(r, Base(name), 2, elfPath, IsElfFile);
+    if (!found) return false;
+    Elfs()[Base(name)] = elfPath;
+  }
+  return Materialize(elfPath, pePath, err);
+}
+
 bool RewriteArgs(int argc, char** argv, std::vector<std::string>& out) {
   out.assign(argv, argv + argc);
   if (argc < 3 || std::string(argv[1]) == "xex") return false;
@@ -141,7 +174,9 @@ bool RewriteArgs(int argc, char** argv, std::vector<std::string>& out) {
   for (int i = 2; i < argc; i++) {
     std::string a = out[i], err, pe;
     if (a == "--dll" && i + 1 < argc) {
-      if (IsXexFile(out[i + 1]) && Materialize(out[i + 1], pe, err)) { out[i + 1] = pe; changed = true; }
+      std::string n; const bool elf = ElfName(out[i + 1], n) && IsElfFile(out[i + 1]);
+      if ((elf || IsXexFile(out[i + 1])) && Materialize(out[i + 1], pe, err)) { out[i + 1] = pe; changed = true; }
+      else if (elf) std::cerr << "[ERROR] " << out[i + 1] << ": " << err << "\n";
       ++i; continue;
     }
     if (a.empty() || a[0] == '-' || a.size() < 5 || !EndsWith(a, ".xex")) continue;

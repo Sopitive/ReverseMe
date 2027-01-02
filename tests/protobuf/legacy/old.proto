@@ -1,0 +1,29 @@
+package legacy;
+import weak "legacy/names.proto";
+option cc_generic_services = true;
+message Old {
+  required int32 a = 1 [default = -5];
+  optional string s = 2 [default = "q\"\\\n\303\251"];
+  optional bytes b = 3 [default = "\000\001\"z\377"];
+  optional double d = 4 [default = inf];
+  optional float e = 5 [default = -1.5e-10];
+  optional double nan = 17 [default = nan];
+  optional Color c = 6 [default = BLUE];
+  optional bool f = 7 [default = true];
+  optional uint64 big = 8 [default = 18446744073709551615];
+  message First { optional int32 x = 1; }
+  repeated group Entry = 9 { required string key = 1; optional group Deep = 2 { optional int32 v = 1; } }
+  message Last { optional First f = 1; }
+  map<fixed32, Last> last = 10;
+  oneof which { int32 one = 11; group Two = 12 { optional bool y = 1; } }
+  extensions 100 to 199, 500;
+  extensions 1000 to max [declaration = { number: 1000 full_name: ".legacy.declared" type: "int32" }, verification = DECLARATION];
+  enum Color { RED = 1; BLUE = 2; }
+  extend Old { optional Old inner = 100; repeated group Grp = 101 { optional int32 g = 1; } }
+  reserved 50 to 60, 70;
+  reserved "gone", "not a name";
+}
+message Set { option message_set_wire_format = true; extensions 4 to max; }
+extend Old { optional int32 outer = 102 [default = 9]; repeated sint64 more = 103 [packed = true]; }
+extend Set { optional Old in_set = 2000000000; }
+service Plain { rpc Do(Old) returns (Set); rpc Do2(Old) returns (Set) {} }

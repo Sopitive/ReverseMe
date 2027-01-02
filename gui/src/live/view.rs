@@ -51,6 +51,8 @@ pub fn draw(ctx: &Context, l: &mut Live) {
         super::cpu::Tab::Symbols => { egui::CentralPanel::default().show(ctx, |ui| super::views::symbols_tab(ui, l)); }
         super::cpu::Tab::Stack => { egui::CentralPanel::default().show(ctx, |ui| super::views::callstack_tab(ui, l)); }
         super::cpu::Tab::Refs => { egui::CentralPanel::default().show(ctx, |ui| super::views::refs_tab(ui, l)); }
+        super::cpu::Tab::Pointers => { egui::CentralPanel::default().show(ctx, |ui| super::ptrscan::pointers_tab(ui, l)); }
+        super::cpu::Tab::Structure => { egui::CentralPanel::default().show(ctx, |ui| super::structs::structure_tab(ui, l)); }
         super::cpu::Tab::Profile => { egui::CentralPanel::default().show(ctx, |ui| super::profile::profile_tab(ui, l)); }
     }
     super::cpu::windows(ctx, l);
@@ -71,7 +73,7 @@ pub fn draw(ctx: &Context, l: &mut Live) {
             });
         }
     }
-    ctx.request_repaint_after(Duration::from_millis(if l.scan.running || l.pending.is_some() || l.dbg.line_step.is_some() || l.views.ref_running || l.dbg.dec_pending.is_some() || l.prof.running { 50 } else { 250 }));
+    ctx.request_repaint_after(Duration::from_millis(if l.scan.running || l.pending.is_some() || l.dbg.line_step.is_some() || l.views.ref_running || l.dbg.dec_pending.is_some() || l.prof.running || l.ptrs.running { 50 } else { 250 }));
 }
 
 fn scan_controls(ui: &mut egui::Ui, l: &mut Live) {
@@ -191,7 +193,9 @@ fn address_list(ui: &mut egui::Ui, l: &mut Live) {
                 let w = match e.ty.as_str() { "byte" => 1, "2bytes" => 2, "4bytes" | "float" => 4, _ => 8 };
                 let at = if e.resolved.is_empty() { e.addr.clone() } else { e.resolved.clone() };
                 if ui.button("Find out what writes this").on_hover_text("A hardware breakpoint that counts every instruction writing here (the debugger attaches if needed)").clicked() { l.find_what(at.clone(), "write", w); }
-                if ui.button("... what accesses this").clicked() { l.find_what(at, "access", w); }
+                if ui.button("... what accesses this").clicked() { l.find_what(at.clone(), "access", w); }
+                if ui.button("Find pointers to this").clicked() { let a = super::app::hexv(&serde_json::json!(at)); l.ptr_for(a, &e.ty); }
+                if ui.button("Show as structure").clicked() { l.struct_at(&e.addr); }
             }
         }
         if l.dirty { ui.label(RichText::new("(not saved)").color(p.muted)); }

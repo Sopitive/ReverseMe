@@ -10,6 +10,7 @@
 // Used for imports by name (Calls.cpp: call arity, argument classes, return width; EmitExpr.cpp: pointer
 // arguments print without an integer cast; EmitWrite.cpp: the declaration's return type).
 #include "dc/Passes.h"
+#include "dc/SysvProtos.h"
 #include <unordered_map>
 #include <cstring>
 #include <cctype>
@@ -928,8 +929,7 @@ _vcomp_for_static_simple_init: v uuibpp
 
 struct Table {
     std::unordered_map<std::string, ImportProto> m;
-    Table() {
-        const char* p = kProtoText;
+    explicit Table(const char* p) {
         while (*p) {
             const char* e = strchr(p, '\n'); if (!e) e = p + strlen(p);
             std::string line(p, e);
@@ -951,13 +951,16 @@ struct Table {
 };
 } // namespace
 
+static bool linuxNames = false;
+void UseLinuxProtos() { linuxNames = true; }
 const ImportProto* LookupImportProto(const std::string& name) {
-    static const Table t;
+    static const Table t(kProtoText);
     std::string n = name.compare(0, 6, "__imp_") == 0 ? name.substr(6) : name;
     size_t o = n.find(".dll_Ord");   // an import by ordinal: the DLL name is not case-sensitive
     if (o != std::string::npos) for (size_t i = 0; i < o; ++i) n[i] = (char)tolower((unsigned char)n[i]);
     auto it = t.m.find(n);
     if (it != t.m.end()) return &it->second;
+    if (linuxNames) { static const Table l(kLinuxProtoText); auto j = l.m.find(n); return j == l.m.end() ? nullptr : &j->second; }
     if (n.empty() || n[0] != '?') return nullptr;
     static std::mutex mu; static std::unordered_map<std::string, std::pair<bool, ImportProto>> cxx;   // node-stable
     std::lock_guard<std::mutex> lk(mu);

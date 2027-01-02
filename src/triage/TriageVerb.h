@@ -4,6 +4,7 @@
 // compiler / installer identification, section and sliding-window entropy, overlay, embedded files, notable imports,
 // and header anomalies. One screen, or --json. `triage <m> entropy` prints the entropy profile in detail.
 // Included into Cli.cpp after ResourcesVerb.h (uses AnnotTarget, pefile, rmhelp, rmjson).
+#include "elf/ElfPe.h"
 #include <algorithm>
 #include <cmath>
 #include <ctime>
@@ -35,6 +36,7 @@ struct Region { uint32_t from, to; double ent; std::string where; };
 struct Report {
     std::string path, module; uint64_t size = 0;
     std::string md5, sha1, sha256, imphash, richhash;
+    bool elf = false, elfLibrary = false;
     std::string kind;                                   // "PE32+ x64 DLL"
     uint16_t machine = 0, subsystem = 0, dllch = 0, characteristics = 0; uint32_t timestamp = 0, entry = 0;
     uint32_t sizeOfImage = 0, sizeOfHeaders = 0, checksum = 0, checksumCalc = 0; uint8_t linkMaj = 0, linkMin = 0;
@@ -244,9 +246,11 @@ inline void Embedded(const pefile::Pe& pe, Report& r) {
 }
 
 inline bool Analyse(const std::string& path, Report& r, int cols, uint32_t window, std::string& err) {
-    pefile::Pe pe; if (!pefile::Load(path, pe, err)) return false;
+    pefile::Pe pe; const bool loaded = pefile::Load(path, pe, err), elf = !loaded && rmelf::IsX64Elf(pe.d.data(), pe.d.size());
+    if (!loaded && !elf) return false;
     const auto& d = pe.d; r.path = path; r.size = d.size();
     r.md5 = Md5Hex(d.data(), d.size()); r.sha1 = Sha1Hex(d.data(), d.size()); r.sha256 = rm_sha256_hex(d.data(), d.size());
+    if (elf) { std::vector<uint8_t> flat; err.clear(); if (!rmelf::ToPe(d, flat, err)) return false; r.elf = true; r.elfLibrary = d[16] == 3 && !pe.u32(24); pe.d.swap(flat); if (!pefile::Parse(pe, err)) return false; }
     const uint32_t opt = pe.nt + 24;
     r.machine = pe.machine; r.timestamp = pe.u32(pe.nt + 8); r.characteristics = pe.u16(pe.nt + 22);
     r.linkMaj = pe.ok(opt + 3, 1) ? d[opt + 2] : 0; r.linkMin = pe.ok(opt + 3, 1) ? d[opt + 3] : 0;
@@ -256,6 +260,7 @@ inline bool Analyse(const std::string& path, Report& r, int cols, uint32_t windo
     r.dotnet = pe.dir[14][0] != 0;
     bool dll = r.characteristics & 0x2000;
     r.kind = std::string(pe.pe32plus ? "PE32+ " : "PE32 ") + MachineName(r.machine) + (dll ? " DLL" : r.subsystem == 1 ? " driver/native" : " executable") + ", " + SubsystemName(r.subsystem) + " subsystem";
+    if (r.elf) r.kind = std::string("ELF64 x64 ") + (r.elfLibrary ? "library" : "program") + ", Linux; sections and addresses as this tool maps them";
     // sections
     uint32_t endOfSecs = r.sizeOfHeaders;
     for (auto& s : pe.secs) {

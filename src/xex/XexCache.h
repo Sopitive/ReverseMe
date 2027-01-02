@@ -7,7 +7,12 @@ namespace xexcache {
 
 // True when `path` is a regular file that starts with the XEX2 magic.
 bool IsXexFile(const std::string& path);
-// Extract (or reuse) the flat PE for a .xex. Cache: <cache>/<sha16>.xexpe, keyed by file content (sha256),
+// The same for Linux programs: an x86-64 ELF is read through a converted image (elf/ElfPe.h), cached as <sha16>.elfpe.
+bool IsElfFile(const std::string& path);
+// A module token that means an ELF program (an existing file, one named before, or *.so / *.so.N): its module name.
+bool ElfName(const std::string& token, std::string& name);
+bool ResolveElf(const std::string& name, std::string& pePath, std::string& elfPath, std::string& err);
+// Extract (or reuse) the flat PE for a .xex or an ELF. Cache: <cache>/<sha16>.xexpe, keyed by file content (sha256),
 // with an mtime/size index (xexmap.tsv) so an unchanged file is not re-hashed.
 bool Materialize(const std::string& xexPath, std::string& pePath, std::string& err);
 // Resolve a user-typed module token ("halo3_tag_play.xex", "halo3_tag_play", a path) to a cached PE.

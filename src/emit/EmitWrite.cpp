@@ -1115,7 +1115,7 @@ static std::string FindRegionMap(const std::string& pe, const std::string& modul
     f.read(hdr, sizeof hdr);
     uint32_t e = 0, ts = 0, size = 0;
     memcpy(&e, hdr + 0x3C, 4);
-    if (e + 0x58 > sizeof hdr) return {};
+    if ((uint64_t)e + 0x58 > sizeof hdr) return {};
     memcpy(&ts, hdr + e + 8, 4);
     memcpy(&size, hdr + e + 24 + 56, 4);
     fs::path dir = fs::path(self).parent_path();

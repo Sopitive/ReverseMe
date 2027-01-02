@@ -1,4 +1,5 @@
 // types/UserStore.cpp — user types on disk, per build: <dir>/<sha16>.types.json + .applied.json.
+#include <unistd.h>   // getpid: two processes may write at once
 #include "types/User.h"
 #include <cstring>   // rm_json.h uses strlen
 #include "rm_json.h"
@@ -74,7 +75,7 @@ static bool ReadAll(const std::string& p, std::string& out) {
 static bool WriteAll(const std::string& dir, const std::string& p, const std::string& text, std::string& err) {
     std::error_code ec;
     std::filesystem::create_directories(dir, ec);
-    std::string tmp = p + ".tmp";
+    std::string tmp = p + "." + std::to_string((long)::getpid()) + ".tmp";
     { std::ofstream f(tmp, std::ios::binary); f << text; if (!f) { err = "can't write " + tmp; return false; } }
     (std::filesystem::rename)(tmp, p, ec);   // replaces an existing file on Linux and Windows
     if (ec) { err = "can't replace " + p + ": " + ec.message(); return false; }

@@ -111,7 +111,7 @@ pub fn tab(ui: &mut Ui, active: bool, title: &str, closable: bool, tip: &str) ->
 
 /// Icons drawn as vector shapes: they look the same at every size and never depend on a font having the glyph.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Icon { Back, Forward, Reload, Copy, Search, ChevronDown, Close, Plus, Star, StarFilled, ArrowUp, ArrowDown }
+pub enum Icon { Back, Forward, Reload, Copy, Search, ChevronDown, Close, Plus, Star, StarFilled, ArrowUp, ArrowDown, PanelLeft, PanelBottom, PanelRight, Focus }
 
 /// Paint `icon` centred in `r` with stroke colour `col`.
 pub fn paint_icon(painter: &egui::Painter, r: Rect, icon: Icon, col: Color32) {
@@ -120,6 +120,23 @@ pub fn paint_icon(painter: &egui::Painter, r: Rect, icon: Icon, col: Color32) {
     let s = r.width().min(r.height()) * 0.28; // half-extent of the drawing
     let st = Stroke::new(1.6, col);
     match icon {
+        // a window with one part of it filled: that part is shown or hidden
+        Icon::PanelLeft | Icon::PanelBottom | Icon::PanelRight => {
+            let w = Rect::from_center_size(c, egui::vec2(s * 2.5, s * 2.1));
+            let part = match icon {
+                Icon::PanelLeft => Rect::from_min_max(w.min, pos2(w.left() + w.width() * 0.36, w.bottom())),
+                Icon::PanelRight => Rect::from_min_max(pos2(w.right() - w.width() * 0.36, w.top()), w.max),
+                _ => Rect::from_min_max(pos2(w.left(), w.bottom() - w.height() * 0.4), w.max),
+            };
+            painter.rect_filled(part, 1.5, col);
+            painter.rect_stroke(w, 2.0, Stroke::new(1.3, col), StrokeKind::Inside);
+        }
+        // four corners: the document alone
+        Icon::Focus => for (x, y) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+            let k = pos2(c.x + x * s * 1.15, c.y + y * s);
+            painter.line_segment([k, pos2(k.x - x * s * 0.75, k.y)], st);
+            painter.line_segment([k, pos2(k.x, k.y - y * s * 0.75)], st);
+        },
         Icon::ArrowUp | Icon::ArrowDown => {
             let d = if icon == Icon::ArrowUp { -1.0 } else { 1.0 };
             painter.line_segment([pos2(c.x, c.y - s * d), pos2(c.x, c.y + s * d)], st);
@@ -219,6 +236,18 @@ pub fn icon_button_colored(ui: &mut Ui, icon: Icon, tip: &str, color: Option<Col
     let col = color.unwrap_or(if resp.hovered() { p.text_strong } else { p.muted });
     paint_icon(ui.painter(), r, icon, col);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tip));
+    if resp.has_focus() { ui.painter().rect_stroke(r, 4., Stroke::new(2., p.accent), StrokeKind::Inside); }
+    resp.on_hover_text(tip)
+}
+
+/// A switch drawn as an icon: lit while `on`.
+pub fn icon_toggle(ui: &mut Ui, icon: Icon, on: bool, tip: &str) -> Response {
+    let p = pal(ui.ctx());
+    let s = ui.spacing().interact_size.y;
+    let (r, resp) = ui.allocate_exact_size(Vec2::new(s, s), Sense::click());
+    if resp.hovered() { ui.painter().rect_filled(r, p.r(6), p.hover_bg); }
+    paint_icon(ui.painter(), r, icon, if on { p.accent } else if resp.hovered() { p.text_strong } else { p.muted });
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, on, tip));
     if resp.has_focus() { ui.painter().rect_stroke(r, 4., Stroke::new(2., p.accent), StrokeKind::Inside); }
     resp.on_hover_text(tip)
 }

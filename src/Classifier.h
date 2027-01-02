@@ -110,7 +110,7 @@ inline bool Resolve(const std::string& flag, const std::string& modelFlag, bool 
         b.apiKey = jevKey; b.keySource = ks;
         b.usdInPerM = 0.042; b.priceKnown = true;   // input-only billing (check your TypeSafe console)
         if (needCreds && b.apiKey.empty()) {
-            err = "the Jev classifier needs a TypeSafe API key: set $TYPESAFE_API_KEY (or $JEV_API_KEY), or put `api_key=...` in ./.env or ~/.env "
+            err = "the Jev classifier needs a TypeSafe API key: set $TYPESAFE_API_KEY (or $JEV_API_KEY), or put `api_key=...` in ~/.env "
                   "(keys: https://console.typesafe.ai/keys). Or use another classifier: `reverseme classifier use ai` (Claude with your API key) or "
                   "`reverseme classifier use openai --url ... --model ...` (your own or a local model)";
             return false;
@@ -119,7 +119,7 @@ inline bool Resolve(const std::string& flag, const std::string& modelFlag, bool 
         if (needCreds && !AiEnabled()) {
             err = b.from.compare(0, 9, "automatic") == 0
                 ? "no classifier is set up. Pick one: turn on AI (`reverseme ai enable`; Claude with your API key, or the model `reverseme ai use` names), set a TypeSafe "
-                  "key for Jev ($TYPESAFE_API_KEY, or `api_key=...` in ./.env or ~/.env), or use your own or a local model (`reverseme classifier use openai "
+                  "key for Jev ($TYPESAFE_API_KEY, or `api_key=...` in ~/.env), or use your own or a local model (`reverseme classifier use openai "
                   "--url ... --model ...`); see `reverseme help classifier`"
                 : "AI features are off: turn them on with `reverseme ai enable` (or pick another classifier: `reverseme classifier use jev|google|openai`)";
             return false;

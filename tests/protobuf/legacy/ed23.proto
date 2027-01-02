@@ -1,0 +1,16 @@
+edition = "2023";
+package ed;
+option features.field_presence = IMPLICIT;
+option features.enum_type = CLOSED;
+message M {
+  option features.json_format = LEGACY_BEST_EFFORT;
+  int32 a = 1 [features.field_presence = EXPLICIT, default = 4];
+  string r = 2 [features.field_presence = LEGACY_REQUIRED];
+  M child = 3 [features.message_encoding = DELIMITED];
+  repeated int32 n = 4 [features.repeated_field_encoding = EXPANDED];
+  E e = 5;
+  reserved foo, bar;
+  reserved 9;
+  map<string, M> m = 6;
+}
+enum E { option features.enum_type = OPEN; ZERO = 0; reserved gone; }

@@ -110,6 +110,21 @@ EP FlagsToCond(const EP& F, CondCode cc) {
         if (cc == CC_B) return Cmp(Op::Ne, a, C(0, s));
         if (cc == CC_AE) return Cmp(Op::Eq, a, C(0, s));
         return onValue(r);
+    case FK::Blsr:
+        if (cc == CC_B) return Cmp(Op::Eq, a, C(0, s));
+        if (cc == CC_AE) return Cmp(Op::Ne, a, C(0, s));
+        if (cc == CC_BE || cc == CC_A) return nullptr;
+        return onValue(r);
+    case FK::PTest: {
+        EP z = Cmp(Op::Eq, r, C(0xFFFF, s)), c = Cmp(Op::Eq, a, C(0xFFFF, s));
+        switch (cc) {
+        case CC_E: return z; case CC_NE: return Cmp(Op::Ne, r, C(0xFFFF, s));
+        case CC_B: return c; case CC_AE: return Cmp(Op::Ne, a, C(0xFFFF, s));
+        case CC_BE: return Mk(Op::LOr, 1, { c, z });
+        case CC_A: return Mk(Op::LNot, 1, { Mk(Op::LOr, 1, { c, z }) });
+        default: return nullptr;
+        }
+    }
     case FK::ZeroCount: {
         // LZCNT/TZCNT set CF for zero input (a full-width count) and ZF for zero result.
         EP cf = Cmp(Op::Eq, r, C(s * 8, s)), zf = Cmp(Op::Eq, r, C(0, s));
@@ -424,7 +439,15 @@ EP Rule(const EP& e) {
         if ((v->op == Op::SDiv || v->op == Op::UDiv || v->op == Op::SRem || v->op == Op::URem) && v->a.size() == 2) {
             bool sg = v->op == Op::SDiv || v->op == Op::SRem; Op ext = sg ? Op::SExt : Op::ZExt;
             const EP& p = v->a[0]; const EP& q = v->a[1];
-            if (p->op == ext && q->op == ext && p->a[0]->size == s && q->a[0]->size == s) return Mk(v->op, s, { p->a[0], q->a[0] });
+            // (a constant was already folded, so its extension is gone: the operation says which one it had)
+            auto narrow = [&](const EP& o) -> EP {
+                if (o->op == ext && o->a[0]->size == s) return o->a[0];
+                if (o->op != Op::Const) return nullptr;
+                const uint64_t lo = o->k & MaskOf(s);
+                if (s < 8 && (o->k & MaskOf(v->size)) != ((sg ? (uint64_t)SignExt(lo, s) : lo) & MaskOf(v->size))) return nullptr;
+                return C(lo, s);
+            };
+            if (EP n = narrow(p)) if (EP d = narrow(q); d && (p->op != Op::Const || q->op != Op::Const)) return Mk(v->op, s, { n, d });
         }
         return nullptr;
     }

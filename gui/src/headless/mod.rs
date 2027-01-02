@@ -6,6 +6,7 @@ pub mod selftest_nearby;
 pub mod selftest_pool;
 pub mod selftest_types;
 pub mod selftest_comments;
+pub mod selftest_names;
 pub mod shots2;
 pub mod input;
 pub mod class_selftest;

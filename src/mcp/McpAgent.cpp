@@ -8,6 +8,7 @@ namespace rmmcp {
 static Options AgentOptions() {
     Options o; o.lean = true; o.timeoutSec = 300; o.jobs = 1;
     o.self = plat::SelfExe();
+    std::string note; ConfineIfReadOnly(o, note);      // what the model reads is text from the analysed program: it may try to give orders
     return o;
 }
 

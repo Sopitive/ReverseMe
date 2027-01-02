@@ -25,6 +25,7 @@ impl Warm {
         let mut cmd = Command::new(&env.exe);
         cmd.arg("repl").arg("--rpc").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
         super::proc::configure(&mut cmd, env);
+        cmd.env("REVERSEME_PRIORITY", "normal");   // the function someone is looking at: not behind every background job of the computer
         let mut child = cmd.spawn().map_err(|e| RmError::new("repl --rpc", format!("could not start warm backend: {e}")))?;
         let stdin = child.stdin.take().unwrap();
         let out = BufReader::new(child.stdout.take().unwrap());

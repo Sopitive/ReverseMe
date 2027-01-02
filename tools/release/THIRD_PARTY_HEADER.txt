@@ -1,7 +1,7 @@
 THIRD-PARTY COMPONENTS IN THIS RELEASE OF REVERSEME
 ====================================================
 
-ReverseMe itself is covered by LICENSE (MIT).
+ReverseMe itself is covered by LICENSE (Apache License 2.0).
 The executable links or contains the following third-party code.
 
 1. Capstone disassembly framework  (statically linked; x86 + PowerPC modules)

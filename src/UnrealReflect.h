@@ -14,17 +14,17 @@
 //                     no running game.
 //
 // WHY THIS EXISTS
-//   Every public UE reverse-engineering tool that recovers class layouts
-//   (Dumper-7, UE4SS's CXXHeaderGenerator, UEDumper) reads the *runtime*
+//   Most public UE tools that recover class layouts
+//   (Dumper-7, UE4SS's CXXHeaderGenerator, UEDumper) read the *runtime*
 //   reflection graph out of a live process: GUObjectArray -> UClass -> FProperty
 //   -> Offset_Internal.  They need the game running and a hooked/injected
-//   process.  A .usmap and UE4SS's header dump likewise carry names, types and
-//   reflected ordering but NO byte offsets and NO sizes.
+//   process.  A .usmap carries names, types and reflected ordering but NO
+//   byte offsets and NO sizes.
 //
 //   Everything those tools read at runtime was PUT THERE by a static table that
 //   UnrealHeaderTool emitted into .rdata/.data at compile time.  This verb reads
 //   that table directly.  It therefore recovers, from the file alone, exactly the
-//   thing the header dump and the usmap are missing: PROPERTY OFFSETS, CLASS AND
+//   thing the usmap is missing: PROPERTY OFFSETS, CLASS AND
 //   STRUCT SIZES, AND ALIGNMENTS — plus per-bitfield BIT MASKS, which even a
 //   runtime FProperty walk does not hand you directly.
 //
@@ -305,8 +305,14 @@ static void BuildSegs(Img& im, const PeGeom& g) {
     uint32_t hi = 0;
     for (auto& s : g.secs) {
         uint32_t span = s.vs ? s.vs : s.rs;
+        if (s.va > 0x7FFFFFFFu || span > 0x7FFFFFFFu - s.va) continue;      // a damaged table: no image is that large
         uint32_t a = s.va, b = s.va + span;
         hi = (std::max)(hi, b);
+        if (!(s.ch & 0x80000000u) || (s.ch & 0x20000000u)) {                // code and constants are in the file; a cut file holds fewer
+            const size_t have = s.rp < g.img.size() ? g.img.size() - s.rp : 0;
+            if (have < span) b = a + (uint32_t)have;
+            if (b == a) continue;
+        }
         if (s.ch & 0x20000000u)      im.exec.push_back({ a, b });
         else if (s.ch & 0x80000000u) im.rw.push_back({ a, b });
         else                         im.ro.push_back({ a, b });
@@ -403,6 +409,30 @@ static int InnerCount(uint32_t kind) {
 
 // which UECodeGen_Private generation the image was built with
 enum EngineGen : int { GEN_UE5 = 0, GEN_UE4 = 1 };
+
+// UE5's records changed twice. Where each field sits, for the three forms; a "w" is the field's width in bytes.
+// 5.5 was checked on a real game; 5.0 and 5.1 follow the engine's published declarations and were checked on test files
+// built from them (tests/unreal.sh), which the notes say when such a file is read.
+struct Ue5Layout {
+    const char* name; bool checked;
+    uint32_t dim, off, offW, type, type2;                          // FPropertyParams; accessors when acc != 0
+    uint32_t acc, elem, outer, outerW, setBit;                     // ... and FBoolPropertyParams
+    bool counts32; uint32_t classFlags;                            // FClassParams: four int32 counts, or one bitfield
+    uint32_t sSize, sSizeW, sAlign, sAlignW, sProps, sN, sNW, sObj, sFlags;   // FStructParams
+    uint32_t eN, eObj;                                             // FEnumParams
+};
+static const Ue5Layout kUe5Layouts[] = {
+    { "5.3 and later", true,  0x30, 0x32, 2, 0x38, 0x40,  0x20, 0x32, 0x34, 2, 0x38,  false, 0x3C,
+      0x2A, 2, 0x2C, 1, 0x20, 0x28, 2, 0x30, 0x34,  0x2C, 0x28 },
+    { "5.1 and 5.2",   false, 0x20, 0x38, 4, 0x40, 0x48,  0x28, 0x38, 0x40, 8, 0x48,  true, 0x48,
+      0x20, 8, 0x28, 8, 0x30, 0x38, 4, 0x3C, 0x40,  0x28, 0x2C },
+    { "5.0",           false, 0x20, 0x24, 4, 0x28, 0x30,  0,    0x24, 0x28, 8, 0x30,  true, 0x48,
+      0x20, 8, 0x28, 8, 0x30, 0x38, 4, 0x3C, 0x40,  0x28, 0x2C },
+};
+// FFunctionParams changes on its own: 5.7 dropped two name pointers.
+struct FnLayout { uint32_t name, flags, props, n, nW, obj; };
+static const FnLayout kUe5Fn[] = { { 0x10, 0x38, 0x28, 0x30, 2, 0x34 }, { 0x10, 0x40, 0x30, 0x38, 4, 0x3C }, { 0x10, 0x28, 0x18, 0x20, 2, 0x24 } };
+static const FnLayout kUe4Fn = { 0x08, 0x20, 0x30, 0x38, 4, 0x10 };
 static const char* GenLabel(int g) { return g == GEN_UE4 ? "UE4" : "UE5"; }
 
 // ---- flag decoding -------------------------------------------------------
@@ -569,6 +599,8 @@ struct Ctx {
     std::string discoveryNote;
     // engine generation + the UE4-only discovered helpers
     int gen = GEN_UE5;
+    const Ue5Layout* lay = &kUe5Layouts[0];
+    const FnLayout* fn = &kUe5Fn[0];
     std::string genNote;
     uint32_t gpscb = 0;              // UE4: GetPrivateStaticClassBody
     uint32_t deferCls = 0, deferSE = 0;   // UE4: the two registrar shapes
@@ -758,47 +790,67 @@ static bool LooksLikePropDesc(const Img& im, uint32_t d) {
     if (im.u32(d + 0x1C) != 0x45) return false;
     return (im.u32(d + 0x18) & ~(kGenFlagMask | kGenFlagPtrBit)) == 0;
 }
-static bool LooksLikeClassParams(const Img& im, uint32_t p) {
+static uint64_t Field(const Img& im, uint32_t at, uint32_t width) { return width == 1 ? im.u8(at) : width == 2 ? im.u16(at) : width == 4 ? im.u32(at) : im.u64(at); }
+struct ClassCounts { uint32_t deps, funcs, props, ifaces; };
+static ClassCounts CountsOf(const Img& im, uint32_t p, const Ue5Layout& L) {
+    if (L.counts32) return { im.u32(p + 0x38), im.u32(p + 0x3C), im.u32(p + 0x40), im.u32(p + 0x44) };
+    uint32_t b = im.u32(p + 0x38);
+    return { b & 0xF, (b >> 4) & 0x7FF, (b >> 15) & 0x7FF, (b >> 26) & 0x3F };
+}
+// Every field of a property record fits this form. The test above holds for all of them; this one tells them apart.
+static bool PropFits(const Img& im, uint32_t d, const Ue5Layout& L) {
+    if (!LooksLikePropDesc(im, d)) return false;
+    auto codeOrNull = [&](uint32_t at) { if (!im.u64(at)) return true; uint32_t t = im.ptr(at); return im.ptrOk(t) && im.isExec(t); };
+    uint64_t dim = Field(im, d + L.dim, L.offW);
+    if (dim == 0 || dim > 0x10000) return false;
+    if (L.acc && !(codeOrNull(d + L.acc) && codeOrNull(d + L.acc + 8))) return false;
+    uint32_t kind = im.u32(d + 0x18) & kGenFlagMask;
+    if (kind == PK_Bool) return Field(im, d + L.elem, L.offW) <= 8 && codeOrNull(d + L.setBit);
+    if (Field(im, d + L.off, L.offW) > 0x1000000) return false;
+    return !HasResolver(kind) || codeOrNull(d + L.type);
+}
+static bool LooksLikeClassParams(const Img& im, uint32_t p, const Ue5Layout& L) {
     if (!im.ptrOk(p) || !im.isData(p)) return false;
     uint32_t noreg = im.ptr(p);
     if (!im.ptrOk(noreg) || !im.isExec(noreg)) return false;
     uint32_t cpp = im.ptr(p + 0x10);
     if (!im.ptrOk(cpp) || !im.isData(cpp)) return false;
-    uint32_t bits = im.u32(p + 0x38);
-    uint32_t nProps = (bits >> 15) & 0x7FF, nFuncs = (bits >> 4) & 0x7FF;
+    const ClassCounts n = CountsOf(im, p, L);
+    if (n.deps > 0x40 || n.ifaces > 0x40 || n.funcs > 0x4000 || n.props > 0x4000) return false;
     uint32_t propArr = im.ptr(p + 0x28), funcArr = im.ptr(p + 0x20);
-    if (nFuncs && !(im.ptrOk(funcArr) && im.isData(funcArr))) return false;
-    if (nProps) {
+    if (n.funcs && !(im.ptrOk(funcArr) && im.isData(funcArr))) return false;
+    if (n.props) {
         if (!(im.ptrOk(propArr) && im.isData(propArr))) return false;
         if (!LooksLikePropDesc(im, im.ptr(propArr))) return false;
     }
     return true;
 }
-static bool LooksLikeStructParams(const Img& im, uint32_t p) {
+static bool LooksLikeStructParams(const Img& im, uint32_t p, const Ue5Layout& L) {
     if (!im.ptrOk(p) || !im.isData(p)) return false;
     uint32_t outer = im.ptr(p);
     if (!im.ptrOk(outer) || !im.isExec(outer)) return false;
     std::string n;
     if (!im.ansi(im.ptr(p + 0x18), n) || !IsIdent(n)) return false;
-    uint32_t align = im.u8(p + 0x2C);
+    uint64_t align = Field(im, p + L.sAlign, L.sAlignW);
     if (align != 1 && align != 2 && align != 4 && align != 8 && align != 16 && align != 32) return false;
-    if (im.u32(p + 0x30) != 0x45) return false;              // EObjectFlags on every UHT struct
-    uint32_t nProps = im.u16(p + 0x28), propArr = im.ptr(p + 0x20);
+    if (im.u32(p + L.sObj) != 0x45) return false;              // EObjectFlags on every UHT struct
+    uint32_t nProps = (uint32_t)Field(im, p + L.sN, L.sNW), propArr = im.ptr(p + L.sProps);
+    if (nProps > 0xFFFF) return false;
     if (nProps) {
         if (!(im.ptrOk(propArr) && im.isData(propArr))) return false;
         if (!LooksLikePropDesc(im, im.ptr(propArr))) return false;
     }
     return true;
 }
-static bool LooksLikeEnumParams(const Img& im, uint32_t p) {
+static bool LooksLikeEnumParams(const Img& im, uint32_t p, const Ue5Layout& L) {
     if (!im.ptrOk(p) || !im.isData(p)) return false;
     uint32_t outer = im.ptr(p);
     if (!im.ptrOk(outer) || !im.isExec(outer)) return false;
     std::string n, t, e0;
     if (!im.ansi(im.ptr(p + 0x10), n) || !IsIdent(n)) return false;
     if (!im.ansi(im.ptr(p + 0x18), t) || t.empty()) return false;
-    if (im.u32(p + 0x28) != 0x45) return false;              // EObjectFlags
-    uint32_t arr = im.ptr(p + 0x20), cnt = im.u16(p + 0x2C);
+    if (im.u32(p + L.eObj) != 0x45) return false;              // EObjectFlags
+    uint32_t arr = im.ptr(p + 0x20), cnt = im.u16(p + L.eN);
     if (!im.ptrOk(arr) || !im.isData(arr)) return false;
     if (cnt == 0 || cnt > 0x4000) return false;
     if (!im.ansi(im.ptr(arr), e0) || e0.empty()) return false;
@@ -1055,9 +1107,9 @@ static void ScanZConstructIdiom(const Ctx& c, std::vector<ZSite>& out) {
     }
 }
 
-static bool LooksLikeClassParamsG(const Img& im, uint32_t p, int gen) { return gen == GEN_UE4 ? LooksLikeClassParamsUE4(im, p) : LooksLikeClassParams(im, p); }
-static bool LooksLikeStructParamsG(const Img& im, uint32_t p, int gen) { return gen == GEN_UE4 ? LooksLikeStructParamsUE4(im, p) : LooksLikeStructParams(im, p); }
-static bool LooksLikeEnumParamsG(const Img& im, uint32_t p, int gen) { return gen == GEN_UE4 ? LooksLikeEnumParamsUE4(im, p) : LooksLikeEnumParams(im, p); }
+static bool LooksLikeClassParamsG(const Ctx& c, uint32_t p, int gen) { return gen == GEN_UE4 ? LooksLikeClassParamsUE4(c.im, p) : LooksLikeClassParams(c.im, p, *c.lay); }
+static bool LooksLikeStructParamsG(const Ctx& c, uint32_t p, int gen) { return gen == GEN_UE4 ? LooksLikeStructParamsUE4(c.im, p) : LooksLikeStructParams(c.im, p, *c.lay); }
+static bool LooksLikeEnumParamsG(const Ctx& c, uint32_t p, int gen) { return gen == GEN_UE4 ? LooksLikeEnumParamsUE4(c.im, p) : LooksLikeEnumParams(c.im, p, *c.lay); }
 
 // A candidate call target is scored by how many of ITS OWN sample descriptors
 // pass each structural test.  We then hand each role to its best scorer and
@@ -1075,9 +1127,9 @@ static bool VoteConstructorsFrom(Ctx& c, const std::vector<std::pair<uint32_t, u
         if (k.nSample >= 64) continue;
         if (!c.im.ptrOk(sp.second)) continue;
         k.nSample++;
-        if (LooksLikeClassParamsG(c.im, sp.second, gen))  k.sClass++;
-        if (LooksLikeStructParamsG(c.im, sp.second, gen)) k.sStruct++;
-        if (LooksLikeEnumParamsG(c.im, sp.second, gen))   k.sEnum++;
+        if (LooksLikeClassParamsG(c, sp.second, gen))  k.sClass++;
+        if (LooksLikeStructParamsG(c, sp.second, gen)) k.sStruct++;
+        if (LooksLikeEnumParamsG(c, sp.second, gen))   k.sEnum++;
     }
     auto pick = [&](uint32_t CtorCand::* score) -> uint32_t {
         uint32_t best = 0, bestN = 0;
@@ -1112,6 +1164,40 @@ static bool VoteConstructors(Ctx& c, const std::vector<RegRow>& rows, int gen) {
     return VoteConstructorsFrom(c, samples, gen);
 }
 
+// Which UE5 form is it? Counted over the property records the sampled constructors lead to: nearly all of them must fit.
+// False when none does, so that an unknown engine version is refused instead of read with the wrong offsets.
+static bool PickUe5Layout(Ctx& c, const std::vector<RegRow>& rows, std::string& why) {
+    std::vector<uint32_t> recs;
+    for (auto& rr : rows) {
+        uint32_t site = 0, tgt = 0, pp = 0, ii = 0;
+        if (recs.size() > 4000) break;
+        if (!CtorCallIn(c.im, rr.outer, rr.info, 0x60, site, tgt)) continue;
+        RecoverArgs(c.im, site, pp, ii);
+        if (c.im.ptrOk(pp) && c.im.isData(pp)) recs.push_back(pp);
+    }
+    size_t best = 0, bestAll = 0; const Ue5Layout* pick = nullptr;
+    for (auto& L : kUe5Layouts) {
+        size_t fit = 0, all = 0;
+        for (uint32_t p : recs) {
+            uint32_t arr = 0, n = 0;
+            if (LooksLikeStructParams(c.im, p, L)) { arr = c.im.ptr(p + L.sProps); n = (uint32_t)Field(c.im, p + L.sN, L.sNW); }
+            else if (!LooksLikeEnumParams(c.im, p, L) && LooksLikeClassParams(c.im, p, L)) { arr = c.im.ptr(p + 0x28); n = CountsOf(c.im, p, L).props; }
+            for (uint32_t i = 0; i < n && i < 32; ++i, ++all) if (PropFits(c.im, c.im.ptr(arr + i * 8), L)) ++fit;
+        }
+        if (fit > best) { best = fit; bestAll = all; pick = &L; }
+    }
+    char b[300];
+    if (!pick || best < 4 || best * 20 < bestAll * 19) {
+        snprintf(b, sizeof b, "this looks like Unreal Engine 5, but its property records fit none of the known forms (best: %zu of %zu). "
+                              "Nothing is printed, because the offsets would be wrong", best, bestAll);
+        why = b; return false;
+    }
+    c.lay = pick;
+    snprintf(b, sizeof b, "; records in the form of UE %s (%zu of %zu sampled properties fit)%s", pick->name, best, bestAll,
+             pick->checked ? "" : ". That form was checked on test files only, not on a real game: compare a few offsets you know");
+    why = b; return true;
+}
+
 // The engine generation is DETECTED, not asked for: whichever registration
 // mechanism actually yields Construct* entry points that structurally validate
 // under ITS OWN layout wins.  If neither does, the verb says so and stops — it
@@ -1122,13 +1208,19 @@ static bool FindConstructors(Ctx& c, std::vector<RegRow>& rows, std::string& err
     std::vector<RegRow> rows5;
     ScanRegRows(c, rows5);
     size_t n5 = rows5.size();
-    if (!rows5.empty() && VoteConstructors(c, rows5, GEN_UE5)) {
+    std::string form; bool five = false, known = false;
+    if (!rows5.empty()) {
+        known = PickUe5Layout(c, rows5, form);
+        five = VoteConstructors(c, rows5, GEN_UE5);
+        if (five && !known) { err = form; return false; }
+    }
+    if (five) {
         c.gen = GEN_UE5; rows = rows5;
         snprintf(note, sizeof(note),
             "detected UE5 layout: %zu FClassRegisterCompiledInInfo / FStructRegisterCompiledInInfo / "
             "FEnumRegisterCompiledInInfo rows in read-only data, and their OuterRegister functions "
             "call descriptors that validate as UE5 F*Params", n5);
-        c.genNote = note;
+        c.genNote = note + form;
     }
     else {
         // UE4: registration is a call to UObjectCompiledInDefer{,Struct,Enum}
@@ -1273,7 +1365,8 @@ static Prop ReadProp(const Ctx& c, uint32_t p) {
     if (c.kindShift && d.kind >= 28) d.kind += (uint32_t)c.kindShift;
     d.ptrBit = (d.gen & kGenFlagPtrBit) != 0;
     d.objFlags = im.u32(p + (ue4 ? 0x10 : 0x1C));
-    d.arrayDim = (uint16_t)(ue4 ? im.u32(p + 0x20) : im.u16(p + 0x30));
+    const Ue5Layout& L = *c.lay;
+    d.arrayDim = (uint16_t)(ue4 ? im.u32(p + 0x20) : Field(im, p + L.dim, L.offW));
     if (d.kind >= kPropKindCount) d.unresolvedKind = true;
 
     if (d.kind == PK_Bool) {
@@ -1286,9 +1379,9 @@ static Prop ReadProp(const Ctx& c, uint32_t p) {
             d.setBitFn = im.ptr(p + 0x40);
         } else {
             d.nativeBool = d.ptrBit;
-            d.elemSize = im.u16(p + 0x32);
-            d.sizeOfOuter = im.u16(p + 0x34);   // uint16 in UE: a class >64KB would wrap here
-            d.setBitFn = im.ptr(p + 0x38);
+            d.elemSize = (uint16_t)Field(im, p + L.elem, L.offW);
+            d.sizeOfOuter = (uint32_t)Field(im, p + L.outer, L.outerW);   // uint16 since 5.3: a class >64KB wraps there
+            d.setBitFn = im.ptr(p + L.setBit);
         }
         if (im.ptrOk(d.setBitFn) && im.isExec(d.setBitFn))
             d.offsetKnown = DecodeSetBitThunk(im, d.setBitFn, d.offset, d.bitMask, d.boolHow);
@@ -1296,22 +1389,30 @@ static Prop ReadProp(const Ctx& c, uint32_t p) {
         // so the thunk form is the reader and the dword is the cross-check.
         if (ue4 && d.offsetKnown) d.nativeBool = (d.bitMask == 0xFF);
     } else {
-        d.offset = im.u16(p + (ue4 ? 0x30 : 0x32));
+        d.offset = ue4 ? im.u16(p + 0x30) : (uint32_t)Field(im, p + L.off, L.offW);
         d.offsetKnown = true;
         if (HasResolver(d.kind)) {
-            d.typeFn = im.ptr(p + 0x38);
+            d.typeFn = im.ptr(p + (ue4 ? 0x38 : L.type));
             if (im.ptrOk(d.typeFn) && im.isExec(d.typeFn)) d.typeName = ResolveTypeFn(c, d.typeFn);
             else d.typeFn = 0;
             // FClassPropertyParams is ClassFunc then MetaClassFunc; the meta class is
             // the "must derive from" constraint and is the interesting one to print.
             if (d.kind == PK_Class) {
-                d.typeFn2 = im.ptr(p + 0x40);
+                d.typeFn2 = im.ptr(p + (ue4 ? 0x40 : L.type2));
                 if (im.ptrOk(d.typeFn2) && im.isExec(d.typeFn2)) d.typeName2 = ResolveTypeFn(c, d.typeFn2);
                 else d.typeFn2 = 0;
             }
         }
     }
     return d;
+}
+
+// The element properties of a container, key before value: UE5 stores the array back to front, so there the nearest one comes first.
+static std::vector<size_t> InnersOf(const std::vector<Prop>& ps, size_t of) {
+    std::vector<size_t> in;
+    for (size_t j = 0; j < ps.size(); ++j) if (ps[j].innerOf == (int)of) in.push_back(j);
+    if (!in.empty() && in.front() < of) std::reverse(in.begin(), in.end());
+    return in;
 }
 
 static void ReadPropArray(const Ctx& c, uint32_t arr, uint32_t n, std::vector<Prop>& out) {
@@ -1452,11 +1553,6 @@ static uint32_t FuncParamsOf(const Ctx& c, uint32_t fn, uint32_t limit = 0x100) 
 // param structs do. UE5 confirmed on HaloCampaignEvolved.exe (GetBarrel), UE4 on
 // MCC-Win64-Shipping.exe (AActor::ActorHasTag: NameUTF8@+0x08, FunctionFlags@+0x20 == 0x54020401,
 // PropertyArray@+0x30, NumProperties@+0x38).
-//                                          UE5     UE4
-static const uint32_t kFnName[2]     = { 0x10,   0x08 };
-static const uint32_t kFnFlags[2]    = { 0x38,   0x20 };
-static const uint32_t kFnPropArr[2]  = { 0x28,   0x30 };
-static const uint32_t kFnNumProps[2] = { 0x30,   0x38 };   // UE5 u16, UE4 u32
 
 // A lazy-singleton thunk opens with `mov rax,[rip+X] ; test rax,rax` (48 8B 05 ?? ?? ?? ?? 48 85 C0).
 // The FNameNativePtrPair arrays and the Z_Construct_* function-pointer arrays share the same
@@ -1505,19 +1601,37 @@ static void ReadFuncSig(Ctx& c, UFunc& f) {
     uint32_t p = FuncParamsOf(c, f.ctor);
     if (!p) return;
     f.params = p;
-    const int g = (c.gen == GEN_UE4) ? 1 : 0;
-    f.funcFlags = c.im.u32(p + kFnFlags[g]);
-    uint32_t propArr = c.im.ptr(p + kFnPropArr[g]);
-    uint32_t nProps  = (c.gen == GEN_UE4) ? c.im.u32(p + kFnNumProps[g]) : c.im.u16(p + kFnNumProps[g]);
+    const FnLayout& L = (c.gen == GEN_UE4) ? kUe4Fn : *c.fn;
+    f.funcFlags = c.im.u32(p + L.flags);
+    uint32_t propArr = c.im.ptr(p + L.props);
+    uint32_t nProps  = (uint32_t)Field(c.im, p + L.n, L.nW);
     if (c.im.ptrOk(propArr) && c.im.isData(propArr) && nProps && nProps < 0x200) {
         ReadPropArray(c, propArr, nProps, f.sig);
         f.haveSig = true;
     }
-    uint32_t nameRva = c.im.ptr(p + kFnName[g]);
+    uint32_t nameRva = c.im.ptr(p + L.name);
     if (c.im.ptrOk(nameRva)) {
         if (c.nativeAmbiguous.count(nameRva)) f.nativeAmbiguous = true;
         else { auto it = c.nativeByNameRva.find(nameRva); if (it != c.nativeByNameRva.end()) f.nativeFn = it->second; }
     }
+}
+
+// The form of UE5's function records: the one whose object flags and property array fit most functions.
+static void PickFnLayout(Ctx& c) {
+    if (c.gen != GEN_UE5) return;
+    size_t fit[3] = {}, seen = 0;
+    for (auto& r : c.classes) for (uint32_t k = 0; k < r.nFuncs && seen < 2000 && c.im.ptrOk(r.funcArr); ++k) {
+        uint32_t p = FuncParamsOf(c, c.im.ptr(r.funcArr + k * 16));
+        if (!p) continue;
+        ++seen;
+        for (int i = 0; i < 3; ++i) {
+            const FnLayout& L = kUe5Fn[i];
+            uint32_t n = (uint32_t)Field(c.im, p + L.n, L.nW), arr = c.im.ptr(p + L.props);
+            if (c.im.u32(p + L.obj) == 0x45 && (n ? n < 0x200 && c.im.ptrOk(arr) && LooksLikePropDesc(c.im, c.im.ptr(arr)) : !c.im.u64(p + L.props))) ++fit[i];
+        }
+    }
+    int b = 0; for (int i = 1; i < 3; ++i) if (fit[i] > fit[b]) b = i;
+    c.fn = &kUe5Fn[b];
 }
 
 // ---------------------------------------------------------------- build
@@ -1551,9 +1665,9 @@ static bool Build(Ctx& c, std::string& err, bool wantProps) {
             for (uint32_t s : sites[c.ctorClass]) {
                 if (sampled > 4000) break;
                 uint32_t p = 0, i = 0; RecoverArgs(c.im, s, p, i);
-                if (!c.im.ptrOk(p) || !LooksLikeClassParamsG(c.im, p, c.gen)) continue;
-                uint32_t arr = c.im.ptr(p + (ue4 ? 0x28u : 0x28u));
-                uint32_t n = ue4 ? c.im.u32(p + 0x30) : ((c.im.u32(p + 0x38) >> 15) & 0x7FF);
+                if (!c.im.ptrOk(p) || !LooksLikeClassParamsG(c, p, c.gen)) continue;
+                uint32_t arr = c.im.ptr(p + 0x28u);
+                uint32_t n = ue4 ? c.im.u32(p + 0x30) : CountsOf(c.im, p, *c.lay).props;
                 if (!c.im.ptrOk(arr) || n < 2 || n > 0x1000) continue;
                 for (uint32_t k = 0; k + 1 < n; ++k) {
                     uint32_t a = c.im.ptr(arr + k * 8), b = c.im.ptr(arr + (k + 1) * 8);
@@ -1610,7 +1724,7 @@ static bool Build(Ctx& c, std::string& err, bool wantProps) {
     if (c.ctorStruct) {
         for (uint32_t s : sites[c.ctorStruct]) {
             uint32_t p = 0, i = 0; RecoverArgs(c.im, s, p, i);
-            if (!c.im.ptrOk(p) || !LooksLikeStructParamsG(c.im, p, c.gen)) { c.structSitesNoParams++; continue; }
+            if (!c.im.ptrOk(p) || !LooksLikeStructParamsG(c, p, c.gen)) { c.structSitesNoParams++; continue; }
             UStructRec r; r.site = s; r.ctor = OwnerFn(c, s); r.params = p;
             r.superFn = c.im.ptr(p + 8);
             if (c.gen == GEN_UE4) {
@@ -1623,13 +1737,13 @@ static bool Build(Ctx& c, std::string& err, bool wantProps) {
                 r.nProps = c.im.u32(p + 0x40);
             } else {
             c.im.ansi(c.im.ptr(p + 0x18), r.name);
-            r.propArr = c.im.ptr(p + 0x20);
-            uint32_t packed = c.im.u32(p + 0x28);
-            r.nProps = packed & 0xFFFF;
-            r.sizeOf = (packed >> 16) & 0xFFFF;
-            r.alignOf = c.im.u8(p + 0x2C);   // uint8 AlignOf, then 3 bytes padding
-            r.objFlags = c.im.u32(p + 0x30);
-            r.structFlags = c.im.u32(p + 0x34);
+            const Ue5Layout& L = *c.lay;
+            r.propArr = c.im.ptr(p + L.sProps);
+            r.nProps = (uint32_t)Field(c.im, p + L.sN, L.sNW);
+            r.sizeOf = (uint32_t)Field(c.im, p + L.sSize, L.sSizeW);
+            r.alignOf = (uint32_t)Field(c.im, p + L.sAlign, L.sAlignW);
+            r.objFlags = c.im.u32(p + L.sObj);
+            r.structFlags = c.im.u32(p + L.sFlags);
             }
             if (!r.name.empty()) {
                 if (r.ctor) c.fnToType[r.ctor] = r.name;
@@ -1642,7 +1756,7 @@ static bool Build(Ctx& c, std::string& err, bool wantProps) {
     if (c.ctorEnum) {
         for (uint32_t s : sites[c.ctorEnum]) {
             uint32_t p = 0, i = 0; RecoverArgs(c.im, s, p, i);
-            if (!c.im.ptrOk(p) || !LooksLikeEnumParamsG(c.im, p, c.gen)) { c.enumSitesNoParams++; continue; }
+            if (!c.im.ptrOk(p) || !LooksLikeEnumParamsG(c, p, c.gen)) { c.enumSitesNoParams++; continue; }
             UEnumRec r; r.site = s; r.ctor = OwnerFn(c, s); r.params = p;
             if (c.gen == GEN_UE4) {
                 c.im.ansi(c.im.ptr(p + 0x10), r.name);
@@ -1654,8 +1768,8 @@ static bool Build(Ctx& c, std::string& err, bool wantProps) {
             c.im.ansi(c.im.ptr(p + 0x10), r.name);
             c.im.ansi(c.im.ptr(p + 0x18), r.cppType);
             r.arr = c.im.ptr(p + 0x20);
-            r.objFlags = c.im.u32(p + 0x28);
-            r.n = c.im.u16(p + 0x2C);        // int16 NumEnumerators
+            r.objFlags = c.im.u32(p + c.lay->eObj);
+            r.n = c.im.u16(p + c.lay->eN);
             }
             if (!r.name.empty()) {
                 if (r.ctor) c.fnToType[r.ctor] = r.name;
@@ -1668,7 +1782,7 @@ static bool Build(Ctx& c, std::string& err, bool wantProps) {
     if (c.ctorClass) {
         for (uint32_t s : sites[c.ctorClass]) {
             uint32_t p = 0, i = 0; RecoverArgs(c.im, s, p, i);
-            if (!c.im.ptrOk(p) || !LooksLikeClassParamsG(c.im, p, c.gen)) { c.classSitesNoParams++; continue; }
+            if (!c.im.ptrOk(p) || !LooksLikeClassParamsG(c, p, c.gen)) { c.classSitesNoParams++; continue; }
             UClassRec r; r.site = s; r.ctor = OwnerFn(c, s); r.params = p; r.infoRva = i;
             r.staticClassFn = c.im.ptr(p);
             if (c.gen == GEN_UE4) {
@@ -1689,12 +1803,9 @@ static bool Build(Ctx& c, std::string& err, bool wantProps) {
             r.funcArr = c.im.ptr(p + 0x20);
             r.propArr = c.im.ptr(p + 0x28);
             r.ifaceArr = c.im.ptr(p + 0x30);
-            uint32_t bits = c.im.u32(p + 0x38);
-            r.nDeps = bits & 0xF;
-            r.nFuncs = (bits >> 4) & 0x7FF;
-            r.nProps = (bits >> 15) & 0x7FF;
-            r.nIfaces = (bits >> 26) & 0x3F;
-            r.classFlags = c.im.u32(p + 0x3C);
+            const ClassCounts n = CountsOf(c.im, p, *c.lay);
+            r.nDeps = n.deps; r.nFuncs = n.funcs; r.nProps = n.props; r.nIfaces = n.ifaces;
+            r.classFlags = c.im.u32(p + c.lay->classFlags);
             ParseStaticClassBody(c, r.staticClassFn, r);
             }
             c.classes.push_back(std::move(r));
@@ -1764,6 +1875,7 @@ static bool Build(Ctx& c, std::string& err, bool wantProps) {
 
     // ---- properties
     if (wantProps) {
+        PickFnLayout(c);
         BuildNativeFuncMap(c);   // name-rva -> native exec thunk (UFunction::Func), one pass
         for (auto& r : c.classes) {
             ReadPropArray(c, r.propArr, r.nProps, r.props);
@@ -1993,7 +2105,7 @@ static std::string CppType(const std::vector<Prop>& props, size_t idx) {
     const Prop& d = props[idx];
     if (d.kind == PK_Array || d.kind == PK_Set || d.kind == PK_Map || d.kind == PK_Optional) {
         std::vector<std::string> inners;
-        for (size_t j = 0; j < props.size(); ++j) if (props[j].innerOf == (int)idx) inners.push_back(CppType(props, j));
+        for (size_t j : InnersOf(props, idx)) inners.push_back(CppType(props, j));
         const char* w = d.kind == PK_Array ? "TArray" : d.kind == PK_Set ? "TSet" : d.kind == PK_Map ? "TMap" : "TOptional";
         std::string s = w; s += "<";
         for (size_t i = 0; i < inners.size(); ++i) { if (i) s += ", "; s += inners[i]; }
@@ -2068,6 +2180,8 @@ static void EmitSdk(const Ctx& c, const std::string& flt) {
         printf("};\n\n");
     }
 }
+#include "UnrealUsmap.h"
+
 static std::string JProps(const std::vector<Prop>& props) {
     std::ostringstream o; o << "[";
     for (size_t i = 0; i < props.size(); ++i) {
@@ -2490,13 +2604,14 @@ static uint32_t ClassVtable(const Ctx& c, uint32_t staticClassFn) {
 static int RunUnrealReflect(int argc, char** argv) {
     std::string cmd = argv[1];
     if (cmd == "ueglobals") return RunUeGlobals(argc, argv);
-    std::string dllOverride, filter;
+    std::string dllOverride, filter, usmap;
     std::vector<std::string> pos;
     bool json = false, wantProps = false;
     int maxN = 0;
     for (int i = 2; i < argc; ++i) {
         std::string a = argv[i];
         if (a == "--dll" && i + 1 < argc) dllOverride = argv[++i];
+        else if (a == "--usmap" && i + 1 < argc && cmd == "uesdk") usmap = argv[++i];
         else if (a == "--json") json = true;
         else if (a == "--props") wantProps = true;
         else if (a == "--filter" && i + 1 < argc) filter = argv[++i];
@@ -2519,7 +2634,7 @@ static int RunUnrealReflect(int argc, char** argv) {
     std::string flt = lower(filter);
 
     // ---------- C++ SDK dump (all classes/structs/enums, offset-annotated) ----------
-    if (cmd == "uesdk") { EmitSdk(c, flt); return 0; }
+    if (cmd == "uesdk") { if (!usmap.empty()) return WriteUsmap(c, usmap); EmitSdk(c, flt); return 0; }
 
     // ---------- class C++ vtable + optional slot resolution ----------
     if (cmd == "uestaticclass") {

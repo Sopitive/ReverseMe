@@ -57,20 +57,19 @@ void WriteText(const std::string& p, const std::string& t) {
 }
 std::string Basename(const std::string& p) { size_t s = p.find_last_of('/'); return s == std::string::npos ? p : p.substr(s + 1); }
 
-// tools/ next to the binary (the dir holding sdk/recipes).
-std::string ToolsDir(const char* argv0) {
+// tools/ next to the binary (the dir holding sdk/recipes). Recipes start compilers and scripts, so the folder is the one
+// REVERSEME_TOOLS names or one above this program -- never the current folder, REVERSEME_ROOT or argv[0] (a bare name there
+// would be taken as a file of the current folder).
+std::string ToolsDir(const char*) {
     std::vector<fs::path> roots; std::error_code ec;
-    if (const char* e = getenv("REVERSEME_TOOLS")) roots.push_back(e);
-    if (const char* r = getenv("REVERSEME_ROOT")) roots.push_back(fs::path(r) / "tools");
+    if (const char* e = getenv("REVERSEME_TOOLS"); e && *e) roots.push_back(e);
     std::vector<fs::path> exes;
 #ifdef _WIN32
     exes.push_back(fs::path(rmwin::ExePath()).parent_path());
 #else
     { fs::path self = fs::read_symlink("/proc/self/exe", ec); if (!ec) exes.push_back(self.parent_path()); }
 #endif
-    if (argv0) exes.push_back(fs::absolute(argv0, ec).parent_path());
     for (auto exe : exes) for (int up = 0; up < 4; ++up) { roots.push_back(exe / "tools"); exe = exe.parent_path(); }
-    roots.push_back(fs::current_path(ec) / "tools");
     for (auto& r : roots) if (fs::is_directory(r / "sdk" / "recipes", ec)) return r.generic_string();
     return "";
 }
@@ -102,7 +101,7 @@ std::string FirstVersionKey(const std::string& t) {
 Recipe LoadRecipe(const std::string& tools, const std::string& lib, const std::string& path) {
     std::vector<std::string> cand;
     if (!path.empty()) cand.push_back(path);
-    else { if (!tools.empty()) cand.push_back(tools + "/sdk/recipes/" + lib + ".json"); cand.push_back(lib); }
+    else { if (!tools.empty()) cand.push_back(tools + "/sdk/recipes/" + lib + ".json"); if (lib.find_first_of("/\\") != std::string::npos || lib.ends_with(".json")) cand.push_back(lib); }   // (a bare library name is never a file of the current folder)
     for (auto& c : cand) {
         if (c.empty() || !IsFile(c)) continue;
         Recipe r; std::string err, text = ReadText(c);

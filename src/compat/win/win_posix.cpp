@@ -16,6 +16,8 @@
 #include <mutex>
 #include <chrono>
 
+namespace rmwin { std::wstring FindTrusted(const std::wstring& name, const wchar_t* ext); }   // win_process.cpp
+
 static std::string Utf8(const wchar_t* w, int n = -1) {
     if (!w) return {};
     int len = WideCharToMultiByte(CP_UTF8, 0, w, n, nullptr, 0, nullptr, nullptr);
@@ -140,7 +142,13 @@ int rmwin_munmap(void* addr, size_t) { return UnmapViewOfFile(addr) ? 0 : -1; }
 
 static thread_local std::string g_dlerr;
 void* rmwin_dlopen(const char* name, int) {
-    HMODULE h = LoadLibraryExW(Wide(name).c_str(), nullptr, 0);
+    // a bare name never means a file of the current folder (rmwin::FindTrusted); a path is made absolute, its own folder
+    // serves the library's dependencies
+    std::wstring w = Wide(name); HMODULE h = nullptr;
+    if (w.find_first_of(L"\\/:") == std::wstring::npos) w = rmwin::FindTrusted(w, L".dll");
+    else { std::vector<wchar_t> full(32768); const DWORD n = GetFullPathNameW(w.c_str(), (DWORD)full.size(), full.data(), nullptr); w = n && n < full.size() ? std::wstring(full.data(), n) : std::wstring(); }
+    if (w.empty()) SetLastError(ERROR_MOD_NOT_FOUND);
+    else h = LoadLibraryExW(w.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
     if (!h) { g_dlerr = std::string("cannot load ") + name + " (error " + std::to_string(GetLastError()) + ")"; return nullptr; }
     return (void*)h;
 }

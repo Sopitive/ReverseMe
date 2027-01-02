@@ -130,7 +130,7 @@ struct Result {
 // so a run against the wrong key is visible rather than mysterious:
 //   1. $TYPESAFE_API_KEY   (what the vendor's own SDKs read)
 //   2. $JEV_API_KEY
-//   3. .env in the working directory, then in $HOME
+//   3. .env in $HOME
 // The .env reader accepts `api_key=`, `TYPESAFE_API_KEY=` and `JEV_API_KEY=`,
 // quoted or bare, because that file is written by hand.
 // ---------------------------------------------------------------------------
@@ -170,7 +170,7 @@ inline std::string LoadApiKey(std::string& sourceOut) {
         if (v && v[0]) { sourceOut = std::string("$") + name; return v; }
     }
     std::string key;
-    if (KeyFromEnvFile(".env", key)) { sourceOut = "./.env"; return key; }
+    // not ./.env: a folder somebody sent would supply the key, and the text sent with it lands in that account
     const char* home = std::getenv("HOME");
 #ifdef _WIN32
     if (!home || !home[0]) home = std::getenv("USERPROFILE");

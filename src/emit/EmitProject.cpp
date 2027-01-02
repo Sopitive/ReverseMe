@@ -11,6 +11,7 @@
 //   rm.props            the toolsets and clang, in one place
 //   compile_commands.json  each source's cl command (clangd reads cl-style arguments)
 #include "EmitAll.h"
+#include "emit/PeInfo.h"      // SafeTargetName
 #include <algorithm>
 #include <cstdio>
 #include <filesystem>
@@ -78,6 +79,7 @@ bool WriteVsProject(const fs::path& dir, std::string& report) {
     std::string module = ReadAll(dir / "module.txt");
     while (!module.empty() && (module.back() == '\n' || module.back() == '\r' || module.back() == ' ')) module.pop_back();
     if (module.empty()) module = dir.filename().string();
+    module = SafeTargetName(module);                 // (MSBuild evaluates $(...) in a name)
     std::string stem = module.substr(0, module.rfind('.'));
     if (stem.empty()) stem = "rebuilt";
     // ---- the Makefile: base flags, per-file language / flags

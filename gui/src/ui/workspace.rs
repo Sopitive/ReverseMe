@@ -66,7 +66,9 @@ impl Workspace {
 }
 
 fn panel_button(ui: &mut Ui, title: &str, tip: &str, on: bool) -> bool {
-    ui.selectable_label(on, title).on_hover_text(tip).clicked()
+    let r = ui.selectable_label(on, title).on_hover_text(tip);
+    #[cfg(test)] ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("bar", title)), r.rect));
+    r.clicked()
 }
 
 fn tools(ui: &mut Ui, active: Option<TabKind>, acts: &mut Vec<Action>, compact: bool) {
@@ -128,6 +130,38 @@ fn appearance(ui: &mut Ui, core: &mut Core, acts: &mut Vec<Action>) {
     .on_hover_text("Text size, contrast and theme");
 }
 
+/// Show or hide what is around the document. `rtl`: laid out from the right edge, so the last one comes first.
+fn panel_switches(ui: &mut Ui, core: &mut Core, w: &mut Workspace, docks: &Docks, rtl: bool) {
+    use super::widgets::{icon_toggle, Icon};
+    let mut order = [Icon::PanelLeft, Icon::PanelBottom, Icon::PanelRight, Icon::Focus];
+    if rtl { order.reverse(); }
+    for icon in order {
+        if icon == Icon::Focus {
+            let r = icon_toggle(ui, icon, w.focus, if w.focus { "Show the panels again (F11)" } else { "Hide all panels, only the code stays (F11)" });
+            #[cfg(test)] ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("bar-focus"), r.rect));
+            if r.clicked() { w.focus = !w.focus; w.floating = None; }
+            continue;
+        }
+        let (panel, on, what) = match icon {
+            Icon::PanelLeft => (Some(Panel::Functions), docks.left || w.floating == Some(Panel::Functions), "the function list"),
+            Icon::PanelRight => (Some(Panel::Context), docks.right || w.floating == Some(Panel::Context), "the side panels: info, calls, references, strings, types and notes"),
+            _ => (None, core.settings.show_bottom && !w.focus, "the console"),
+        };
+        let r = icon_toggle(ui, icon, on, &format!("{} {what}", if on { "Hide" } else { "Show" }));
+        #[cfg(test)] ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("bar-panel", panel == Some(Panel::Functions), panel.is_none())), r.rect));
+        if !r.clicked() { continue; }
+        let s = &mut core.settings;
+        match panel {
+            None => { s.show_bottom = !on; w.focus = false; }
+            Some(pn) => {
+                let (shown, docked) = if pn == Panel::Functions { (&mut s.show_left, docks.left) } else { (&mut s.show_right, docks.right) };
+                if on { if docked { *shown = false; } w.floating = None; } else { *shown = true; w.reveal(pn); }
+            }
+        }
+        core.settings_dirty = true;
+    }
+}
+
 pub fn bar(ctx: &Context, core: &mut Core, mem: &mut UiMem, acts: &mut Vec<Action>) -> Docks {
     let Screen::Main(l) = &core.screen else {
         return Docks::default();
@@ -162,63 +196,32 @@ pub fn bar(ctx: &Context, core: &mut Core, mem: &mut UiMem, acts: &mut Vec<Actio
                     acts.push(Action::Forward);
                 }
                 ui.separator();
-                let left = docks.left || w.floating == Some(Panel::Functions);
-                if panel_button(ui, "Functions", "Toggle function browser · Ctrl+Shift+F to filter", left) {
-                    if left {
-                        if docks.left {
-                            core.settings.show_left = false;
-                        }
-                        w.floating = None;
-                    } else {
-                        core.settings.show_left = true;
-                        w.reveal(Panel::Functions);
-                    }
+                // names go somewhere, and only the place one is at is lit; what is shown around it is switched with the icons on the right
+                let in_list = core.dialogs.list_focused;
+                if panel_button(ui, "Functions", "Find a function by name or address (Ctrl+Shift+F)", in_list) {
+                    core.settings.show_left = true;
+                    w.reveal(Panel::Functions);
+                    core.dialogs.focus_filter = true;   // (in front, with the cursor in its filter)
                     core.settings_dirty = true;
                 }
+                let active = active.filter(|_| !in_list);
                 if small {
                     ui.menu_button("Browse", |ui| tools(ui, active, acts, true));
                 } else {
                     tools(ui, active, acts, false);
                 }
-                ui.separator();
-                let right = docks.right || w.floating == Some(Panel::Context);
-                if panel_button(
-                    ui,
-                    "Context",
-                    "Show or hide the side panels: info, calls, references, strings, types and notes (View > Panels picks which)",
-                    right,
-                ) {
-                    if right {
-                        if docks.right {
-                            core.settings.show_right = false;
-                        }
-                        w.floating = None;
-                    } else {
-                        core.settings.show_right = true;
-                        w.reveal(Panel::Context);
-                    }
-                    core.settings_dirty = true;
-                }
-                if panel_button(
-                    ui,
-                    if w.focus { "Restore" } else { "Focus" },
-                    "Hide or restore all panels (F11)",
-                    w.focus,
-                ) {
-                    w.focus = !w.focus;
-                    w.floating = None;
-                }
                 appearance(ui, core, acts);
-                if !tiny && ui.available_width() > core.settings.font_size * 17. {
+                if !tiny && ui.available_width() > core.settings.font_size * 24. {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        panel_switches(ui, core, w, &docks, true);
+                        ui.separator();
                         super::layout::search_field(ui, acts)
                     });
-                } else if ui
-                    .button(RichText::new("Search").strong())
-                    .on_hover_text("Search everything (Ctrl+K)")
-                    .clicked()
-                {
-                    acts.push(Action::Palette);
+                } else {
+                    if ui.button(RichText::new("Search").strong()).on_hover_text("Search everything (Ctrl+K)").clicked() {
+                        acts.push(Action::Palette);
+                    }
+                    panel_switches(ui, core, w, &docks, false);
                 }
             });
         });

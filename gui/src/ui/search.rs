@@ -23,7 +23,7 @@ pub fn show(ui: &mut Ui, s: &mut SearchState, md: &ModuleData, acts: &mut Vec<Ac
     });
     if go { acts.push(Action::RunSearch); }
     match &s.hits {
-        Slot::Empty => { ui.label(RichText::new("Alt+B bytes, Alt+I an immediate value, Alt+T text in strings. Enter searches; double-click a hit to go there.").color(p.muted)); }
+        Slot::Empty => { ui.label(RichText::new("Alt+B bytes, Alt+I an immediate value, Alt+T text in strings. Enter searches; click an address to go there.").color(p.muted)); }
         Slot::Loading { .. } => { ui.spinner(); }
         Slot::Failed(e) => { ui.colored_label(p.bad, e.report()); }
         Slot::Ready(hits) => {
@@ -32,17 +32,23 @@ pub fn show(ui: &mut Ui, s: &mut SearchState, md: &ModuleData, acts: &mut Vec<Ac
             if ui.input(|i| i.key_pressed(egui::Key::ArrowUp)) { s.sel = s.sel.saturating_sub(1); }
             let mut jump = None;
             egui::ScrollArea::vertical().auto_shrink([false, false]).show_rows(ui, 18.0, hits.len(), |ui, range| {
-                egui::Grid::new("search-hits").num_columns(3).striped(true).min_col_width(80.0).show(ui, |ui| {
+                egui::Grid::new("search-hits").num_columns(4).striped(true).min_col_width(40.0).show(ui, |ui| {
                     for i in range {
                         let h = &hits[i];
                         let sel = i == s.sel;
                         let place = if !h.place.is_empty() && !h.place.starts_with('.') { h.place.clone() } else { md.containing(h.at).map(|f| f.name.clone()).unwrap_or_else(|| h.place.clone()) };
-                        let cells = [ui.selectable_label(sel, RichText::new(md.va(h.at)).monospace()),
+                        let addr = ui.selectable_label(sel, RichText::new(md.va(h.at)).monospace().color(ui.visuals().hyperlink_color)).on_hover_cursor(egui::CursorIcon::PointingHand);
+                        if addr.clicked() { jump = Some(h.at); }
+                        let cells = [addr,
                                      ui.selectable_label(sel, RichText::new(place).monospace()),
                                      ui.selectable_label(sel, RichText::new(&h.text).monospace())];
                         for c in cells {
                             if c.clicked() { s.sel = i; }
                             if c.double_clicked() { jump = Some(h.at); }
+                        }
+                        if s.ran == Mode::Strings && ui.link("Uses").on_hover_text("List every place that uses this text").clicked() {
+                            s.sel = i;
+                            acts.push(Action::ShowXrefs(crate::model::xrefs::XrefQuery::Addr(h.at, h.text.chars().take(60).collect())));
                         }
                         ui.end_row();
                     }

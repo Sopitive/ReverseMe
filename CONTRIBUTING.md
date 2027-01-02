@@ -42,4 +42,4 @@ Help lives in `src/help/HelpVerbs*.cpp`. After a change, regenerate the referenc
 - One topic per pull request. Small ones are reviewed sooner.
 - Say what was wrong and how you checked the fix. Add a test where one is practical.
 - Do not add binaries, dumps or decompiled code that you have no right to publish.
-- Contributions are under the MIT licence.
+- Contributions are under the Apache License 2.0.

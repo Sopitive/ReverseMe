@@ -112,7 +112,7 @@ pub struct DbgState {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
-pub enum Tab { Scanner, #[default] Cpu, Breakpoints, Patches, Notes, Memory, Modules, Symbols, Threads, Stack, Refs, Profile, Log, Trace }
+pub enum Tab { Scanner, #[default] Cpu, Breakpoints, Patches, Notes, Memory, Modules, Symbols, Threads, Stack, Refs, Profile, Log, Trace, Pointers, Structure }
 
 /// x64dbg's Assemble dialog (Space): the text, a live preview of the bytes, fill-with-nops.
 #[derive(Clone, Default)]

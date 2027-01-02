@@ -1,4 +1,4 @@
-/* truthbench driver: exercises every library so the program is a real one (MIT, Sopitive / ReverseMe). */
+/* truthbench driver: exercises every library so the program is a real one (Apache-2.0, Sopitive / ReverseMe). */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

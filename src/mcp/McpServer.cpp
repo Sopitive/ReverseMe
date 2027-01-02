@@ -43,8 +43,10 @@ int LevelRank(const std::string& l) {
 }
 
 const char* kInstructions =
-    "ReverseMe: static reverse engineering of Windows x64 PE binaries (decompiler, xrefs, call "
-    "graph, strings, struct-field access, SQL over the whole analysis). Workflow: list_modules to "
+    "ReverseMe: static reverse engineering of compiled programs (decompiler, xrefs, call graph, strings, "
+    "struct-field access, SQL over the whole analysis). Decompiles Windows PE (x64, ARM64, ARMNT), ARM and AArch64 "
+    "ELF, ARM64 Mach-O and Xbox 360 XEX. x86-64 ELF is only read and disassembled (run: elf). Also .NET, JVM, "
+    "WebAssembly, Lua, Hermes, Go and Unity IL2CPP. Workflow: list_modules to "
     "see the binaries; functions to find one by name; decompile to read it; callers/callees/"
     "xrefs/calltree to move around; strings + xrefs to find code by the text it uses; explain for "
     "a quick summary of a function or global; fieldio for who reads/writes a struct field; sql for "

@@ -125,16 +125,19 @@ struct Dump {
     }
     // memory
     bool read(uint64_t va, void* dst, size_t n) const {
-        // regions are sorted; find the last region starting <= va
-        size_t lo = 0, hi = regions.size();
-        while (lo < hi) { size_t m = (lo + hi) / 2; if (regions[m].va <= va) lo = m + 1; else hi = m; }
-        if (!lo) return false; const Region& r = regions[lo - 1];
-        if (va + n > r.va + r.size || r.foff + (va - r.va) + n > f.n) {
-            // straddles two adjacent regions: assemble byte-wise
-            if (va < r.va + r.size && n > 1) { size_t first = (size_t)(r.va + r.size - va);
-                if (!read(va, dst, first)) return false; return read(va + first, (uint8_t*)dst + first, n - first); }
-            return false; }
-        memcpy(dst, f.p + r.foff + (va - r.va), n); return true;
+        for (uint8_t* to = (uint8_t*)dst;;) {          // (a read may run over into the next region)
+            // regions are sorted; find the last region starting <= va
+            size_t lo = 0, hi = regions.size();
+            while (lo < hi) { size_t m = (lo + hi) / 2; if (regions[m].va <= va) lo = m + 1; else hi = m; }
+            if (!lo) return false;
+            const Region& r = regions[lo - 1]; const uint64_t in = va - r.va;
+            if (in >= r.size) return false;
+            const uint64_t take = (std::min<uint64_t>)(n, r.size - in);
+            if (r.foff > f.n || in > f.n - r.foff || take > f.n - r.foff - in) return false;      // (every sum of these may wrap in a damaged dump)
+            memcpy(to, f.p + r.foff + in, (size_t)take);
+            if (!(n -= (size_t)take)) return true;
+            to += take; va += take;
+        }
     }
     bool q(uint64_t va, uint64_t& v) const { return read(va, &v, 8); }
     const Module* modAt(uint64_t va) const { for (auto& m : mods) if (va >= m.base && va < m.base + m.size) return &m; return nullptr; }
@@ -221,7 +224,8 @@ struct Dump {
         if (p.size() > 3 && p[1] == ':' && (p[2] == '\\' || p[2] == '/') && isalpha((unsigned char)p[0])) {
             std::string rest = p.substr(3); for (auto& ch : rest) if (ch == '\\') ch = '/';
             for (auto& root : driveRoots[toupper((unsigned char)p[0]) - 'A']) c.push_back((root == "/" ? "" : root) + "/" + rest);
-        } else if (!p.empty() && p[0] == '/') c.push_back(p);
+        } else if (!p.empty() && p[0] == '/' && !safepath::IsRemote(p)) c.push_back(p);
+        if (!safepath::IsPlainName(m.name)) return c;
         for (auto& d : extraDirs) c.push_back(d + "/" + m.name);
         std::string dumpDir = std::filesystem::path(path).parent_path().string();
         c.push_back(dumpDir + "/" + m.name); c.push_back(dumpDir + "/../" + m.name);
@@ -302,14 +306,15 @@ struct Analyzer {
         if (m.pdataTried) return; m.pdataTried = true;
         uint8_t hdr[0x400]; bool fromMem = d.read(m.base, hdr, sizeof hdr);
         if (!fromMem && !ReadImage(m, 0, hdr, sizeof hdr)) { m.pdataFrom = "no PE header (not in dump; " + (m.diskNote.empty() ? std::string("file not found") : m.diskNote) + ")"; return; }
-        uint32_t e; memcpy(&e, hdr + 0x3C, 4); if (e + 24 + 112 + 32 > sizeof hdr || memcmp(hdr + e, "PE\0\0", 4)) { m.pdataFrom = "bad PE header"; return; }
+        uint32_t e; memcpy(&e, hdr + 0x3C, 4); if ((uint64_t)e + 24 + 112 + 32 > sizeof hdr || memcmp(hdr + e, "PE\0\0", 4)) { m.pdataFrom = "bad PE header"; return; }
         uint16_t magic; memcpy(&magic, hdr + e + 24, 2); if (magic != 0x20B) { m.pdataFrom = "not PE32+"; return; }
         uint32_t prva, psz; memcpy(&prva, hdr + e + 24 + 112 + 3 * 8, 4); memcpy(&psz, hdr + e + 24 + 112 + 3 * 8 + 4, 4);
         if (!prva || !psz) { m.pdataFrom = "no exception directory"; return; }
+        if (psz > (1u << 28)) { m.pdataFrom = "exception directory of more than 256 MB (damaged header)"; return; }
         std::vector<uint8_t> buf(psz);
         bool memOk = d.read(m.base + prva, buf.data(), psz);
         if (!memOk && !ReadImage(m, prva, buf.data(), psz)) { m.pdataFrom = ".pdata not in dump and " + (m.diskNote.empty() ? std::string("file unavailable") : m.diskNote); return; }
-        for (uint32_t i = 0; i + 12 <= psz; i += 12) { std::array<uint32_t, 3> rf; memcpy(rf.data(), &buf[i], 12); if (rf[1] > rf[0]) m.pdata.push_back(rf); }
+        for (size_t i = 0; i + 12 <= psz; i += 12) { std::array<uint32_t, 3> rf; memcpy(rf.data(), &buf[i], 12); if (rf[1] > rf[0]) m.pdata.push_back(rf); }
         std::sort(m.pdata.begin(), m.pdata.end());
         m.pdataFrom = memOk ? "dump memory" : ("disk: " + m.diskPath);
     }
@@ -335,7 +340,7 @@ struct Analyzer {
         for (int chain = 0; chain < 32; ++chain) {
             uint8_t ui[4]; if (!ReadImage(*m, unw, ui, 4)) { how = "UNWIND_INFO of " + m->name + " is not in the dump and the module file is unusable (" + (m->diskNote.empty() ? std::string("not found") : m->diskNote) + ")"; return false; }
             uint8_t flags = ui[0] >> 3, prolog = ui[1], count = ui[2], fReg = ui[3] & 0xF, fOff = ui[3] >> 4;
-            std::vector<uint16_t> codes(count); if (count && !ReadImage(*m, unw + 4, codes.data(), count * 2)) { how = "unwind codes unreadable"; return false; }
+            std::vector<uint16_t> codes(count + 2); /* +2: a damaged last code may claim more slots */ if (count && !ReadImage(*m, unw + 4, codes.data(), count * 2)) { how = "unwind codes unreadable"; return false; }
             uint32_t off = (chain == 0) ? rva - fnBegin : 0xFFFFFFFF;   // chained parents: fully executed
             for (uint32_t i = 0; i < count;) {
                 uint8_t codeOff = codes[i] & 0xFF, op = (codes[i] >> 8) & 0xF, info = codes[i] >> 12;
@@ -393,7 +398,7 @@ struct Analyzer {
     std::string WinToLinux(const std::string& p) {
         if (p.size() > 3 && p[1] == ':' && isalpha((unsigned char)p[0])) { Module tmp; tmp.path = p;
             for (auto& c : d.Candidates(tmp, {})) { std::string r = ResolveCI(c); if (!r.empty()) return r; } return ""; }
-        return p;
+        return safepath::Recorded(p);
     }
     rmpdb::Symbolizer* LoadSyms(Module& m) {
         if (m.symTried) return m.sym.get(); m.symTried = true;

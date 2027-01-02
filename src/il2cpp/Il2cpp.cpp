@@ -144,6 +144,13 @@ struct Loader {
         if (!each(Generics, "generic declarations", [&](Cursor& c) { Generic g; g.owner = c.i32(); if (V >= 106) { g.count = c.u16(); g.method = c.get(1); } else { g.count = c.i32(); g.method = c.i32() != 0; } g.start = c.idx(iGenericParam); p.generics.push_back(g); })) return false;
         if (!each(GenericParams, "generic parameters", [&](Cursor& c) { c.idx(iGeneric); p.genericParams.push_back(name(c.i32())); c.u32(); c.u32(); })) return false;
         if (!each(FieldRefs, "field references", [&](Cursor& c) { int32_t t = c.idx(iType); p.fieldRefs.push_back({ t, c.idx(iField) }); })) return false;
+        // every range a class, method or declaration names is used as it is from here on
+        auto range = [](int32_t at, int64_t n, size_t have) { return !n || (at >= 0 && n > 0 && (uint64_t)at + (uint64_t)n <= have); };
+        bool good = true;
+        for (auto& k : p.classes) good = good && range(k.fields, k.nfields, p.fields.size()) && range(k.methods, k.nmethods, p.methods.size());
+        for (auto& x : p.methods) good = good && x.cls >= 0 && (size_t)x.cls < p.classes.size();
+        for (auto& g : p.generics) good = good && range(g.start, g.count, p.genericParams.size());
+        if (!good) return fail("a class or method in the metadata points outside its lists: changed by the game, or damaged");
         std::vector<std::pair<uint32_t, uint32_t>> tx;
         if (!each(TextRecs, "texts", [&](Cursor& c) { uint32_t n = V < 35 ? c.u32() : 0; tx.push_back({ c.u32(), n }); })) return false;
         for (size_t i = 0; i < tx.size(); ++i) {
@@ -209,7 +216,7 @@ struct Loader {
         const uint64_t r = p.metadataRegistration, ni = W(r + 2 * P()), il = W(r + 3 * P()); auto inst = [&](int64_t i) { return i >= 0 && (uint64_t)i < ni ? W(il + i * P()) : 0; };
         struct Fn { int32_t spec, fn; }; std::vector<Fn> fns; auto spec = [&](int64_t meth, int64_t c, int64_t a) { Instance x; x.method = meth >= 0 && (uint64_t)meth < p.methods.size() ? (int32_t)meth : -1; x.cls = inst(c); x.args = inst(a); p.specs.push_back(x); };
         if (V < 108) {
-            const uint64_t ns = W(r + 8 * P()), sl = W(r + 9 * P()), nf = W(r + 4 * P()), fl = W(r + 5 * P()); if (!p.img.at(sl, ns * 12) || !p.img.at(fl, nf * 12)) return;
+            const uint64_t ns = W(r + 8 * P()), sl = W(r + 9 * P()), nf = W(r + 4 * P()), fl = W(r + 5 * P()); if (ns > p.img.b.size() || nf > p.img.b.size() || !p.img.at(sl, ns * 12) || !p.img.at(fl, nf * 12)) return;
             for (uint64_t i = 0; i < ns; ++i) spec((int32_t)p.img.u32(sl + i * 12), (int32_t)p.img.u32(sl + i * 12 + 4), (int32_t)p.img.u32(sl + i * 12 + 8));
             for (int st : { 16, 12 }) {                                   // 2019.4.21 and later have a fourth number
                 fns.clear(); bool ok = p.img.at(fl, nf * st) != nullptr;
@@ -219,9 +226,9 @@ struct Loader {
             auto width = [](const Range& x) { return x.count ? (int)(x.size / x.count) : 0; }; const Range &c1 = part[ClassSpecs], &c2 = part[MethodSpecs], &c3 = part[BothSpecs]; const int wm = w[iMethod];
             int wi = c1.count ? width(c1) - wm : c2.count ? width(c2) - wm : (width(c3) - wm) / 2; if (wi != 1 && wi != 2 && wi != 4) return;
             auto g = [](Cursor& c, int n) -> int64_t { uint64_t v = c.get(n); return n < 4 && v == (1ull << (8 * n)) - 1 ? -1 : (int32_t)v; };
-            { Cursor c{ m, c1.off, w }; for (uint64_t i = 0; i < c1.count; ++i) { auto a = c.idx(iMethod); spec(a, g(c, wi), -1); } }
-            { Cursor c{ m, c2.off, w }; for (uint64_t i = 0; i < c2.count; ++i) { auto a = c.idx(iMethod); spec(a, -1, g(c, wi)); } }
-            { Cursor c{ m, c3.off, w }; for (uint64_t i = 0; i < c3.count; ++i) { auto a = c.idx(iMethod); auto b = g(c, wi); spec(a, b, g(c, wi)); } }
+            { Cursor c{ m, c1.off, w }; for (uint64_t i = 0; i < c1.count && c.ok; ++i) { auto a = c.idx(iMethod); spec(a, g(c, wi), -1); } }
+            { Cursor c{ m, c2.off, w }; for (uint64_t i = 0; i < c2.count && c.ok; ++i) { auto a = c.idx(iMethod); spec(a, -1, g(c, wi)); } }
+            { Cursor c{ m, c3.off, w }; for (uint64_t i = 0; i < c3.count && c.ok; ++i) { auto a = c.idx(iMethod); auto b = g(c, wi); spec(a, b, g(c, wi)); } }
             const int ws = p.specs.size() <= 0xff ? 1 : p.specs.size() <= 0xffff ? 2 : 4;
             // spec, function, invoker [, adjustor]: the function's width is the one that keeps every number in range
             const Range &f1 = part[GenericFns], &f2 = part[GenericFnsAdj];

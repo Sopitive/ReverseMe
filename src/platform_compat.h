@@ -300,7 +300,8 @@ static inline errno_t gmtime_s(struct tm* out, const time_t* t) {
  *    stdout/stderr capture — all clean POSIX equivalents, no wchar involved).
  * ===========================================================================*/
 #ifndef _fileno
-#define _fileno fileno
+/* stdout / stderr may be TermSafe.h streams, which have no descriptor of their own */
+#define _fileno(f) ((f) == stdout ? 1 : (f) == stderr ? 2 : fileno(f))
 #endif
 #ifndef _dup
 #define _dup    dup

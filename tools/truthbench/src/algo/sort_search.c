@@ -1,4 +1,4 @@
-/* truthbench: sorting and searching (MIT, Sopitive / ReverseMe). */
+/* truthbench: sorting and searching (Apache-2.0, Sopitive / ReverseMe). */
 #include <stdlib.h>
 #include <string.h>
 #include "tb.h"

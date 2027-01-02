@@ -36,7 +36,7 @@ namespace dc {
 
 namespace {
 constexpr char kMagic[8] = { 'D', 'C', 'S', 'U', 'M', 0, 0, 1 };
-constexpr uint32_t kFormat = 98;   /* 98: code a patch added */   /* 97: a second result word in rdx (Rust) */   /* 96: try blocks of older clang */   /* 95: xmm0 left alone on a path is no float result */   /* 93: a fourth parameter handed on twice is no `...` */   /* 92: float results callers take right after the call */   /* 91: a float parameter nothing uses as a double; jump tables with gaps */   /* 86: float arguments merged from two paths; their width */   /* 85: callers that read rax right after the call decide against a leftover xmm0 */   /* 84: a float only an indirect call can read is its argument */   /* 82: results handed on to the next call untouched */   /* 81: pointer parameters only read through */   /* 80: distinguish unordered equality in floating-point flags */   /* 79: callback returns forwarded directly to scalar parameters */   /* 78: infer scalar XMM parameters after final simplification */   /* 77: preserved upper XMM lanes in scalar conversions and moves */   /* 76: partial return writes over saved entry RSP */   /* 75: conditional tail calls between padded leaves */   /* 74: wrappers forwarding unread slots */   /* 73: narrow return selected by CMOV */   /* 72: narrow return over a phi with undefined upper bits */   /* 71: a pointer read at several widths is void * (PtrParams) */   /* 70: signed 2^k division folds to SDiv (printer only, bumped for safety) */   /* 69: 68 recursed forever on loop phis (MergeWidth) */   /* 68: a plain x & ~0xFFFF over a computed value is no merged-width argument */   /* 67: SDK prototypes for the DirectX / BCrypt / >4-argument imports */   /* 61: results computed only to be returned stay */   /* 57: unread params sized by callers */   /* 48: stack args stored above a branch */   /* 43: RetWidth through phis */   /* 42: x & ~0xFF and byte call results are merged-width returns */   /* 41: narrowed loads keep their width (k) */   /* 39: only memory-byte widenings are narrow evidence */   /* 38: call results the original moved late keep their variable */   /* 37: byte params widened by callers and entry */   // 35: a return path with undefined rax returns nothing (void); 34: data-named leaf functions (vtable thunks) count as callers; 33: STL [[noreturn]] helpers (?_X...@std@@, ?_Throw_...) are noreturn imports; 32: a merge whose high bytes no value reads is its low part; 31: a returned variable demands only the return width; 30: a low-byte merge's pass-through is no parameter read; 29: a scalar loaded into xmm0 only to be stored is a copy temporary; 28: `or eax, -1` / `and eax, 0` after a call do not read its result; 27: an int slot only forwarded into a resolved callee's unread gap yields to the xmm float; 26: ... integer registers only; 25: param widths through phis; 24: xmm param phi web finds stale defs; 23: import thunks must forward each argument in its own slot; 22: unread rax leaves the int/float vote first; 21: al/ax writes end a callee result in the return-use flow; 20: per-param access extent (u16); 19: ... 2-byte only; 18: params the entry widens (movzx r8w) are narrow; 17: stack parameters narrow by the callers' stores (cNarrow, slots 4..15); 16: logic ops not via a load operand; 15: a whole 16-byte load / logic over a vector is a __m128 return (sinf4); 14: an import result through a bare epilogue is no deliberate return; 13: ... only where the entry copies the arg narrow; 12: pointer-only functions keep narrow params (cNarrow); 11: zero-based merges are full width; 10: small-constant paths fit a merged (al) return; 9: param flags bit 4 = cNarrow; 8: TLS-block-pointer returns are leftovers (void); 7: caller-made register arguments (CallersSetArgFresh); 6: HVA rows (pad byte = retHva, param isFloat byte = 1 + hva rows); bump when Summary's meaning or the record layout changes
+constexpr uint32_t kFormat = 99;   /* 99: wrappers of memcpy & co. */   /* 98: code a patch added */   /* 97: a second result word in rdx (Rust) */   /* 96: try blocks of older clang */   /* 95: xmm0 left alone on a path is no float result */   /* 93: a fourth parameter handed on twice is no `...` */   /* 92: float results callers take right after the call */   /* 91: a float parameter nothing uses as a double; jump tables with gaps */   /* 86: float arguments merged from two paths; their width */   /* 85: callers that read rax right after the call decide against a leftover xmm0 */   /* 84: a float only an indirect call can read is its argument */   /* 82: results handed on to the next call untouched */   /* 81: pointer parameters only read through */   /* 80: distinguish unordered equality in floating-point flags */   /* 79: callback returns forwarded directly to scalar parameters */   /* 78: infer scalar XMM parameters after final simplification */   /* 77: preserved upper XMM lanes in scalar conversions and moves */   /* 76: partial return writes over saved entry RSP */   /* 75: conditional tail calls between padded leaves */   /* 74: wrappers forwarding unread slots */   /* 73: narrow return selected by CMOV */   /* 72: narrow return over a phi with undefined upper bits */   /* 71: a pointer read at several widths is void * (PtrParams) */   /* 70: signed 2^k division folds to SDiv (printer only, bumped for safety) */   /* 69: 68 recursed forever on loop phis (MergeWidth) */   /* 68: a plain x & ~0xFFFF over a computed value is no merged-width argument */   /* 67: SDK prototypes for the DirectX / BCrypt / >4-argument imports */   /* 61: results computed only to be returned stay */   /* 57: unread params sized by callers */   /* 48: stack args stored above a branch */   /* 43: RetWidth through phis */   /* 42: x & ~0xFF and byte call results are merged-width returns */   /* 41: narrowed loads keep their width (k) */   /* 39: only memory-byte widenings are narrow evidence */   /* 38: call results the original moved late keep their variable */   /* 37: byte params widened by callers and entry */   // 35: a return path with undefined rax returns nothing (void); 34: data-named leaf functions (vtable thunks) count as callers; 33: STL [[noreturn]] helpers (?_X...@std@@, ?_Throw_...) are noreturn imports; 32: a merge whose high bytes no value reads is its low part; 31: a returned variable demands only the return width; 30: a low-byte merge's pass-through is no parameter read; 29: a scalar loaded into xmm0 only to be stored is a copy temporary; 28: `or eax, -1` / `and eax, 0` after a call do not read its result; 27: an int slot only forwarded into a resolved callee's unread gap yields to the xmm float; 26: ... integer registers only; 25: param widths through phis; 24: xmm param phi web finds stale defs; 23: import thunks must forward each argument in its own slot; 22: unread rax leaves the int/float vote first; 21: al/ax writes end a callee result in the return-use flow; 20: per-param access extent (u16); 19: ... 2-byte only; 18: params the entry widens (movzx r8w) are narrow; 17: stack parameters narrow by the callers' stores (cNarrow, slots 4..15); 16: logic ops not via a load operand; 15: a whole 16-byte load / logic over a vector is a __m128 return (sinf4); 14: an import result through a bare epilogue is no deliberate return; 13: ... only where the entry copies the arg narrow; 12: pointer-only functions keep narrow params (cNarrow); 11: zero-based merges are full width; 10: small-constant paths fit a merged (al) return; 9: param flags bit 4 = cNarrow; 8: TLS-block-pointer returns are leftovers (void); 7: caller-made register arguments (CallersSetArgFresh); 6: HVA rows (pad byte = retHva, param isFloat byte = 1 + hva rows); bump when Summary's meaning or the record layout changes
 
 struct Hdr {
     char magic[8];
@@ -85,6 +85,9 @@ void Put(std::vector<uint8_t>& b, uint32_t rva, const Summary& s) {
     for (size_t i = 0; i < s.params.size() && i < 255; ++i) { u8((uint8_t)(s.params[i].isFloat ? (1 + s.params[i].hva) | (s.params[i].hva ? s.params[i].hvaReg << 4 : 0) : 0)); u8(s.params[i].size); u8((uint8_t)s.params[i].ty); u8((s.params[i].unread ? 1 : 0) | (s.params[i].ptr << 1) | (s.params[i].cNarrow ? 0x10 : 0) | (s.params[i].readOnly ? 0x20 : 0)); u8((uint8_t)(s.params[i].extent & 0xFF)); u8((uint8_t)(s.params[i].extent >> 8)); }
     u8((uint8_t)std::min<size_t>(s.thunkName.size(), 255));
     for (size_t i = 0; i < s.thunkName.size() && i < 255; ++i) u8((uint8_t)s.thunkName[i]);   // import-thunk target (memset/...)
+    static const char* const kWrap[] = { "", "memcpy", "memmove", "memset", "memcmp" };
+    uint8_t w = 0; for (uint8_t i = 1; i < 5; ++i) if (s.wrapName == kWrap[i]) w = i;
+    u8((uint8_t)(w | s.wrapExt << 4));
 }
 
 bool Parse(const std::vector<uint8_t>& f, const Hdr& want, std::unordered_map<uint32_t, Summary>& out) {
@@ -110,6 +113,11 @@ bool Parse(const std::vector<uint8_t>& f, const Hdr& want, std::unordered_map<ui
         uint8_t tn = f[p++];
         if (p + tn > f.size()) return false;
         s.thunkName.assign((const char*)&f[p], tn); p += tn;
+        if (p >= f.size()) return false;
+        static const char* const kWrap[] = { "", "memcpy", "memmove", "memset", "memcmp" };
+        const uint8_t wr = f[p++];
+        if ((wr & 15) > 4 || (wr >> 4) > 2) return false;
+        s.wrapName = kWrap[wr & 15]; s.wrapExt = wr >> 4;
         out.emplace(rva, std::move(s));
     }
     return true;
@@ -202,6 +210,20 @@ size_t Decompiler::reloadSummaryCache() {
     if (ReadAll(cacheFile_, f) && Parse(f, h, got))
         for (auto& [rva, s] : got) if (!sums_.count(rva)) { sums_.emplace(rva, s); cached_.insert(rva); ++added; }
     return added;
+}
+
+void Decompiler::reloadIfWritten() {
+    struct stat st{};
+    if (cacheFile_.empty() || stat(cacheFile_.c_str(), &st) != 0) return;
+#ifdef _WIN32
+    const int64_t ns = 0;
+#else
+    const int64_t ns = st.st_mtim.tv_nsec;
+#endif
+    const int64_t seen = ((int64_t)st.st_mtime * 1000000007 + ns) ^ ((int64_t)st.st_size << 20);
+    if (seen == cacheSeen_) return;
+    cacheSeen_ = seen;
+    reloadSummaryCache();
 }
 
 bool Decompiler::callersIgnoreResult(uint32_t rva) {

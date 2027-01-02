@@ -110,7 +110,8 @@ static bool DrainPipe(HANDLE h, std::string& dst, size_t cap, bool* trunc) {
 }
 
 ProcResult RunProcess(const std::vector<std::string>& argv, int timeoutMs,
-                      const std::atomic<bool>* cancel, size_t maxOut) {
+                      const std::atomic<bool>* cancel, size_t maxOut, const Confine* confine) {
+    (void)confine;
     ProcResult r;
     if (argv.empty()) { r.startFailed = true; return r; }
     SECURITY_ATTRIBUTES sa{ sizeof sa, nullptr, TRUE };
@@ -185,7 +186,7 @@ static bool DrainFd(int fd, std::string& dst, size_t cap, bool* trunc) {
 }
 
 ProcResult RunProcess(const std::vector<std::string>& argv, int timeoutMs,
-                      const std::atomic<bool>* cancel, size_t maxOut) {
+                      const std::atomic<bool>* cancel, size_t maxOut, const Confine* confine) {
     ProcResult r;
     if (argv.empty()) { r.startFailed = true; return r; }
     int po[2], pe[2];
@@ -194,6 +195,9 @@ ProcResult RunProcess(const std::vector<std::string>& argv, int timeoutMs,
     std::vector<char*> av;
     for (auto& a : argv) av.push_back(const_cast<char*>(a.c_str()));
     av.push_back(nullptr);
+    std::vector<char*> ev;
+    if (confine) for (auto& e : confine->env) ev.push_back(const_cast<char*>(e.c_str()));
+    ev.push_back(nullptr);
     std::fflush(stdout); std::fflush(stderr);
     pid_t pid = ::fork();
     if (pid < 0) {
@@ -207,7 +211,8 @@ ProcResult RunProcess(const std::vector<std::string>& argv, int timeoutMs,
         if (dn >= 0) { ::dup2(dn, 0); if (dn > 2) ::close(dn); }
         ::dup2(po[1], 1); ::dup2(pe[1], 2);
         for (int fd : { po[0], po[1], pe[0], pe[1] }) if (fd > 2) ::close(fd);
-        ::execv(av[0], av.data());
+        if (!confine) ::execv(av[0], av.data());
+        else if (EnterConfine(*confine)) ::execve(av[0], av.data(), ev.data());
         ::_exit(127);
     }
     ::setpgid(pid, pid);                       // both sides, so a kill right away still hits the group

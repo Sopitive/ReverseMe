@@ -6,6 +6,8 @@
 // cannot bind) and MUST carry real x64 unwind data on every function, even a leaf: EmitAsm/Build key a
 // function's prologue and its `.rmc_*` chunk boundaries off the `.seh_proc`/`.seh_*` directives this
 // emits, and the original (MSVC-built) module always has one too.
+#include "TempPath.h"
+#include <atomic>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -55,7 +57,7 @@ inline int RunTool(const std::vector<std::string>& args, std::string& errOut) {
 inline int RunCaptureOut(const std::vector<std::string>& args, std::string& out) {
     out.clear();
 #ifdef _WIN32
-    const char* t = getenv("TEMP"); std::string tmp = std::string((t && *t) ? t : ".") + "/rm_hybrid_cap.tmp";
+    static std::atomic<int> seq{0}; const std::string tmp = tmppath::File("hybrid_cap" + std::to_string(seq++) + ".tmp");
     int rc = rmwin::RunFiles(args, "NUL", tmp);
     std::ifstream f(tmp, std::ios::binary); if (f) out.assign((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     return rc;

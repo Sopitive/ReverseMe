@@ -22,7 +22,7 @@ What is in this folder
   reverseme.1          the same as a man page (man ./reverseme.1)
   claude-skill/reverseme/SKILL.md
                        a Claude Code skill that teaches the agent this tool (below)
-  LICENSE              MIT licence
+  LICENSE              Apache License 2.0
   THIRD_PARTY_LICENSES.txt
 
 Keep sigs/ next to the executable; it is found from there.

@@ -27,4 +27,8 @@ using SessionLoadFn = std::function<std::string(const std::string& module, const
 using SessionSaveFn = std::function<bool(const std::string& module, const std::string& path, const std::string& json)>;
 void SetSessions(SessionLoadFn load, SessionSaveFn save);
 
+// Where the user types of a module file are (types/User.h: the directory and the build's sha256), for live/DataCmds.h.
+using TypeStoreFn = std::function<bool(const std::string& path, std::string& dir, std::string& sha, std::string& err)>;
+void SetTypeStore(TypeStoreFn f);
+
 } // namespace liveserver

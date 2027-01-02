@@ -1,5 +1,7 @@
 // Cli.cpp — the command line: argument parsing and the verbs.
 
+#include "TempPath.h"
+#include "SafePath.h"
 #include "platform_compat.h"   // Windows->Linux type/API shim (include first)
 #include "rm_config.h"          // RM_LIVE / RM_NO_UNREAL feature flags
 #if RM_LIVE
@@ -107,6 +109,7 @@ static std::string NormaliseHex(const std::string& s) {
 static std::string ResolveModuleName(const std::string& raw) {
     std::string s = TrimCopy(raw);
     if (s.find('+') != std::string::npos) return s;   // module+offset token: caller must split on '+' first
+    if (std::string elf; xexcache::ElfName(s, elf)) return elf;   // a Linux program or library keeps its own name
     size_t dot = s.rfind('.');
     if (dot != std::string::npos) {
         std::string ext = s.substr(dot + 1);
@@ -241,6 +244,20 @@ static std::string GlossaryLookup(const std::string& term) {
 // A profile entry is matched by FILE NAME and only ever ADDS a search location.
 // It cannot redirect a module to a different file than the one named on the
 // command line, so it can never silently analyse the wrong binary.
+// Windows logs on to the computer a \\host\share path names. Settings found in the current folder may have come with the files someone
+// sent, so a network path in them is not followed; one in the store beside the program is.
+static bool ForeignNetworkPath(const std::string& p) {
+#ifdef _WIN32
+    if (!safepath::IsRemote(p)) return false;
+    const char* root = getenv("REVERSEME_ROOT"); if (root && *root) return false;
+    std::error_code ec; const auto cwd = std::filesystem::current_path(ec); if (ec) return true;
+    const auto store = std::filesystem::weakly_canonical(std::filesystem::path(rmstore::AnchorDir()), ec), exe = std::filesystem::weakly_canonical(std::filesystem::path(rmstore::ExeDir()), ec);
+    return std::filesystem::weakly_canonical(cwd, ec) == store && std::mismatch(store.begin(), store.end(), exe.begin(), exe.end()).first != store.end();
+#else
+    (void)p; return false;
+#endif
+}
+
 static std::vector<std::string> ProfileDllPaths() {
     static bool loaded = false;
     static std::vector<std::string> paths;
@@ -273,7 +290,7 @@ static std::vector<std::string> ProfileDllPaths() {
         if (eq == std::string::npos) continue;
         std::string key = LowerCopy(TrimCopy(t.substr(0, eq))), val = TrimCopy(t.substr(eq + 1));
         if (!val.empty() && val.front() == '"' && val.back() == '"') val = val.substr(1, val.size() - 2);
-        if (key == "dll" || key == "exe" || key == "binary") paths.push_back(WidenUtf8(val));
+        if ((key == "dll" || key == "exe" || key == "binary") && !ForeignNetworkPath(val)) paths.push_back(WidenUtf8(val));
     }
     return paths;
 }
@@ -300,7 +317,7 @@ static std::vector<std::pair<std::string, std::string>> LoadDllCache() {
         size_t tab = l.find('\t');
         if (tab == std::string::npos) continue;
         std::string bn = l.substr(0, tab), full = l.substr(tab + 1);
-        if (!bn.empty() && !full.empty()) out.push_back({ bn, full });
+        if (!bn.empty() && !full.empty() && !ForeignNetworkPath(full)) out.push_back({ bn, full });
     }
     return out;
 }
@@ -344,6 +361,16 @@ static bool FindModulePathPe(const std::string& moduleName, std::string& outPath
 static std::string g_wholeDll;
 static bool FindModulePath(const std::string& moduleName, std::string& outPath, uint64_t& outBase) {
     if (!g_wholeDll.empty()) { if (!ReadPeImageBase(g_wholeDll, outBase)) return false; outPath = g_wholeDll; NoteResolvedDll(outPath); return true; }
+    if (std::string elf; xexcache::ElfName(moduleName, elf)) {
+        std::string pe, src, why; uint64_t b = 0;
+        if (!xexcache::ResolveElf(elf, pe, src, why) && why.empty()) {      // a name learned from an earlier command or the profile
+            std::vector<std::string> known = ProfileDllPaths(); for (auto& pr : LoadDllCache()) if (pr.first == elf) known.push_back(pr.second);
+            for (auto& p : known) { std::string n; if (p.size() >= elf.size() && p.compare(p.size() - elf.size(), elf.size(), elf) == 0 && xexcache::IsElfFile(p) && xexcache::ElfName(p, n) && n == elf) { xexcache::ResolveElf(elf, pe, src, why); break; } }
+        }
+        if (!why.empty()) std::cerr << "[ERROR] " << elf << ": " << why << "\n";
+        if (pe.empty() || !ReadPeImageBase(pe, b)) return false;
+        outPath = pe; outBase = b; NoteResolvedDll(src); return true;
+    }
     std::string lower = LowerCopy(moduleName);
     bool isXex = lower.size() > 4 && lower.compare(lower.size() - 4, 4, ".xex") == 0;
     auto viaXex = [&](const std::string& tok) { std::string pe, xp; uint64_t b = 0;
@@ -2941,16 +2968,22 @@ struct ArityImage {
 #include "Compare.h"
 // Engine hook for the IR decompiler (src/dc).
 #include "dc/Bridge.h"
+#include "dc/Sem.h"         // SemEmuSymbol: libunicorn for `strings --hidden`
+#include "strdec/Verb.h"    // `strings --hidden`: text built on the stack or decoded at run time
 #include "types/Db.h"   // synthesise a this-struct types::Db for the default `func` field naming
 #include <cctype>
 static bool (*g_dcDecompileForCompare)(const std::string& pePath, uint32_t rva, std::string& out) = &dcbridge::DecompileForCompare;
 
+namespace namesverb { inline int RunProc(const std::vector<std::string>& args, const std::vector<std::pair<std::string, std::string>>& env); }   // NamesVerb.h, below
 namespace cmpdrv {
 static std::string ToolsDir() {
     if (const char* e = getenv("REVERSEME_TOOLS_DIR"); e && *e) return e;
-    std::vector<std::string> c = { rmstore::ExeDir() + "/../tools", rmstore::AnchorDir() + "/tools" };
-    for (auto& d : c) { struct stat st{}; if (::stat((d + "/ref_ida.sh").c_str(), &st) == 0) return d; }
-    return c[1];
+    // from the program's own place only: these scripts are run, so never the store's folder, which may be a project someone sent
+    for (std::string d = rmstore::ExeDir(); !d.empty(); ) {
+        if (rmnames::FileExists(d + "/tools/ref_ida.sh")) return d + "/tools";
+        size_t s = d.find_last_of('/'); if (s == std::string::npos || s == 0) break; d = d.substr(0, s);
+    }
+    return rmstore::ExeDir() + "/tools";
 }
 static std::vector<std::string> RefDirs() {
     std::vector<std::string> v;
@@ -2975,15 +3008,15 @@ static void EnsureRefs(const std::string& tool, const std::string& pePath, const
     std::string list; for (auto r : miss) { char b[16]; snprintf(b, sizeof b, "0x%X", r); if (!list.empty()) list += ","; list += b; }
     std::string listFile = dir + "/" + sha16 + "." + tool + ".pending";
     { std::ofstream lf(listFile); for (auto r : miss) { char b[16]; snprintf(b, sizeof b, "0x%X\n", r); lf << b; } }
-    std::string cmd;
+    std::vector<std::string> cmd;      // started directly: a file name is never shell text (cmd.exe does not know the quoting of sh)
     if (tool == "ida") {
         std::string idb = pePath; struct stat st{}; if (::stat((pePath + ".i64").c_str(), &st) == 0) idb = pePath + ".i64";
-        cmd = "bash " + ShellQuote(ToolsDir() + "/ref_ida.sh") + " --idb " + ShellQuote(idb) + " --out " + ShellQuote(file) + " --rva-file " + ShellQuote(listFile) + " --skip-existing";
-    } else {
-        cmd = "bash " + ShellQuote(ToolsDir() + "/ref_ghidra.sh") + " --exe " + ShellQuote(pePath) + " --out " + ShellQuote(file) + " --rva-file " + ShellQuote(listFile) + " --skip-existing";
-    }
-    fprintf(stderr, "[compare] %zu %s reference(s) missing; running: %s\n", miss.size(), tool.c_str(), cmd.c_str());
-    int rc = system((cmd + " 1>&2").c_str());
+        cmd = { "bash", ToolsDir() + "/ref_ida.sh", "--idb", idb };
+    } else cmd = { "bash", ToolsDir() + "/ref_ghidra.sh", "--exe", pePath };
+    for (const std::string& a : { std::string("--out"), file, std::string("--rva-file"), listFile, std::string("--skip-existing") }) cmd.push_back(a);
+    std::string shown; for (auto& a : cmd) shown += (shown.empty() ? "" : " ") + ShellQuote(a);
+    fprintf(stderr, "[compare] %zu %s reference(s) missing; running: %s\n", miss.size(), tool.c_str(), shown.c_str());
+    const int rc = namesverb::RunProc(cmd, {});
     if (rc != 0) fprintf(stderr, "[compare] %s exporter exited %d\n", tool.c_str(), rc);
     std::remove(listFile.c_str());
     cmpx::LoadRefFile(file, out);
@@ -3247,7 +3280,7 @@ static int RunCompare(int argc, char** argv) {
 #ifndef _WIN32
     if (jobs > 1 && targets.size() > 1 && std::find(engines.begin(), engines.end(), "legacy") != engines.end()) {
         std::vector<std::string> files; std::vector<pid_t> kids;
-        char tmpl[] = "/tmp/rmcmpXXXXXX"; std::string tdir = mkdtemp(tmpl) ? tmpl : "/tmp";
+        const std::string tdir = std::filesystem::path(tmppath::File("x")).parent_path().string();
         for (int j = 0; j < jobs; ++j) {
             std::string f = tdir + "/w" + std::to_string(j); files.push_back(f);
             pid_t p = fork();
@@ -3546,7 +3579,7 @@ static bool ImageIsPowerPc(const std::string& pe) {   // PE machine 0x1F2 (IMAGE
     std::ifstream f(std::filesystem::path(pe), std::ios::binary); uint8_t h[0x200] = {};
     if (!f.read((char*)h, sizeof h) && f.gcount() < 0x40) return false;
     uint32_t e; memcpy(&e, h + 0x3C, 4);
-    return e + 6 <= sizeof h && h[0] == 'M' && h[1] == 'Z' && memcmp(h + e, "PE\0\0", 4) == 0 && (h[e + 4] | h[e + 5] << 8) == 0x1F2;
+    return (size_t)e + 6 <= sizeof h && h[0] == 'M' && h[1] == 'Z' && memcmp(h + e, "PE\0\0", 4) == 0 && (h[e + 4] | h[e + 5] << 8) == 0x1F2;
 }
 // Field-name synthesis for the default `func` path (no --types). Builds a throwaway types::Db that
 // types param0 as a struct whose fields are the [this+off] accesses this function makes, so the C
@@ -3640,7 +3673,7 @@ static bool DcDecompileFullText(const std::string& moduleName, const std::string
 static int RunFuncDc(int argc, char** argv) {
     dc::Inspection view;
     std::string graphRows;
-    bool ir = false, verify = false, noProject = false, propagate = false, linemap = false, compilable = false, symsum = false; std::string dllOverride; std::vector<std::string> pos;
+    bool ir = false, verify = false, noProject = false, propagate = false, linemap = false, quick = false, compilable = false, symsum = false; std::string dllOverride; std::vector<std::string> pos;
     int clsMode = 1;   // class context header: DEFAULT 1 = inferred class (cached ctor/vtable scan + names); 2 = --class-context (+ siblings); -1 = --no-class to suppress. (--class is now the default and kept as a no-op; `withTypes=false` so this never triggers the minutes-long type-DB extraction.)
     int check = 0, seeds = 8; bool checkVerbose = false;   // --check [--seeds N] [--check-verbose]: semantic gate (dc/Sem.h)
     // Every option below is PER CALL. They set process-wide switches, and a long-lived process (the GUI's `repl --rpc`,
@@ -3685,6 +3718,7 @@ static int RunFuncDc(int argc, char** argv) {
         else if (a == "--verify") verify = true;
         else if (a == "--compilable") { dcbridge::SetCompilable(true); compilable = true; }
         else if (a == "--gs-cookie") { dcbridge::SetShowCookie(true); optCookie = true; }   // keep the /GS stack-cookie set-up + __security_check_cookie check visible
+        else if (a == "--quick") quick = true;       // with --linemap: a first version at once when the callees would take long ({"preview":N} comes before it)
         else if (a == "--linemap") linemap = true;   // JSON lines: each printed line with the instructions it came from, and the reverse index
         else if (a == "--collapse-inlines") { dc::SetCollapseInlines(true); optCollapse = true; }   // inlined regions lifted as calls of their templates (dc/Inline.h)
         else if (ParseDevirtFlag(a)) {}
@@ -3772,7 +3806,17 @@ static int RunFuncDc(int argc, char** argv) {
         // so they fall through to the normal path below (src/ppc's changes to Image.h, Dc.cpp,
         // IrPrint.cpp, Emit.cpp, EmitExpr.cpp make it machine-aware). x64 output is unaffected:
         // ImageIsPowerPc(pe) is false for every x64 module, so this branch never runs for one.
-        if (!ir) dcbridge::PreWarm(pe, rva);
+        bool quickChild = false;
+#ifndef _WIN32
+        // --quick: in a process of its own, so that nothing half-known stays in this one
+        if (quick && linemap && !ir && !compilable) if (const size_t open = dcbridge::OpenBelow(pe, rva); open >= 60) {
+            std::cout.flush(); std::fflush(stdout);
+            const pid_t kid = ::fork();
+            if (kid > 0) { int st = 0; ::waitpid(kid, &st, 0); if (!WIFEXITED(st) || WEXITSTATUS(st)) rc = 3; continue; }
+            if (kid == 0) { ::alarm(20); quickChild = true; dcbridge::QuickOnly(pe, 2); std::cout << "{\"preview\":" << open << "}\n"; }
+        }
+#endif
+        if (!ir && !quickChild) dcbridge::PreWarm(pe, rva);
         if (linemap) {
             // the GUI's view: the same output as plain `func` -- the this-struct field names and the class header too
             types::Db lmSynth; bool lmHave = false; const types::Db* lmSaved = dcbridge::Types();
@@ -3783,6 +3827,9 @@ static int RunFuncDc(int argc, char** argv) {
             dc::LineMap lm;
             bool okLm = dcbridge::DecompileLineMap(pe, rva, fnName, fnName, out, err, lm, inspect);
             if (lmHave) dcbridge::SetTypes(lmSaved);
+#ifndef _WIN32
+            if (!okLm && quickChild) _exit(3);
+#endif
             if (!okLm) { std::cerr << "[ERROR] dc: " << err << " (retry with --engine legacy)\n"; rc = 3; continue; }
             std::string hdr = names ? rmtempl::TemplateHeader(*names, rva) : std::string();
             if (names && clsMode >= 0) hdr += ClassHeaderFor(moduleName, pe, base, rva, clsMode);
@@ -3792,6 +3839,9 @@ static int RunFuncDc(int argc, char** argv) {
             int nh = (int)std::count(hdr.begin(), hdr.end(), '\n');
             if (nh) lm.lines.insert(lm.lines.begin(), (size_t)nh, dc::LineMapLine());
             std::cout << dcbridge::LineMapJsonl(pe, moduleName, rva, hdr + out, nh, lm);
+#ifndef _WIN32
+            if (quickChild) { std::cout.flush(); std::fflush(stdout); _exit(0); }
+#endif
             continue;
         }
         // Auto field names: type param0 as its `this` struct so the C reads `a1->field_10`, not
@@ -4801,7 +4851,21 @@ static long RunStringsCore(const std::string& moduleTok, const std::string& dllO
 }
 
 // strings <module> [pattern] [--dll <path>] [--min N] [--ascii] [--utf16] [--code] [--section N] [--max N]
+// strings <module> --hidden : text built or decoded at run time (src/strdec)
+static int RunHiddenStrings(int argc, char** argv) {
+    strdec::Host h; std::string mod, pe; uint64_t base = 0;
+    h.resolve = [&](const std::string& tok, const std::string& dll, std::string& path, std::string& name) {
+        PeGeom g; if (!LoadPeGeom(tok, dll, g)) return false;
+        mod = name = g.moduleName; pe = path = WideToUtf8(g.path); base = g.base; return true; };
+    h.name = [&](uint32_t rva) { auto e = rmnames::For(mod, pe, base).find(rva); return e ? rmnames::Shown(*e) : std::string(); };
+    h.unicorn = [](const char* n) { return dc::SemEmuSymbol(n); };
+    h.whyNoUnicorn = [] { std::string why; dc::SemEmuAvailable(why); return why; };
+    h.usage = [] { return rmhelp::UsageHint("strings"); };
+    return strdec::RunHidden(argc, argv, h);
+}
+
 static int RunStrings(int argc, char** argv) {
+    for (int i = 2; i < argc; ++i) if (!strcmp(argv[i], "--hidden")) return RunHiddenStrings(argc, argv);
     std::string dllOverride, sectionFilter; std::vector<std::string> pos;
     int minLen = 4; bool wantAscii = false, wantUtf16 = false, includeCode = false, json = false; long maxHits = 0;
     for (int i = 2; i < argc; ++i) {
@@ -5388,7 +5452,7 @@ static int RunVtableStatic(int argc, char** argv) {
 
 // ---- ueclasses / uestructs / ueenums: STATIC recovery of the UnrealHeaderTool
 // ---- reflection tables out of .rdata/.data — class/struct layouts WITH property
-// ---- offsets, which a .usmap and a UE4SS header dump do not carry.
+// ---- offsets, which a .usmap does not carry.
 #if !RM_NO_UNREAL
 #include "UnrealReflect.h"
 #endif
@@ -8822,7 +8886,7 @@ static bool XdFingerprints(const std::string& modName, const std::string& pe, co
         auto t0 = std::chrono::steady_clock::now();
         std::vector<int> rc = XdRunAll(cmds, logs, jobs);
         for (int i = 0; i < jobs; ++i) if (rc[i] != 0) { std::cerr << "[ERROR] xdiff: fingerprint worker " << i << " failed (exit " << rc[i] << "); see " << logs[i] << "\n"; return false; }
-        std::string tmp = file + ".tmp";
+        std::string tmp = file + "." + std::to_string((long)::getpid()) + ".tmp";
         { std::ofstream o(tmp, std::ios::binary); for (auto& p : parts) { std::ifstream in(p, std::ios::binary); o << in.rdbuf(); } }
         (std::filesystem::rename)(tmp, file, ec);   // (parenthesised: the Windows shim defines a rename(a, b) macro)
         if (ec) { std::cerr << "[ERROR] xdiff: cannot write " << file << "\n"; return false; }
@@ -8939,11 +9003,17 @@ static int RunBuildDiff(int argc, char** argv) {
 #include "SigsVerb.h"   // `sigs`: library function signatures (docs/SIGS.md)
 #include "GoVerb.h"     // `go`: Go binaries -- names from the runtime's pclntab, types, interface tables (docs/release/GO.md)
 #include "RustVerb.h"   // `rust`: Rust binaries -- compiler, crates, panic locations (docs/release/RUST.md)
+#include "proto/PbDesc.h"  // `protobuf`: .proto files from the descriptions in generated code
 #include "Il2cppVerb.h"  // `il2cpp`: Unity games -- C# classes, methods, texts from global-metadata.dat (docs/release/IL2CPP.md)
+#include "TypeDiffVerb.h"  // `typediff`: the declared types of two builds, sorted by what an update breaks
+#include "DelphiVerb.h"  // `delphi`: Delphi / Free Pascal programs -- classes, methods, forms and their event handlers (docs/release/DELPHI.md)
+#include "slice/SliceVerb.h"   // `slice`: the statements that matter for one line (src/slice)
 #include "EmulateVerb.h"   // `emulate`: run one function's original bytes under Unicorn (dc/Sem.h)
+#include "behav/BehavVerb.h" // `behaves`: recognise functions by what they do (behav/Behav.h)
 #include "SweepVerb.h"     // `probe`: automatic input exploration and fault discovery (dc/Sweep.h, docs/PROBE.md)
 #include "CommentsVerb.h"  // `comment` / `comments`: comments on any address
 #include "PatchVerb.h"     // `patch` / `patches`: recorded byte patches, written to a copy by `patch apply`
+#include "patchfind/Verb.h"   // `patches --find / --against / --live`: where a program was patched
 #include "crypto/CryptoVerb.h"   // `crypto`: crypto / hash constants and the functions that use them
 #include "TeamVerb.h"      // `team`: share the store through a self-hosted team-server (src/team)
 #include "PoolVerb.h"   // `pool`: shared names across builds and people (docs/release/POOL.md); --team uses TeamVerb
@@ -9040,9 +9110,16 @@ static bool LiveSessionSave(const std::string&, const std::string& path, const s
     std::lock_guard<std::recursive_mutex> lk(g_liveMu);
     std::string f = LiveSessionPath(path); if (f.empty()) return false;
     annot::EnsureDir(annot::StoreRoot() + "/live");
-    std::string tmp = f + ".tmp";
+    std::string tmp = f + "." + std::to_string((long)::getpid()) + ".tmp";
     { std::ofstream o(tmp, std::ios::binary | std::ios::trunc); o << json; if (!o) return false; }
     return std::rename(tmp.c_str(), f.c_str()) == 0;
+}
+
+// reverseme-live's structure view: the user types `types <module> import` and `func` use for this file
+static bool LiveTypeStore(const std::string& path, std::string& dir, std::string& sha, std::string& err) {
+    dir = annot::StoreRoot() + "/usertypes"; sha = annot::Sha256File(path);
+    if (sha.empty()) { err = "cannot hash " + path; return false; }
+    return true;
 }
 
 static bool LiveDecompile(const std::string& modName, const std::string& path, uint32_t rva, std::string& json, std::string& err) {
@@ -9074,6 +9151,7 @@ static bool LiveDecompile(const std::string& modName, const std::string& path, u
     json = std::string(b) + JsonEsc(display) + "\",\"jsonl\":\"" + JsonEsc(jl) + "\"";
     return true;
 }   // `elf`: ELF reader + ARM/MIPS disasm (src/elf/ElfDis.cpp)
+#include "dwarf/DwOpen.h"                                // `dwarf`, `import --from dwarf` (src/dwarf)
 namespace rmpdb { int RunPdb(int argc, char** argv); }  // `pdb`: Microsoft PDB reader (src/pdb/PdbNative.cpp)
 #include "SymbolizeVerb.h"   // `symbolize` (PE+PDB addr2line with inline frames), `symstore` (keep old builds)
 #include "driver/Run.h"   // `driver`: kernel-mode driver analysis (docs/DRIVER.md)
@@ -9091,6 +9169,7 @@ static bool SdkSelect(const std::string& mod, bool dropUnknown, std::string& res
 #include "TableVerb.h"      // table: decode a run of function pointers in data
 #include "ClassModel.h"     // classes / class: the RTTI class model (R9)
 #include "types/CliHook.h"   // types: the whole-program type DB (src/types, docs/TYPES.md)
+#include "pdb/ExportVerb.h"   // export --to pdb (docs/release/PDB.md)
 #include "cls/VerbEntry.h"   // class association layer: classes --members, class --methods/define/assign/infer/... (docs/CLASSES.md)
 #include "templ/TemplVerb.h" // templates: template families, clusters, name transfer (src/templ, docs/NAMES.md)
 #include "sql/SqlDb.h"       // db / sql: the analysis as a read-only SQLite database (docs/SQL.md)
@@ -9405,9 +9484,29 @@ static int RunSymEq(int argc, char** argv) {
 }
 
 static int RunCliImpl(int argc, char** argv);
+// A command failed: was it given a Linux or Android program this engine only reads and disassembles? Then say that.
+static void NoteElfWithoutDecompiler(int argc, char** argv) {
+    for (int i = 2; i < argc; ++i) {
+        const char* a = argv[i]; if (!strncmp(a, "--dll=", 6)) a += 6;
+        FILE* f = fopen(a, "rb"); if (!f) continue;
+        unsigned char h[20] = {}; const size_t n = fread(h, 1, sizeof h, f); fclose(f);
+        if (n < sizeof h || memcmp(h, "\x7f" "ELF", 4)) continue;
+        const int m = h[5] == 2 ? h[18] << 8 | h[19] : h[18] | h[19] << 8;
+        if (m == 40 || m == 183 || m == 62) return;    // ARM, AArch64 and x86-64 are analysed
+        std::cerr << "[hint] " << a << " is an ELF program for " << (m == 3 ? "32-bit x86" : "another processor")
+                  << ". ReverseMe decompiles ELF for x86-64, ARM and AArch64 only. `reverseme elf` shows its symbols, strings and disassembly.\n";
+        return;
+    }
+}
 int RunCli(int argc, char** argv) {
-    try { return RunCliImpl(argc, argv); }
+    try {
+        const int rc = RunCliImpl(argc, argv);
+        if (rc == 2 || rc == 3) NoteElfWithoutDecompiler(argc, argv);
+        return rc;
+    }
     catch (const rmnames::AmbiguousName& a) { fflush(stdout); PrintAmbiguousName(a); return 2; }
+    // a size, count or text out of a damaged file that no check caught: an error, not an abort
+    catch (const std::exception& e) { fflush(stdout); std::cout.flush(); fprintf(stderr, "[ERROR] stopped: %s. The file is damaged, or too large for this computer's memory; the output above is incomplete.\n", e.what()); return 2; }
 }
 
 static int RunCliImpl(int argc, char** argv) {
@@ -9447,7 +9546,7 @@ static int RunCliImpl(int argc, char** argv) {
     // entire point: whatever verbs and flags exist here work in a script the
     // moment they work on the command line - nothing is enumerated twice.
     if (cmd == "script" || cmd == "rms") return rmscript::RunScript(argc, argv);
-    if (cmd == "repl")                   return rmscript::RunRepl(argc, argv);
+    if (cmd == "repl")                 { rmscript::g_beforeCommand = rmnames::RefreshAll; return rmscript::RunRepl(argc, argv); }
 
     if (argc >= 3) {
         // Java classes and universal Mach-O files share the first four bytes.
@@ -9490,12 +9589,17 @@ static int RunCliImpl(int argc, char** argv) {
     if (cmd == "go" && argc >= 3) return goverb::Run(argc, argv);
     if (cmd == "rust" && argc >= 3) return rustverb::Run(argc, argv);
     if (cmd == "il2cpp" && argc >= 3) return il2cppverb::Run(argc, argv);
-    if (cmd == "live-server") { liveserver::SetDecompiler(LiveDecompile); liveserver::SetStore(LiveStoreLoad, LiveStoreSet); liveserver::SetSessions(LiveSessionLoad, LiveSessionSave); return liveserver::Run(argc, argv); }
+    if (cmd == "protobuf" && argc >= 3) return pbd::Run(argc, argv, [](const std::string& tok, std::string& path) { uint64_t b = 0; return FindModulePath(ResolveModuleName(TrimCopy(tok)), path, b); });
+    if (cmd == "typediff" && argc >= 3) return tdverb::Run(argc, argv);
+    if (cmd == "delphi" && argc >= 3) return delphiverb::Run(argc, argv);
+    if (cmd == "live-server") { liveserver::SetDecompiler(LiveDecompile); liveserver::SetStore(LiveStoreLoad, LiveStoreSet); liveserver::SetSessions(LiveSessionLoad, LiveSessionSave); liveserver::SetTypeStore(LiveTypeStore); return liveserver::Run(argc, argv); }
     if ((cmd == "emulate" || cmd == "emu") && argc >= 3) return emuverb::Run(argc, argv);
+    if (cmd == "behaves" && argc >= 3) return behavverb::Run(argc, argv);
     if ((cmd == "probe" || cmd == "sweep" || cmd == "explore") && argc >= 3) return probeverb::Run(argc, argv);
     if (cmd == "comment" && argc >= 3) return cmtverb::Comment(argc, argv);
     if (cmd == "comments" && argc >= 3) return cmtverb::List(argc, argv);
     if (cmd == "patch" && argc >= 3) return patchverb::Run(argc, argv);
+    if (cmd == "patches" && argc >= 3 && patchfind::Wanted(argc, argv)) return patchfind::Run(argc, argv);
     if (cmd == "patches" && argc >= 3) return patchverb::List(argc, argv);
     if ((cmd == "crypto" || cmd == "findcrypt") && argc >= 3) return cryptoverb::Run(argc, argv);
     if (cmd == "numfmt" && argc >= 3) return numfmtverb::Set(argc, argv);
@@ -9517,6 +9621,8 @@ static int RunCliImpl(int argc, char** argv) {
     if (cmd == "wasm" && argc >= 3) return wasmv::RunWasm(argc, argv);
     if (cmd == "elf" && argc >= 3) return elfv::RunElf(argc, argv);
     if (cmd == "pdb" && argc >= 3) return rmpdb::RunPdb(argc, argv);
+    if (cmd == "dwarf" && argc >= 3) return rmdwarf::RunDwarf(argc, argv);
+    if (cmd == "export" && argc >= 2) return rmexport::Run(argc, argv);
     if (cmd == "rpc" && argc >= 3) {
         rpcx::SetModuleResolver([](const std::string& name, std::string& path) { uint64_t b = 0; return FindModulePath(ResolveModuleName(name), path, b); });
         return rpcx::RunRpc(argc, argv);
@@ -9611,6 +9717,7 @@ static int RunCliImpl(int argc, char** argv) {
     if ((cmd == "iatxref" || cmd == "xrefiat") && argc >= 3) return RunIatXref(argc, argv);
     if (cmd == "reach" && argc >= 3) return RunReach(argc, argv);
     if ((cmd == "guards" || cmd == "whynot" || cmd == "guard") && argc >= 3) return RunGuards(argc, argv);
+    if (cmd == "slice") return RunSlice(argc, argv);   // the statements that lead to a line, or that a value affects
     // The per-INSTRUCTION dual of `guards`: what must hold for control to reach THIS address.
     if ((cmd == "whyreached" || cmd == "whyhere" || cmd == "reachedwhen") && argc >= 3) return RunWhyReached(argc, argv);
     // Direct call sites WITH their recovered argument values ("who passes 1 in r8?").

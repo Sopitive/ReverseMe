@@ -105,14 +105,50 @@ void AddVerbsPatch(std::vector<VerbDoc>& v) {
         "patches comment triage",
         "all"});
     v.push_back({"patches", "", "names",
-        "list the byte patches recorded for a module, with original and new bytes and their disassembly",
-        "reverseme patches <module> [--json]\n",
-        "<module>  the binary\n",
-        "--json    {module, patches:[{rva, va, old, new, size, kind, text, old_asm, new_asm, by, ts}]}\n",
-        "See `patch`.\n",
-        "One block per patch: address, size, kind, who and when, then `was` and `now`.\n",
-        "reverseme patches game.exe\n",
-        "patch",
+        "list the patches you recorded, or find where a file or a running program was patched by someone else",
+        "reverseme patches <module> [--json]\n"
+        "reverseme patches <module> --find [--all] [--jobs N] [--json]\n"
+        "reverseme patches <patched file> --against <original file> [--json]\n"
+        "reverseme patches <module> --live <program.exe | pid> [--json]\n",
+        "<module>  the binary, or the path of a file (--find, --against); with --live, the program or one of\n"
+        "          the DLLs it has loaded\n",
+        "--find           one file, no original: places that look patched, each with a confidence and the reason\n"
+        "--against FILE   compare with the original file: every change, by function, with what it does\n"
+        "--live PROC      compare the code in the memory of a running process with its file on disk\n"
+        "--all            --find: weak signs (confidence low) too\n"
+        "--jobs N         --find: threads to use (default: up to 8)\n"
+        "--dll PATH       the file, when <module> is only a name\n"
+        "--json           without the three options: {module, patches:[{rva, va, old, new, size, kind, text,\n"
+        "                 old_asm, new_asm, by, ts}]}. With one of them the same fields for every place, and\n"
+        "                 confidence (exact, high, medium, low), section, function {rva, name, offset} or\n"
+        "                 null, target {va, text, returns_to}, reached_from, evidence; beside the list:\n"
+        "                 mode, file, compared_with, pid, base, file_changes, harmless, weak_not_shown, notes\n",
+        "Without an option: the patches recorded with `patch`.\n"
+        "\n"
+        "--find follows every function of the file and reports what a compiler does not write: a jump over\n"
+        "a function's start or middle, calls and jumps into added sections or free space, runs of nops,\n"
+        "early returns, code behind the end of the code section, added sections and imports, a moved entry\n"
+        "point. These are signs, not proof. What often looks like a patch and is none (compiler tail jumps,\n"
+        "incremental-link tables, hot-patch space, padding for control flow guard) is only counted. A\n"
+        "changed number or condition cannot be seen without the original.\n"
+        "\n"
+        "--against is exact. Two different builds are refused: use `builddiff` for those.\n"
+        "\n"
+        "--live only reads memory; the process is not stopped and nothing is attached to it. Relocations\n"
+        "and import addresses are set by the loader and not listed, except an import that leads to a place\n"
+        "no loaded module exports. On Linux the process must be one you may read (ptrace_scope).\n"
+        "\n"
+        "Only 64-bit x86 Windows files.\n",
+        "By function: address, size, what the patch does; then `was` and `now` with bytes and instructions,\n"
+        "`why` with the signs (--find), `from` with the places that lead to added code. Then changes of the\n"
+        "file itself, what was counted as harmless, and notes about limits.\n"
+        "kinds: redirect, call-redirect, skip, return, branch, constant, address, code, added-code,\n"
+        "breakpoint, pointer, data, import.\n",
+        "reverseme patches game.exe\n"
+        "reverseme patches mod.dll --find\n"
+        "reverseme patches game.patched.exe --against game.exe\n"
+        "reverseme patches game.exe --live game.exe --json\n",
+        "patch builddiff triage",
         "all"});
 }
 

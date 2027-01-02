@@ -1,0 +1,25 @@
+// Options of our own, used by the other files.
+syntax = "proto2";
+package shop.v1;
+import "google/protobuf/descriptor.proto";
+
+message Rule {
+  optional string get = 1;
+  repeated int32 codes = 2 [packed = true];
+  optional Rule also = 3;
+  optional Level level = 4;
+  enum Level { LOW = 0; HIGH = 5; }
+  extensions 100 to 200;
+  optional bytes raw = 5;
+  optional double ratio = 6;
+  repeated group Part = 7 { optional sint64 n = 1; }
+}
+extend Rule { optional string note = 100; }
+extend google.protobuf.MethodOptions { optional Rule http = 72295728; }
+extend google.protobuf.FieldOptions { optional string label = 50001; repeated uint32 tags = 50002; optional Rule.Level level = 50003; optional float weight = 50004; }
+extend google.protobuf.FileOptions { optional sint32 build = 50010; }
+extend google.protobuf.MessageOptions { optional bool stored = 50020; }
+extend google.protobuf.EnumValueOptions { optional string text = 50030; }
+extend google.protobuf.OneofOptions { optional fixed64 mark = 50040; }
+extend google.protobuf.ServiceOptions { optional bytes blob = 50050; }
+extend google.protobuf.EnumOptions { optional sfixed32 kind = 50060; }

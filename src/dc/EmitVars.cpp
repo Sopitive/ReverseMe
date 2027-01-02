@@ -151,6 +151,13 @@ std::string CPrinter::fnName(uint32_t rva) const {
     char b[32]; snprintf(b, sizeof b, "sub_%llX", (unsigned long long)(dec.image().base + rva)); return b;
 }
 
+// The summary of an unnamed function that only hands its arguments on to memcpy & co. (readable output only).
+const Summary* CPrinter::memWrapper(uint32_t rva) const {
+    if (castArgs) return nullptr;
+    const Summary* s = dec.summary(rva, 1);
+    return s && !s->wrapName.empty() && !(dec.fnName && !dec.fnName(rva).empty()) ? s : nullptr;
+}
+
 // A call to a pure `jmp [__imp_X]` thunk prints as `X(...)` (memset/memcpy/...) rather than the thunk's
 // own sub_ name -- unless the thunk has a real user/export name, which the user chose and wins.
 std::string CPrinter::calleeName(uint32_t rva) const {
@@ -158,6 +165,7 @@ std::string CPrinter::calleeName(uint32_t rva) const {
         bool named = dec.fnName && !dec.fnName(rva).empty();
         if (!named) return CIdent(s->thunkName);
     }
+    if (const Summary* s = memWrapper(rva)) return s->wrapName;
     return fnName(rva);
 }
 

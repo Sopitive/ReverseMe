@@ -19,7 +19,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct DecompDoc {
     pub lines: Vec<Line>,
     pub text: String,
@@ -30,6 +30,8 @@ pub struct DecompDoc {
     pub plain: Vec<String>,
     /// Which instructions each line came from (`func --linemap`); None when the CLI could not say.
     pub linemap: Option<LineMap>,
+    /// A first version: the functions this one calls are still being analysed, the complete text comes by itself.
+    pub preview: bool,
 }
 
 impl DecompDoc {
@@ -52,7 +54,7 @@ impl DecompDoc {
             }
         }
         let plain = lines.iter().map(|l| format!("{}{}", " ".repeat(l.indent), l.toks.iter().map(|t| t.text.as_str()).collect::<String>())).collect();
-        DecompDoc { lines, text, max_cols, folds, plain, linemap: None }
+        DecompDoc { lines, text, max_cols, folds, plain, linemap: None, preview: false }
     }
     pub fn with_linemap(mut self, lm: Option<LineMap>) -> DecompDoc {
         self.linemap = lm;
@@ -422,6 +424,8 @@ pub struct Core {
     pub hexed: super::hexed::HexEd,
     /// Team menu: the team server connection and its sync (app/team.rs).
     pub team: super::team::TeamState,
+    /// Names other programs write while a file is open (app/names_watch.rs).
+    pub names_watch: super::names_watch::NamesWatch,
 }
 
 impl Core {

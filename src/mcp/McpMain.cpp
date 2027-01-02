@@ -65,6 +65,8 @@ int RunMcp(int argc, char** argv) {
         std::fprintf(stderr, "[mcp] note: a token only applies to --http; stdio has no authentication layer\n");
     opt.self = plat::SelfExe();
     if (opt.self.empty()) { std::fprintf(stderr, "reverseme mcp: cannot find this executable's path\n"); return 2; }
+    std::string note;
+    ConfineIfReadOnly(opt, note);
 #ifndef _WIN32
     std::signal(SIGPIPE, SIG_IGN);                      // a closed client must not kill the server
 #endif
@@ -75,6 +77,7 @@ int RunMcp(int argc, char** argv) {
                  RM_VERSION_STR, haveHttp ? "http" : "stdio", n, opt.allowWrite ? "ON" : "off",
                  opt.allowLive ? "ON" : "off", opt.timeoutSec, opt.jobs,
                  opt.root.empty() ? "" : "; root ", opt.root.c_str());
+    if (!note.empty()) std::fprintf(stderr, "[mcp] %s\n", note.c_str());
     return haveHttp ? RunHttp(s) : RunStdio(s);
 }
 

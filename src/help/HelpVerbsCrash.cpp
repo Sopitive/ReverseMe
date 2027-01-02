@@ -117,7 +117,7 @@ void AddVerbsCrash(std::vector<VerbDoc>& v) {
         "all"});
 
     v.push_back({"symbolize", "", "crash",
-        "PE + PDB address -> function, inline frames and file:line (addr2line for Windows binaries)",
+        "address -> function, inline frames and file:line, from a PDB or DWARF",
         "reverseme symbolize <file.exe|file.dll|file.pdb> [ADDR ...] [--find NAME] [--ret] [--pdb FILE] [--no-verify] [--full-path]\n"
         "reverseme symbolize <file.exe> < log.txt\n",
         "<file>      the module (its PDB is found and GUID-checked) or a .pdb used as given\n"
@@ -131,7 +131,8 @@ void AddVerbsCrash(std::vector<VerbDoc>& v) {
         "the /names table) and prints, innermost first, every inlined callee and then the real\n"
         "function with its offset -- the same frames as `llvm-symbolizer --inlines`. The PDB is\n"
         "found at the module's RSDS path, beside it, on REVERSEME_PDB_PATH, or in the symbol\n"
-        "store. With no ADDR it filters stdin: every `<module>+0x<hex>` token in a log, a\n"
+        "store. An ELF or Mach-O program, or a PE file without a PDB, is read through DWARF\n"
+        "(see help dwarf; there --pdb names the debug file). With no ADDR it filters stdin: every `<module>+0x<hex>` token in a log, a\n"
         "profile or a panic message gets ` {name  file:line <- caller ...}` appended.\n",
         "Per ADDR: `module+0xRVA`, then one line per frame: `name[+0xOFF]  file:line` with\n"
         "`(inlined)` on inlined callees; `??` when no function covers it. `// symbols:` on stderr\n"
@@ -145,16 +146,25 @@ void AddVerbsCrash(std::vector<VerbDoc>& v) {
     v.push_back({"symstore", "", "crash",
         "keep every build's exe + pdb so dumps and profiles of old builds still symbolize",
         "reverseme symstore add <file.exe|file.dll> ...\n"
-        "reverseme symstore list [name] | prune [--keep N] | path\n",
+        "reverseme symstore list [name] | prune [--keep N] | path\n"
+        "reverseme symstore fetch <program> [--server URL]... [--yes]\n",
         "<file>      a PE; its GUID-matched PDB (RSDS path, else beside it) is stored with it\n",
-        "--keep N    prune: builds to keep per file name, newest first (default 20)\n",
+        "--keep N    prune: builds to keep per file name, newest first (default 20); debug files of ELF\n"
+        "            programs are left alone\n"
+        "--yes       fetch: really ask the server. Without it the address and what it tells the server\n"
+        "            are printed and nothing is sent\n"
+        "--server U  fetch: ask this server (default: Microsoft's symbol server for a PE file,\n"
+        "            DEBUGINFOD_URLS or /etc/debuginfod for an ELF file)\n",
         "A dump or a profile names a module's build by TimeDateStamp + SizeOfImage (and the PDB\n"
         "by GUID + age). Rebuilding overwrites target/.../victory.{exe,pdb}, after which a dump\n"
         "of the previous run can no longer be unwound or symbolized. `symstore add` after each\n"
         "build keeps a copy (a reflink on btrfs/xfs: no space until the source changes), laid out\n"
         "like Microsoft symsrv:  <store>/<f.exe>/<TS><SIZE>/<f.exe>,  <store>/<f.pdb>/<GUID><AGE>/<f.pdb>.\n"
         "`crash`, `symbolize` and `profile` look there automatically. Store: REVERSEME_SYMSTORE\n"
-        "(':'-separated; `add` writes the first), else ~/.cache/reverseme/symstore.\n",
+        "(':'-separated; `add` writes the first), else ~/.cache/reverseme/symstore.\n"
+        "`fetch` gets the PDB or debug file of one program from a public server and stores it only when\n"
+        "its identifier is the program's. No other command ever does this. Microsoft's server has licence\n"
+        "terms; the address is printed. Exit 4 = no server has it, 5 = a wrong file came back.\n",
         "add: per file `name  KEY  stored (reflink|copy)` or `already stored`; a PDB of another\n"
         "build beside the exe is reported and skipped. list: each file, its builds newest first.\n",
         "reverseme symstore add target/x86_64-pc-windows-msvc/release/victory.exe\n"

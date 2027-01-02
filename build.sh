@@ -242,6 +242,7 @@ CXX_TUS=(
   "$SRC/dc/Ir.cpp"
   "$SRC/dc/Lift.cpp"
   "$SRC/dc/GoAbi.cpp"
+  "$SRC/dc/SysvAbi.cpp"
   "$SRC/dc/Dom.cpp"
   "$SRC/dc/Slots.cpp"
   "$SRC/dc/Thread.cpp"
@@ -295,12 +296,14 @@ CXX_TUS=(
   "$SRC/DisJson.cpp"
   "$SRC/dc/SemInterp.cpp"
   "$SRC/dc/SemEmu.cpp"
+  "$SRC"/behav/*.cpp
   "$SRC/dc/Sem.cpp"
   "$SRC/dc/Sweep.cpp"
   "$SRC/dc/SymSum.cpp"
   "$SRC/dc/SemCorpus.cpp"
   "$SRC/dc/SumCache.cpp"
   "$SRC/dc/WarmPlan.cpp"
+  "$SRC"/slice/*.cpp
   # Xbox 360 (PowerPC) support: decoder, analysis, verbs, dc front end (src/ppc, src/ppc/lift; docs/release/PPC.md)
   "$SRC"/ppc/*.cpp
   "$SRC"/ppc/lift/*.cpp
@@ -363,10 +366,20 @@ CXX_TUS=(
   # ELF reader + ARM/AArch64/MIPS disassembler (src/elf, docs/release/ELF.md)
   "$SRC"/ArmPe.cpp
   "$SRC"/elf/*.cpp
+  # `patches --find / --against / --live`: where a program was patched
+  "$SRC"/patchfind/*.cpp
   # PDB (Microsoft MSF) reader: native type/symbol/line decode (src/pdb, docs/release/PDB.md)
   "$SRC"/pdb/*.cpp
+  # DWARF reader and `symstore fetch` (src/dwarf, docs/release/DWARF.md)
+  "$SRC"/dwarf/*.cpp
   # Unity IL2CPP: global-metadata.dat and its tables in the program (docs/release/IL2CPP.md)
   "$SRC"/il2cpp/*.cpp
+  # Protocol Buffers descriptions as .proto files (`protobuf`)
+  "$SRC"/proto/*.cpp
+  # two builds' declared types compared (`typediff`)
+  "$SRC"/typediff/*.cpp
+  # Delphi / Free Pascal: class records, type information, forms (docs/release/DELPHI.md)
+  "$SRC"/delphi/*.cpp
   # RPC / ALPC / COM-RPC interface recovery (src/rpc, docs/release/RPC.md)
   "$SRC"/rpc/*.cpp
   # ETW manifests / TraceLogging and kernel-driver analysis (src/etw, src/driver, src/pex; docs/release/ETW.md, DRIVER.md)
@@ -383,6 +396,8 @@ CXX_TUS=(
   "$SRC"/sdk/*.cpp
   # `yara`: the libyara wrapper (the only TU that includes yara.h; native on Windows, see WIN_TUS)
   "$SRC"/yarascan/*.cpp
+  # `strings --hidden`: text built on the stack or decoded at run time (src/strdec)
+  "$SRC"/strdec/*.cpp
   # self-hosted team collaboration server (src/team, src/TeamVerb.h)
   "$SRC"/team/*.cpp
 )
@@ -601,8 +616,18 @@ needs_build() {
   return 1
 }
 
-# libyara has hash.c, pe.c, elf.c, re.c ...: its objects are named yara_<path>.o so they never collide with ours
-yara_obj() { local rel="${1#"$ROOT"/third_party/yara/}"; rel="${rel//\//_}"; echo "yara_${rel}.o"; }
+# The object of a source file, without its .o: the path below src/ (or third_party/<library>/) in the name, so two folders can each have a
+# Print.cpp without one overwriting the other.
+obj_name() {
+  local r
+  case "$1" in
+    "$ROOT"/third_party/yara/*) r="yara_${1#"$ROOT"/third_party/yara/}";;
+    "$ROOT"/third_party/asmjit/*|"$ROOT"/third_party/asmtk/*) r="asm_$(basename "$(dirname "$1")")_$(basename "$1")";;
+    "$SRC"/*) r="${1#"$SRC"/}";;
+    *) r="$(basename "$1")";;
+  esac
+  echo "${r//\//_}"
+}
 compile_one() {
   # $1 = compiler, $2 = source file, then remaining = flags array name via nameref
   local compiler="$1"; shift
@@ -610,10 +635,7 @@ compile_one() {
   local -n _flags="$1"
   local base obj
   base="$(basename "$src")"
-  obj="$OBJ/${base}.o"
-  case "$src" in "$ROOT"/third_party/asmjit/*|"$ROOT"/third_party/asmtk/*) obj="$OBJ/asm_$(basename "$(dirname "$src")")_${base}.o";; esac
-  case "$src" in "$ROOT"/third_party/yara/*) obj="$OBJ/$(yara_obj "$src")";; esac
-  case "$src" in "$SRC"/dc/*) obj="$OBJ/dc_${base}.o";; "$SRC"/cls/*) obj="$OBJ/cls_${base}.o";; "$SRC"/types/*) obj="$OBJ/types_${base}.o";; "$SRC"/help/*) obj="$OBJ/help_${base}.o";; "$SRC"/mcp/*) obj="$OBJ/mcp_${base}.o";; "$SRC"/winapp/*) obj="$OBJ/winapp_${base}.o";; "$SRC"/hermes/*) obj="$OBJ/hermes_${base}.o";; "$SRC"/lua/*) obj="$OBJ/lua_${base}.o";; "$SRC"/wasm/*) obj="$OBJ/wasm_${base}.o";; "$SRC"/elf/*) obj="$OBJ/elf_${base}.o";; "$SRC"/pdb/*) obj="$OBJ/pdb_${base}.o";; "$SRC"/rpc/*) obj="$OBJ/rpc_${base}.o";; "$SRC"/etw/*) obj="$OBJ/etw_${base}.o";; "$SRC"/pex/*) obj="$OBJ/pex_${base}.o";; "$SRC"/driver/*) obj="$OBJ/driver_${base}.o";; "$SRC"/xex/*) obj="$OBJ/xex_${base}.o";; esac
+  obj="$OBJ/$(obj_name "$src").o"
   if [ ! -f "$src" ]; then
     echo "FAIL  $base  (source missing: $src)"; return 1
   fi
@@ -633,26 +655,27 @@ PIDS=(); NAMES=()
 RM_BUILD_JOBS="${RM_BUILD_JOBS:-$(nproc 2>/dev/null || echo 8)}"; [ "$RM_BUILD_JOBS" -gt 12 ] && RM_BUILD_JOBS=12
 throttle() { while [ "$(jobs -rp | wc -l)" -ge "$RM_BUILD_JOBS" ]; do sleep 0.2; done; }
 for tu in "${CXX_TUS[@]}"; do
-  throttle; compile_one "$CXX" "$tu" CXXFLAGS & PIDS+=($!); case "$tu" in "$SRC"/dc/*) NAMES+=("dc_$(basename "$tu")");; "$SRC"/cls/*) NAMES+=("cls_$(basename "$tu")");; "$SRC"/types/*) NAMES+=("types_$(basename "$tu")");; "$SRC"/help/*) NAMES+=("help_$(basename "$tu")");; "$SRC"/mcp/*) NAMES+=("mcp_$(basename "$tu")");; "$SRC"/winapp/*) NAMES+=("winapp_$(basename "$tu")");; "$SRC"/hermes/*) NAMES+=("hermes_$(basename "$tu")");; "$SRC"/lua/*) NAMES+=("lua_$(basename "$tu")");; "$SRC"/wasm/*) NAMES+=("wasm_$(basename "$tu")");; "$SRC"/elf/*) NAMES+=("elf_$(basename "$tu")");; "$SRC"/pdb/*) NAMES+=("pdb_$(basename "$tu")");; "$SRC"/rpc/*) NAMES+=("rpc_$(basename "$tu")");; "$SRC"/etw/*) NAMES+=("etw_$(basename "$tu")");; "$SRC"/pex/*) NAMES+=("pex_$(basename "$tu")");; "$SRC"/driver/*) NAMES+=("driver_$(basename "$tu")");; "$SRC"/xex/*) NAMES+=("xex_$(basename "$tu")");; *) NAMES+=("$(basename "$tu")");; esac
+  throttle; compile_one "$CXX" "$tu" CXXFLAGS & PIDS+=($!); NAMES+=("$(obj_name "$tu")")
 done
 for tu in "${C_TUS[@]}"; do
-  throttle; compile_one "$CC" "$tu" CFLAGS & PIDS+=($!); NAMES+=("$(basename "$tu")")
+  throttle; compile_one "$CC" "$tu" CFLAGS & PIDS+=($!); NAMES+=("$(obj_name "$tu")")
 done
 for tu in "${SQL_TUS[@]}"; do
-  throttle; compile_one "$CC" "$tu" SQLFLAGS & PIDS+=($!); NAMES+=("$(basename "$tu")")
+  throttle; compile_one "$CC" "$tu" SQLFLAGS & PIDS+=($!); NAMES+=("$(obj_name "$tu")")
 done
 for tu in "${QJS_TUS[@]}"; do
-  throttle; compile_one "$CC" "$tu" QJSFLAGS & PIDS+=($!); NAMES+=("$(basename "$tu")")
+  throttle; compile_one "$CC" "$tu" QJSFLAGS & PIDS+=($!); NAMES+=("$(obj_name "$tu")")
 done
 for tu in "${YARA_TUS[@]}"; do
-  throttle; compile_one "$CC" "$tu" YARAFLAGS & PIDS+=($!); NAMES+=("$(yara_obj "$tu" | sed 's/\.o$//')")
+  throttle; compile_one "$CC" "$tu" YARAFLAGS & PIDS+=($!); NAMES+=("$(obj_name "$tu")")
 done
 for tu in "${ASM_TUS[@]}"; do
-  throttle; compile_one "$CXX" "$tu" ASMFLAGS & PIDS+=($!); NAMES+=("asm_$(basename "$(dirname "$tu")")_$(basename "$tu")")
+  throttle; compile_one "$CXX" "$tu" ASMFLAGS & PIDS+=($!); NAMES+=("$(obj_name "$tu")")
 done
 for tu in "${WIN_TUS[@]}"; do
-  throttle; compile_one "$CXX" "$tu" WINNATIVEFLAGS & PIDS+=($!); case "$tu" in "$SRC"/mcp/*) NAMES+=("mcp_$(basename "$tu")");; *) NAMES+=("$(basename "$tu")");; esac
+  throttle; compile_one "$CXX" "$tu" WINNATIVEFLAGS & PIDS+=($!); NAMES+=("$(obj_name "$tu")")
 done
+dup="$(printf '%s\n' "${NAMES[@]}" | sort | uniq -d)"; [ -z "$dup" ] || { echo "two source files share an object name: $dup"; wait; exit 1; }
 for i in "${!PIDS[@]}"; do
   if wait "${PIDS[$i]}"; then OBJECTS+=("$OBJ/${NAMES[$i]}.o"); else FAILED_TUS+=("${NAMES[$i]}"); fi
 done

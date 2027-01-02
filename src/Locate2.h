@@ -26,6 +26,7 @@
 // registration stub earns a spurious SELF confidence of 1.00: the digest alone can't tell "this
 // string is what this code DOES" apart from "this string is just sitting in this code's own
 // read-only data". --no-verify restores the old, unverified behaviour.
+#include "TempPath.h"
 #include "Locate.h"
 #include <functional>
 #include <set>
@@ -144,8 +145,7 @@ inline std::vector<FnRef> SeedFromRegistrations(const std::string& modName, cons
     std::vector<FnRef> out;
     std::string exe = hybridverb::SelfExePath();
     if (exe.empty()) return out;
-    std::string tmp = (std::filesystem::temp_directory_path() /
-        ("rm_locate_regs_" + std::to_string(g_locateTmpSeq.fetch_add(1)) + ".json")).string();
+    std::string tmp = tmppath::File("rm_locate_regs_" + std::to_string(g_locateTmpSeq.fetch_add(1)) + ".json");
     std::vector<std::string> args = { exe, "registrations", modName, "--min", "1", "--json" };
     hybridverb::RunCapturing(args, tmp);
     std::ifstream f(tmp, std::ios::binary);
@@ -371,8 +371,7 @@ inline bool VerifyHotspot(Ctx& ctx, const LocateArgs& A, uint32_t rva, const std
 
     char hexbuf[16]; snprintf(hexbuf, sizeof hexbuf, "0x%X", rva);
     static std::atomic<int> seq{ 0 };
-    std::string tmp = (std::filesystem::temp_directory_path() /
-        ("rm_locate_verify_" + std::to_string(rva) + "_" + std::to_string(seq.fetch_add(1)) + ".txt")).string();
+    std::string tmp = tmppath::File("rm_locate_verify_" + std::to_string(rva) + "_" + std::to_string(seq.fetch_add(1)) + ".txt");
     std::vector<std::string> args = { exe, "func", ctx.T->modName, hexbuf };
     hybridverb::RunCapturing(args, tmp);
     std::ifstream f(tmp, std::ios::binary);

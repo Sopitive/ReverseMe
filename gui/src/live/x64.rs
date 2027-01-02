@@ -820,10 +820,11 @@ pub fn menus(ui: &mut Ui, l: &mut Live) {
     });
 }
 
-pub const TABS: [(Tab, &str, &str); 14] = [
+pub const TABS: [(Tab, &str, &str); 16] = [
     (Tab::Cpu, "CPU", "Alt+C"), (Tab::Log, "Log", "Alt+L"), (Tab::Notes, "Bookmarks", "Alt+N"), (Tab::Breakpoints, "Breakpoints", "Alt+B"),
     (Tab::Memory, "Memory Map", "Alt+M"), (Tab::Stack, "Call Stack", "Alt+K"), (Tab::Symbols, "Symbols", "Alt+E"), (Tab::Modules, "Modules", ""),
     (Tab::Trace, "Trace", ""), (Tab::Refs, "References", "Alt+R"), (Tab::Threads, "Threads", "Alt+T"), (Tab::Profile, "Profile", "Alt+P"), (Tab::Patches, "Patches", "Ctrl+P"), (Tab::Scanner, "Scanner", "Alt+S"),
+    (Tab::Pointers, "Pointers", ""), (Tab::Structure, "Structure", ""),
 ];
 
 pub fn toolbar(ui: &mut Ui, l: &mut Live) {

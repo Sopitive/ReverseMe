@@ -211,6 +211,8 @@ impl Default for ProbeBatchState {
 /// The Search tab: what is asked, how, and the hits.
 pub struct SearchState {
     pub mode: crate::model::search::Mode,
+    /// what the shown hits were searched as (the mode buttons may have moved on)
+    pub ran: crate::model::search::Mode,
     pub text: String,
     pub hits: Slot<Vec<crate::model::search::Hit>>,
     pub sel: usize,
@@ -218,7 +220,7 @@ pub struct SearchState {
 }
 
 impl Default for SearchState {
-    fn default() -> Self { SearchState { mode: crate::model::search::Mode::Bytes, text: String::new(), hits: Slot::Empty, sel: 0, focus: true } }
+    fn default() -> Self { SearchState { mode: crate::model::search::Mode::Bytes, ran: crate::model::search::Mode::Bytes, text: String::new(), hits: Slot::Empty, sel: 0, focus: true } }
 }
 
 /// One Set type edit: the user type before (None = none, `types unset` takes it back) and after (None = cleared).

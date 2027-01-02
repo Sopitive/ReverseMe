@@ -6,6 +6,7 @@
 // piece has been tried. A normal search wants more of the original's instructions and nothing that matched made worse, each step still
 // behaving like the original; a quick one goes by matching bytes and checks behaviour once, on the result; a review search stops at
 // the first C that behaves like the original.
+#include "TempPath.h"
 #include "autofix/Tree.h"
 #include "autofix/Autofix.h"
 #include "sdk/RefBuildIo.h"
@@ -150,7 +151,7 @@ class Worker {
     };
 public:
     Worker(const Tree& t_, const Options& o_, const Str& exe_, int id) : t(t_), o(o_), exe(exe_) {
-        tmp = fs::temp_directory_path() / F("rm_autofix_%ld_%d", (long)getpid(), id);
+        tmp = fs::path(tmppath::File(F("autofix_%d", id)));
     }
     ~Worker() { std::error_code e; fs::remove_all(tmp, e); }
 

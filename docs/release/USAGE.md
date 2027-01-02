@@ -107,6 +107,7 @@ $ reverseme addr vcruntime140.dll 0x1800012F0
 | `exports <module>` / `imports <module>` | the export and import tables |
 | `sections <module>` | the section table |
 | `strings <module> [pattern]` / `findstr <module> <text>` | strings, and the functions that use them |
+| `strings <module> --hidden` | text that is not stored plainly: built on the stack, decoded in a loop, or by a shared decoder |
 | `tls <module>` | the TLS directory and callbacks |
 
 ### Reading code
@@ -161,6 +162,13 @@ signature sets in `sigs/` (MSVC 14.16 and 14.29 runtime and STL: a set only fits
 made from, `resources <module> rich` shows which one linked the binary). `--apply` stores the matches as names,
 `--list` prints them, `sigs stats` shows the sets found. `sigs make` builds a new set from
 `.lib`/`.obj` files or from a binary whose functions are already named.
+
+### Names from another build by behaviour (`behaves`)
+
+`behaves match <module> <program with names>` runs every function of both programs in an emulator on the same made-up inputs
+and pairs those that do the same, so it works when the compiler or its optimisation level differs. What it proposes are
+guesses; `--apply` writes them as low-confidence names and never over an existing one. `behaves eval <A> <B>` measures how
+often it is right on two builds that both have names. Needs Unicorn, like `emulate`.
 
 ### Shared names (`pool`)
 
@@ -286,7 +294,7 @@ the managed IL side, while the native side stays with `func`/`decompile-all`.
 | `REVERSEME_UNICORN` | path to libunicorn / unicorn.dll for `emulate`, `behavecmp` and `compare --semantic` |
 | `REVERSEME_POOL` | pool folder(s) for `pool` (`:` Linux, `;` Windows; push writes to the first) |
 | `REVERSEME_POOL_AS` | contributor name `pool push` records (default: none) |
-| `TYPESAFE_API_KEY` | API key for `classify` (or `api_key=` in `./.env` / `~/.env`) |
+| `TYPESAFE_API_KEY` | API key for `classify` (or `api_key=` in `~/.env`) |
 
 ---
 

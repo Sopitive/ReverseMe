@@ -66,9 +66,9 @@ struct Reader {
     // ---- the module record
     bool Module() {
         uint64_t t = in.tableOff, pc = vaOf(t); if (!pc) return false;
-        uint64_t names = pc + gopcln::detail::Rd(&b[t + 8 + (in.magic == 0xFFFFFFFAu ? 2 : 3) * P], P);
+        uint64_t names = pc + gopcln::detail::Rd(b, t + 8 + (in.magic == 0xFFFFFFFAu ? 2 : 3) * P, P);
         for (auto& s : segs) for (uint64_t va = (s.va + P - 1) / P * P; va + 60 * P <= s.va + s.size; va += P) {
-            uint64_t v = gopcln::detail::Rd(&b[s.off + (va - s.va)], P);
+            uint64_t v = gopcln::detail::Rd(b, s.off + (va - s.va), P);
             if (v != pc && (v || rela.empty() || word(va) != pc)) continue;
             if (word(va + P) != names) continue;
             auto w = [&](int i) { return word(va + (uint64_t)i * P); };
@@ -270,8 +270,8 @@ struct CHeader {
 // ---- the source file and lines of every function (address -> Source), from the pclntab
 inline std::unordered_map<uint64_t, Source> Sources(const std::vector<uint8_t>& b, const gopcln::Info& in) {
     std::unordered_map<uint64_t, Source> out; if (in.magic == 0xFFFFFFFBu) return out;
-    const int P = in.ptrSize; const bool old = in.magic == 0xFFFFFFFAu; const uint64_t t = in.tableOff; auto W = [&](int i) { uint64_t o = t + 8 + (uint64_t)i * P; return o + P <= b.size() ? gopcln::detail::Rd(&b[o], P) : ~0ull; };
-    const int first = old ? 3 : 4; const uint64_t cu = t + W(first), files = t + W(first + 1), pctab = t + W(first + 2), pcln = t + W(first + 3); auto u32 = [&](uint64_t o) { return o < b.size() && b.size() - o >= 4 ? (uint32_t)gopcln::detail::Rd(&b[o], 4) : ~0u; };
+    const int P = in.ptrSize; const bool old = in.magic == 0xFFFFFFFAu; const uint64_t t = in.tableOff; auto W = [&](int i) { uint64_t o = t + 8 + (uint64_t)i * P; return gopcln::detail::Fits(b, o, P) ? gopcln::detail::Rd(b, o, P) : ~0ull; };
+    const int first = old ? 3 : 4; const uint64_t cu = t + W(first), files = t + W(first + 1), pctab = t + W(first + 2), pcln = t + W(first + 3); auto u32 = [&](uint64_t o) { return o < b.size() && b.size() - o >= 4 ? (uint32_t)gopcln::detail::Rd(b, o, 4) : ~0u; };
     // a pc table: (value delta, pc delta) pairs from -1; here (end pc, value)
     using Steps = std::vector<std::pair<uint64_t, int32_t>>;
     auto table = [&](uint32_t off, Steps& s) {
@@ -281,7 +281,7 @@ inline std::unordered_map<uint64_t, Source> Sources(const std::vector<uint8_t>& 
     };
     Steps where, line;
     for (size_t i = 0; i < in.funcs.size(); ++i) {
-        uint64_t f = old ? pcln + gopcln::detail::Rd(&b[pcln + i * 2 * P + P], P) : pcln + u32(pcln + i * 8 + 4), r = f + (old ? P : 4) + 4 + 8; int32_t file = -1; Source s;   // name, args, deferreturn
+        uint64_t f = old ? pcln + gopcln::detail::Rd(b, pcln + i * 2 * P + P, P) : pcln + u32(pcln + i * 8 + 4), r = f + (old ? P : 4) + 4 + 8; int32_t file = -1; Source s;   // name, args, deferreturn
         table(u32(r + 4), where); table(u32(r + 8), line); if (where.empty()) continue;
         file = where[0].second; size_t w = 0; uint64_t from = 0;                              // code inlined from another file has that file's lines: not counted
         for (auto& [end, v] : line) { while (w + 1 < where.size() && where[w].first <= from) ++w; if (v > 0 && where[w].second == file) { if (!s.first || v < s.first) s.first = v; s.last = std::max(s.last, v); } from = end; }

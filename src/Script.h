@@ -1,4 +1,5 @@
 #pragma once
+#include "TempPath.h"
 #include "platform_compat.h"
 #include "help/Help.h"   // UsageHint: usage errors exit 2 and point at `reverseme help <verb>`
 // ---------------------------------------------------------------------------
@@ -71,15 +72,9 @@ public:
         // filename builders, not PE-string compares, so plain char is correct —
         // no wchar_t / char16_t is involved. (Windows used GetTempPathW +
         // wchar_t[MAX_PATH]; libstdc++ has no _wfopen and paths are UTF-8 here.)
-        const char* tmp = getenv("TMPDIR");
-        std::string dir = (tmp && *tmp) ? tmp : "/tmp";
-        if (dir.empty() || dir.back() != '/') dir += '/';
-        char a[MAX_PATH]{}, b[MAX_PATH]{};
-        snprintf(a, sizeof a, "%srm_script_%lu_out.tmp", dir.c_str(), (unsigned long)GetCurrentProcessId());
-        snprintf(b, sizeof b, "%srm_script_%lu_err.tmp", dir.c_str(), (unsigned long)GetCurrentProcessId());
-        pathOut_ = a; pathErr_ = b;
-        if (fopen_s(&fOut_, a, "w+") != 0 || !fOut_) return false;
-        if (fopen_s(&fErr_, b, "w+") != 0 || !fErr_) return false;
+        pathOut_ = tmppath::File("script_out.tmp"); pathErr_ = tmppath::File("script_err.tmp");
+        if (fopen_s(&fOut_, pathOut_.c_str(), "w+") != 0 || !fOut_) return false;
+        if (fopen_s(&fErr_, pathErr_.c_str(), "w+") != 0 || !fErr_) return false;
         return true;
     }
 
@@ -620,6 +615,7 @@ inline int RunScript(int argc, char** argv) {
 // A machine-drivable marker the GUI's warm backend reads to find the end of one command's output.
 // It begins with a 0x01 byte, which never appears in decompiled C / disassembly / JSON output, so it
 // cannot collide with a command's own text. Format: "\x01RM_REPL_DONE <ok|fail>\n".
+inline void (*g_beforeCommand)() = nullptr;   // the names other processes wrote since the last command (Cli.cpp: rmnames::RefreshAll)
 static const char* kReplRpcMarker = "\x01RM_REPL_DONE";
 
 inline int RunRepl(int argc, char** argv) {
@@ -655,6 +651,7 @@ inline int RunRepl(int argc, char** argv) {
         ++lineNo;
         std::string t = Lower(Trim(raw));
         if (t == "quit" || t == "exit" || t == ".quit" || t == ":q") break;
+        if (g_beforeCommand) g_beforeCommand();
         bool ok = RunLine(raw, lineNo, cfg, vars, st, std::cout);
         if (rpc) { std::cout << kReplRpcMarker << (ok ? " ok" : " fail") << "\n"; std::cout.flush(); }
         else if (!ok) { aborted = true; break; }

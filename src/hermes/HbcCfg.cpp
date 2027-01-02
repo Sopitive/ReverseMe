@@ -21,7 +21,8 @@ bool IsCondJump(const Insn& in) { return IsJump(in.Info()) && in.NumOps() > 1; }
 bool IsTerminator(const Insn& in) { return IsUncondJump(in) || Is(in, "Ret") || Is(in, "Throw") || Is(in, "SwitchImm"); }
 
 static void FrameArgs(const Func& f, uint32_t argc, std::vector<uint32_t>& rd) {
-    for (uint32_t i = 0; i < argc; ++i) if (f.frameSize >= 7 + i) rd.push_back(f.frameSize - 7 - i);
+    argc = std::min(argc, 65536u);      // (a damaged operand claims up to 4 billion)
+    for (uint32_t i = 0; i < argc && f.frameSize >= 7 + i; ++i) rd.push_back(f.frameSize - 7 - i);
 }
 
 void Roles(const Func& f, const Insn& in, std::vector<uint32_t>& rd, std::vector<uint32_t>& wr) {

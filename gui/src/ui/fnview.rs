@@ -252,8 +252,16 @@ fn body(ui: &mut Ui, md: &ModuleData, st: &mut FnState, rva: u64, minimap: bool,
 fn code_pane(ui: &mut Ui, md: &ModuleData, st: &mut FnState, rva: u64, acts: &mut Vec<Action>) {
     match &st.decomp {
         Slot::Ready(d) => {
-            let d = d.clone();
-            code::show(ui, md, &d, st, rva, acts)
+            let (d, area) = (d.clone(), ui.available_rect_before_wrap());
+            code::show(ui, md, &d, st, rva, acts);
+            if d.preview {   // over the code, in the corner: nothing moves when it goes
+                let p = pal(ui.ctx());
+                let g = ui.painter().layout_no_wrap("First version. Still reading the functions it calls\u{2026}".into(), egui::FontId::proportional(12.0), p.muted);
+                let r = egui::Align2::RIGHT_BOTTOM.anchor_size(area.right_bottom() + egui::vec2(-22.0, -12.0), g.size() + egui::vec2(16.0, 8.0));
+                ui.painter().rect_filled(r, 6.0, p.bg);
+                ui.painter().rect_stroke(r, 6.0, egui::Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
+                ui.painter().galley(r.min + egui::vec2(8.0, 4.0), g, p.muted);
+            }
         }
         Slot::Failed(e) => failed(ui, &e.clone(), acts),
         _ => busy(ui, "Decompiling...", &mut st.decomp),

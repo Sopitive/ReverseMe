@@ -24,6 +24,7 @@
 #include <sys/wait.h>
 #endif
 #include <unistd.h>
+#include <fcntl.h>
 #include <filesystem>
 #include <regex>
 #include "CheckRefs.h"   // names <module> check-refs
@@ -63,15 +64,14 @@ inline std::string MakeTempDir() {
 }
 
 // tools/ lives in the repo. REVERSEME_TOOLS_DIR wins; else walk up from the exe
-// (build/ -> repo), then REVERSEME_ROOT/tools.
+// (build/ -> repo). Never the current folder or REVERSEME_ROOT (the project someone opened): these scripts are run.
 inline std::string ToolsDir() {
     if (const char* e = getenv("REVERSEME_TOOLS_DIR"); e && *e) return e;
     for (std::string d = rmstore::ExeDir(); !d.empty(); ) {
         if (rmnames::FileExists(d + "/tools/ida_export_names.py")) return d + "/tools";
         size_t s = d.find_last_of('/'); if (s == std::string::npos || s == 0) break; d = d.substr(0, s);
     }
-    if (const char* r = getenv("REVERSEME_ROOT"); r && *r) return std::string(r) + "/tools";
-    return "tools";
+    return rmstore::ExeDir() + "/tools";
 }
 
 inline std::string ReadFile(const std::string& p) { std::ifstream f(p, std::ios::binary); std::ostringstream ss; ss << f.rdbuf(); return ss.str(); }
@@ -181,7 +181,9 @@ inline void DemangleAll(std::vector<Item>& items) {
     { fflush(stdout); fflush(stderr);
       pid_t pid = fork();
       if (pid == 0) {
-          if (!freopen(in.c_str(), "r", stdin) || !freopen(out.c_str(), "w", stdout) || !freopen("/dev/null", "w", stderr)) _exit(126);
+          // (descriptors, not freopen: glibc crashes on freopen of a TermSafe.h stream)
+          const int i = open(in.c_str(), O_RDONLY), o = open(out.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600), e = open("/dev/null", O_WRONLY);
+          if (i < 0 || o < 0 || e < 0 || dup2(i, 0) < 0 || dup2(o, 1) < 0 || dup2(e, 2) < 0) _exit(126);
           execlp(undname.c_str(), undname.c_str(), (char*)nullptr);
           _exit(127);
       }

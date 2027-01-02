@@ -56,6 +56,8 @@ void AddVerbsDecompile(std::vector<VerbDoc>& v) {
         "--workflow=ssa,final x64: emit one JSON control-flow graph per selected stage in pipeline order\n"
         "--ir=STAGE           x64: ssa, calls, opt1, cookie, narrow1, signature or final. Supports --linemap\n"
         "--assume=a1=7,a2=0x2 x64: specialize C or final IR for unsigned integer inputs (display only)\n"
+        "--quick              with --linemap: when the functions below this one would take long to analyse, a first\n"
+        "                     version at once, after a line {\"preview\":N} (N: functions not analysed yet). Linux only\n"
         "--linemap            dc: JSON lines instead of C: every printed line with the instructions it came from, and\n"
         "                     the instruction -> line index (the GUI's linked decompile/disassembly selection)\n"
         "--compilable         dc: print C meant to compile (the form `emit` uses)\n"

@@ -36,6 +36,8 @@ pub mod libs;
 pub mod libsrc;
 pub mod link;
 pub mod misc;
+pub mod names_merge;
+pub mod names_watch;
 pub mod nav;
 pub mod nearby;
 pub mod open;

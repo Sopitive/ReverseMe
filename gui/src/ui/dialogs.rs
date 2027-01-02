@@ -125,7 +125,7 @@ pub fn xrefs(ctx: &Context, core: &mut Core, acts: &mut Vec<Action>) {
         let p = pal(ui.ctx());
         ui.horizontal(|ui| {   // above the list: a list that fills the window would push a footer out of it
             if ui.button("Close").clicked() { keep = false; }
-            ui.label(RichText::new("Up/Down select, Enter or double-click jumps, Esc closes").color(p.muted));
+            ui.label(RichText::new("Click a place to go there. Up/Down select, Enter jumps, Esc closes").color(p.muted));
         });
         let r = ui.add(egui::TextEdit::singleline(&mut d.filter).desired_width(f32::INFINITY).hint_text("filter: type, function, instruction"));
         if !r.has_focus() { r.request_focus(); }
@@ -153,7 +153,8 @@ pub fn xrefs(ctx: &Context, core: &mut Core, acts: &mut Vec<Action>) {
                             let loc = match x.line { Some(l) => format!("line {}", l + 1), None => place(x, &va) };
                             let sel = i == d.sel;
                             let a = ui.selectable_label(sel, RichText::new(&x.kind).monospace());
-                            let b = ui.selectable_label(sel, RichText::new(loc).monospace());
+                            let b = ui.selectable_label(sel, RichText::new(loc).monospace().color(ui.visuals().hyperlink_color)).on_hover_cursor(egui::CursorIcon::PointingHand);
+                            if b.clicked() { jump = Some(x.clone()); }
                             let c = ui.selectable_label(sel, RichText::new(&x.text).monospace());
                             for resp in [a, b, c] {
                                 if resp.clicked() { d.sel = i; }

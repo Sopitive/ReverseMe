@@ -10,6 +10,7 @@
 #include "dc/LineMap.h"
 
 namespace types { class Db; }
+namespace dc { struct PrintedFn; }
 
 namespace dcbridge {
 void ObserveGraph(dc::Inspection& view, std::string stage, std::string& output);
@@ -39,7 +40,8 @@ bool Decompile(const std::string& pePath, uint32_t rva, bool ir, const NameFn& f
                std::string& out, std::string& err, const dc::Inspection* inspect = nullptr);
 // The same, also filling `lm` (`func --linemap`): the text is byte-identical to Decompile's.
 bool DecompileLineMap(const std::string& pePath, uint32_t rva, const NameFn& fnName, const NameFn& dataName,
-                      std::string& out, std::string& err, dc::LineMap& lm, const dc::Inspection* inspect = nullptr);
+                      std::string& out, std::string& err, dc::LineMap& lm, const dc::Inspection* inspect = nullptr,
+                      const std::function<void(const dc::PrintedFn&)>* printed = nullptr);   // printed: dc/Printed.h
 // The `func --linemap` JSON lines for a decompile (dc/LineMapJson.cpp): fn header (with coverage stats), one `line` record per output
 // line of `text`, then the instruction -> line `rev` records. `offset` = lines of `text` that precede the function's own text.
 std::string LineMapJsonl(const std::string& pePath, const std::string& module, uint32_t rva, const std::string& text, int offset, const dc::LineMap& lm);
@@ -167,6 +169,8 @@ void WarmSummaries(const std::string& pePath, const std::vector<uint32_t>& rvas,
 // A single `func`: when the summaries below `rva` number in the thousands (a closure the serial on-demand settle takes tens of seconds over),
 // settle them level-parallel first. Cheap and a no-op for a function with a small closure.
 void PreWarm(const std::string& pePath, uint32_t rva);
+size_t OpenBelow(const std::string& pePath, uint32_t rva);       // callees still to be analysed before `rva` can be printed
+void QuickOnly(const std::string& pePath, int depth);            // this process prints without waiting for them
 void ReloadSummaries(const std::string& pePath);   // pick up what other processes persisted since (workers forked from here then inherit it)
 bool EnsureDevirtFacts(const std::string& pePath, const std::vector<uint32_t>& allFns, int jobs, std::string& log);
 inline const char* VStatusName(int s) { switch (s) { case 1: return "exact"; case 2: return "sole"; case 3: return "candidates"; case 4: return "table"; default: return "unknown"; } }

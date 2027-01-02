@@ -5,7 +5,8 @@
 // vendors it. Search order: $REVERSEME_UNICORN (a path to libunicorn.so.2 /
 // unicorn.dll), the system library (libunicorn.so.2 / libunicorn.so: the
 // distribution's unicorn package -- no Python needed), a copy beside the program,
-// and last, for older setups, a pip-installed copy in a <repo>/tools/.uvenv venv.
+// and last, for older setups, a pip-installed copy in a tools/.uvenv venv above the
+// program (UnicornFind.h).
 //
 // Memory is mapped lazily: the first touch of any page maps it and fills it
 // with SemWorld::initByte, so image pages carry the PE bytes and everything else
@@ -17,12 +18,7 @@
 #include "dc/Passes.h"
 #include "capstone/capstone.h"
 #include <dlfcn.h>
-#ifndef _WIN32
-#include <glob.h>
-#include <unistd.h>
-#else
-#include "compat/win/rm_win_extra.h"   // rmwin::ExePath (no <windows.h> outside win_posix/win_process)
-#endif
+#include "UnicornFind.h"
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -66,6 +62,7 @@ struct Api {
     int (*emu_stop)(uc_engine*) = nullptr;
     const char* (*strerror)(int) = nullptr;
     bool ok = false;
+    void* lib = nullptr;
     std::string why;
 };
 
@@ -74,38 +71,7 @@ const Api& GetApi() {
     static bool tried = false;
     if (tried) return a;
     tried = true;
-    std::vector<std::string> cands;
-    if (const char* e = getenv("REVERSEME_UNICORN")) cands.push_back(e);
-#ifdef _WIN32
-    // unicorn.dll beside reverseme.exe or on PATH (LoadLibrary searches the exe's directory first),
-    // last a pip-installed copy in tools/.uvenv (older setups).
-    cands.push_back("unicorn.dll");
-    std::string upDir;
-    { std::string x = rmwin::ExePath(); if (!x.empty()) { x = x.substr(0, x.find_last_of("\\/")); upDir = x.substr(0, x.find_last_of("\\/")); } }
-    for (const char* root : { (const char*)getenv("REVERSEME_ROOT"), (const char*)".", upDir.empty() ? nullptr : upDir.c_str() }) {
-        if (!root) continue;
-        cands.push_back(std::string(root) + "/tools/.uvenv/Lib/site-packages/unicorn/lib/unicorn.dll");
-    }
-#else
-    cands.push_back("libunicorn.so.2"); cands.push_back("libunicorn.so");
-    // beside the program (a release ships it there) and the repo's tools/.uvenv above build/ -- found from the program's
-    // own path, so a GUI started from anywhere (no REVERSEME_ROOT, another working directory) still finds it
-    std::string self;
-    { char b[4096]; ssize_t n = readlink("/proc/self/exe", b, sizeof b - 1); if (n > 0) { b[n] = 0; self = b; } }
-    std::string exeDir = self.empty() ? std::string() : self.substr(0, self.rfind('/'));
-    if (!exeDir.empty()) { cands.push_back(exeDir + "/libunicorn.so.2"); cands.push_back(exeDir + "/lib/libunicorn.so.2"); }
-    // the repo root is any ancestor of the program (build/reverseme, a snapshot in build/snapN/, a packaged tree's bin/)
-    std::vector<std::string> roots;
-    if (const char* r = getenv("REVERSEME_ROOT")) roots.push_back(r);
-    roots.push_back(".");
-    for (std::string d = exeDir; !d.empty() && roots.size() < 8; d = d.substr(0, d.rfind('/'))) { roots.push_back(d); if (d.rfind('/') == std::string::npos || d.rfind('/') == 0) break; }
-    for (auto& rs : roots) {
-        const char* root = rs.c_str();
-        glob_t g; std::string pat = std::string(root) + "/tools/.uvenv/lib/python3*/site-packages/unicorn/lib/libunicorn.so.2";
-        if (glob(pat.c_str(), 0, nullptr, &g) == 0) for (size_t i = 0; i < g.gl_pathc; ++i) cands.push_back(g.gl_pathv[i]);
-        globfree(&g);
-    }
-#endif
+    const std::vector<std::string> cands = rmunicorn::Candidates();
     void* h = nullptr;
     for (auto& c : cands) if ((h = dlopen(c.c_str(), RTLD_NOW | RTLD_LOCAL))) break;
 #ifdef _WIN32
@@ -113,6 +79,7 @@ const Api& GetApi() {
 #else
     if (!h) { a.why = "libunicorn not found (install your distribution's unicorn package -- libunicorn.so.2 -- or set REVERSEME_UNICORN=/path/libunicorn.so.2)"; return a; }
 #endif
+    a.lib = h;
     auto S = [&](const char* n) { return dlsym(h, n); };
     a.open = (decltype(a.open))S("uc_open"); a.close = (decltype(a.close))S("uc_close");
     a.mem_map = (decltype(a.mem_map))S("uc_mem_map"); a.mem_write = (decltype(a.mem_write))S("uc_mem_write");
@@ -1322,7 +1289,9 @@ void Emu::run() {
 static std::map<uint64_t, std::string> g_memBuiltins;
 void SetSemMemBuiltins(const std::map<uint64_t, std::string>& m) { g_memBuiltins = m; }
 const std::string* SemMemBuiltin(uint64_t va) { auto it = g_memBuiltins.find(va); return it != g_memBuiltins.end() ? &it->second : nullptr; }
+void* SemUnicornLib(std::string& why) { const Api& a = GetApi(); why = a.why; return a.ok ? a.lib : nullptr; }
 bool SemEmuAvailable(std::string& why) { const Api& a = GetApi(); why = a.why; return a.ok; }
+void* SemEmuSymbol(const char* name) { const Api& a = GetApi(); return a.ok ? dlsym(a.lib, name) : nullptr; }
 
 bool SemEmuRun(Decompiler& d, const Function& lifted, const SemWorld& W, const SemOptions& o, SemRun& out) {
     const Api& a = GetApi();

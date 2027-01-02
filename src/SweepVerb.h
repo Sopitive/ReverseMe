@@ -13,6 +13,7 @@
 //   reverseme probe replay <module> <case.json>
 //   reverseme probe list   <module> [<fn>]
 
+#include "TempPath.h"
 #include "dc/Sweep.h"
 #include "dc/Bridge.h"
 
@@ -702,7 +703,7 @@ inline int RunBatch(const std::string& moduleName, const std::string& dll, const
     // the authoritative function list (.pdata + discovered + named), from a child `funcs --json`
     std::string self = hybridverb::SelfExePath();
     std::error_code ec;
-    std::string tmp = (std::filesystem::temp_directory_path(ec) / ("rm_probe_funcs_" + std::to_string(::getpid()) + ".json")).string();
+    std::string tmp = tmppath::File("probe_funcs.json");
     std::vector<std::string> fa = { self, "funcs", moduleName, "--all", "--json" };
     if (!dll.empty()) { fa.push_back("--dll"); fa.push_back(pe); }
     if (hybridverb::RunCapturing(fa, tmp) != 0) { std::cerr << "[ERROR] probe: couldn't list functions (funcs --json)\n"; return 2; }

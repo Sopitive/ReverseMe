@@ -1,14 +1,16 @@
 #pragma once
 // sdk/RefBuildIo.h -- the platform pieces of `sdk refbuild` (RefBuild.cpp): an HTTP(S) GET that follows
 // redirects, .tar.gz / .zip extraction, Python-glob / fnmatch matching, and running a tool with captured output.
+#include <cstdint>
 #include <string>
 #include <utility>
 #include <vector>
 
 namespace refbuild {
 
+struct GetOpts { const char* agent = "reverseme-refbuild"; uint64_t maxBytes = 0; bool keepTls = false; };   // maxBytes 0 = no limit; keepTls: no redirect from https to http
 // GET url (http or https, up to 10 redirects) into `dest` (written as dest.part, then renamed).
-bool Download(const std::string& url, const std::string& dest, std::string& err);
+bool Download(const std::string& url, const std::string& dest, std::string& err, const GetOpts& o = {});
 
 // Extract a .tar / .tar.gz into root: the first `strip` path components dropped; links, members whose
 // path has a '..' component, and members left with no path are skipped.

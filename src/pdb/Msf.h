@@ -43,6 +43,7 @@ struct Msf {
         if((uint64_t)numBlocks * blockSize > buf.size() + blockSize){ err = "block count exceeds file"; return false; }
 
         // The stream directory is itself a stream: its block-index array lives at block `blockMapAddr`.
+        if(numDirBytes > buf.size()){ err = "stream directory larger than the file"; return false; }
         uint32_t numDirBlocks = ceilDiv(numDirBytes, blockSize);
         std::vector<uint32_t> dirBlocks(numDirBlocks);
         const uint8_t* mapp = block(blockMapAddr);
@@ -65,6 +66,7 @@ struct Msf {
         for(uint32_t i = 0; i < numStreams; i++){
             uint32_t sz = streamSize[i];
             if(sz == 0xFFFFFFFFu){ continue; }                 // nil stream
+            if(sz > buf.size()){ err = "a stream is larger than the file"; return false; }
             uint32_t nb = ceilDiv(sz, blockSize);
             streamBlocks[i].resize(nb);
             for(uint32_t j = 0; j < nb; j++){
@@ -84,7 +86,7 @@ struct Msf {
     }
 
 private:
-    static uint32_t ceilDiv(uint32_t a, uint32_t b){ return b ? (a + b - 1) / b : 0; }
+    static uint32_t ceilDiv(uint32_t a, uint32_t b){ return b ? (uint32_t)(((uint64_t)a + b - 1) / b) : 0; }
     const uint8_t* block(uint32_t b) const {
         uint64_t off = (uint64_t)b * blockSize;
         return off < buf.size() ? &buf[off] : nullptr;

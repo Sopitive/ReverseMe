@@ -1,5 +1,6 @@
 #pragma once
 // cls/Load.h -- where the class layer's data lives and how it is read back (store + analysis cache).
+#include <unistd.h>   // getpid: two processes may write at once
 #include "cls/Merge2.h"
 #include "BinaryCache.h"
 #include <sys/stat.h>
@@ -21,7 +22,7 @@ inline std::vector<Rec> ReadCache(const std::string& sha) {
 }
 inline bool WriteCache(const std::string& sha, const std::vector<Rec>& recs, const std::string& module, std::string& err) {
     bincache::EnsureCacheDir();
-    std::string tmp = CacheFile(sha) + ".tmp", all = "{\"kind\":\"meta\",\"clsinf\":\"" + std::to_string(kInferVersion) + "\",\"module\":\"" + annot::Esc(module) + "\"}\n";
+    std::string tmp = CacheFile(sha) + "." + std::to_string((long)::getpid()) + ".tmp", all = "{\"kind\":\"meta\",\"clsinf\":\"" + std::to_string(kInferVersion) + "\",\"module\":\"" + annot::Esc(module) + "\"}\n";
     for (auto& r : recs) all += (r.kind == Rec::ClassDef ? EmitClass("define", r.c, module) : EmitMember("set", r.m, module)) + "\n";
     { std::ofstream f(tmp, std::ios::binary); if (!f) { err = "cannot write " + tmp; return false; } f.write(all.data(), (std::streamsize)all.size()); if (!f) { err = "write failed: " + tmp; return false; } }
     if (std::rename(tmp.c_str(), CacheFile(sha).c_str()) != 0) { err = "cannot rename " + tmp; return false; }
