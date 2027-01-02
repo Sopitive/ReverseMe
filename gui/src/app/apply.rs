@@ -322,7 +322,7 @@ mod store_tests {
         assert_eq!(shared_store(&exe), Some(store.clone()));
         let e = make_env(&Settings { store_mode: StoreMode::Real, ..Settings::default() }, exe.clone());
         assert_eq!(e.store_dir(), store.join("annotations"));
-        assert!(e.extra.iter().any(|(k, v)| k == "REVERSEME_CACHE_DIR" && *v == store.join("cache").to_string_lossy()));
+        assert!(e.extra.iter().any(|(k, v)| k == "REVERSEME_CACHE_DIR" && std::path::Path::new(v) == store.join("cache")));
         // the engine adds `/name` to what it is given: that has to name a file it can make
         for given in [e.extra.iter().find(|(k, _)| k == "REVERSEME_CACHE_DIR").unwrap().1.clone(), e.store_dir().to_string_lossy().into_owned()] {
             assert!(!given.starts_with(r"\\?\"), "{given}");
