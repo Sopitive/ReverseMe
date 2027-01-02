@@ -14,6 +14,7 @@
 #define REVERSEME_BINCACHE_IMPL
 #include "BinaryCache.h"
 #include "sha256.h"
+#include "mem/Mem.h"
 #include <capstone/capstone.h>
 #include <algorithm>
 #include <atomic>
@@ -538,14 +539,8 @@ int BehaveOne(BehaveEnv& env, const std::string& objData, const std::string& sym
     return code;
 }
 
-// Workers for a CPU-bound check: three quarters of the threads, so the desktop stays usable, at about 0.5 GB of free memory each.
-static int DefaultJobs() {
-    int n = std::max(2, (int)std::thread::hardware_concurrency() * 3 / 4);
-#ifdef __linux__
-    for (auto& l : Lines(ReadAll("/proc/meminfo"))) if (l.compare(0, 13, "MemAvailable:") == 0) n = std::min<int>(n, (int)std::max(1L, atol(l.c_str() + 13) / (512 * 1024)));
-#endif
-    return std::min(n, 32);
-}
+// Workers for a CPU-bound check: three quarters of the threads, so the desktop stays usable, and as memory allows.
+static int DefaultJobs() { return std::min(32, mem::Workers(std::max(2, (int)std::thread::hardware_concurrency() * 3 / 4), 512ull << 20)); }
 
 int RunBehaveVerb(const std::string& pePath, const std::string& module, int argc, char** argv) {
     if (argc < 5) { fprintf(stderr, "usage: reverseme behavecmp <module> <emit dir> <obj dir> [--rows rows.json] [--jobs N] [--seeds N] [--max-steps N] [--all] [--missing] [--fresh] [--baseline OLD/rows.json]\n"); return 1; }
@@ -659,6 +654,7 @@ int RunBehaveVerb(const std::string& pePath, const std::string& module, int argc
     auto work = [&](Shared* sh, FILE* out, bool run, bool stream) {
         size_t lastObj = (size_t)-1; Coff c;
         for (;;) {
+            if (mem::Leave()) break;
             size_t q = sh->next.fetch_add(1);
             if (q >= queue.size()) break;
             const Item& it = items[queue[q]];
@@ -738,11 +734,12 @@ int RunBehaveVerb(const std::string& pePath, const std::string& module, int argc
 #ifndef _WIN32
         size_t crashes = 0;
         int live = 0;
-        auto spawn = [&]() {
+        auto spawn = [&](int worker) {
             fs::path part = objDir.parent_path() / ("behave." + std::to_string((long)getpid()) + (run ? ".r" : ".q") + ".part" + std::to_string(parts.size()));
             parts.push_back(part);
             pid_t p = fork();
             if (p == 0) {
+                mem::BeWorker(worker);
                 FILE* f = fopen(part.string().c_str(), "w");
                 if (!f) _exit(3);
                 work(sh, f, run, false);
@@ -751,7 +748,7 @@ int RunBehaveVerb(const std::string& pePath, const std::string& module, int argc
             }
             if (p > 0) ++live;
         };
-        for (int k = 0; k < jobs && (size_t)k < std::max<size_t>(1, queue.size()); ++k) spawn();
+        for (int k = 0; k < jobs && (size_t)k < std::max<size_t>(1, queue.size()); ++k) spawn(k);
         const size_t before = sh->same.load() + sh->partial.load() + sh->differs.load() + sh->uncheckable.load();
         size_t shown = (size_t)-1;
         auto shownAt = t0 - std::chrono::seconds(10);
@@ -763,7 +760,7 @@ int RunBehaveVerb(const std::string& pePath, const std::string& module, int argc
                 bool bad = !WIFEXITED(st) || WEXITSTATUS(st) != 0;
                 if (bad) {
                     ++crashes;
-                    if (crashes <= 200 && sh->next.load() < queue.size() + (size_t)jobs) spawn();   // the queue may still hold work
+                    if (crashes <= 200 && sh->next.load() < queue.size() + (size_t)jobs) spawn(0);   // the queue may still hold work
                 }
                 continue;
             }

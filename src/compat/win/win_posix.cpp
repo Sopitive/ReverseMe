@@ -113,6 +113,14 @@ int rmwin_kill(int pid, int sig) {
     return 0;
 }
 
+// for mem/Mem.h: what programs can still get is bounded by the free RAM and by what may be committed
+bool rmwin_memory(unsigned long long* total, unsigned long long* avail) {
+    MEMORYSTATUSEX m{}; m.dwLength = sizeof m; if (!GlobalMemoryStatusEx(&m)) return false;
+    *total = m.ullTotalPhys; *avail = m.ullAvailPhys < m.ullAvailPageFile ? m.ullAvailPhys : m.ullAvailPageFile; return true;
+}
+unsigned long long rmwin_own_memory() {
+    PROCESS_MEMORY_COUNTERS_EX c{}; return GetProcessMemoryInfo(GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS*)&c, sizeof c) ? c.PrivateUsage : 0;
+}
 long rmwin_nprocs(void) { unsigned n = std::thread::hardware_concurrency(); return n ? (long)n : 1; }
 
 const char* rmwin_strsignal(int sig) {

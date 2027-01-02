@@ -3,6 +3,7 @@
 // only when RM_NO_LIVE is 0 under RM_LINUX (see build.sh / rm_config.h). It is
 // deliberately self-contained POSIX and does not use the Win32 compat shims.
 
+#include "mem/Mem.h"
 #include "live/QueuedTrap.h"
 #include "TempPath.h"
 #include "LiveLinux.h"
@@ -533,6 +534,7 @@ void SeizeThreads() {
         if (e->d_name[0] == '.') continue;
         pid_t t = atoi(e->d_name);
         if (!t) continue;
+        mem::Spare() = true;
         if (ptrace(PTRACE_SEIZE, t, 0, (void*)(long)PTRACE_O_TRACECLONE) == 0)
             g.tids[t] = true;
     }
@@ -2137,6 +2139,7 @@ int Profile(const std::vector<std::string>& args) {
                 pid_t t = (pid_t)atoi(e->d_name); if (!t) continue;
                 if (!opt.onlyTids.empty() && !opt.onlyTids.count(t)) continue;
                 if (seized.count(t)) continue;
+                mem::Spare() = true;
                 if (ptrace(PTRACE_SEIZE, t, 0, 0) == 0) seized.insert(t);
             }
             closedir(d);

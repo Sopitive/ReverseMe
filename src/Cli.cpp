@@ -5795,13 +5795,14 @@ static void ParseGrepFlags(std::vector<std::string>& pos, int argc, char** argv,
         else if (a == "--jobs" && i + 1 < argc) jobs = atoi(argv[++i]);
         else pos.push_back(a); }
 }
+#include "mem/Mem.h"
 static int DefaultJobs(int jobs) { if (jobs > 0) return jobs > 32 ? 32 : jobs;
     // REVERSEME_JOBS env caps worker threads globally (throttle without --jobs).
     { const char* b = getenv("REVERSEME_JOBS");
       if (b && *b) { int e = atoi(b); if (e > 0) return e > 32 ? 32 : e; } }
     // Conservative default: use at most HALF the cores, capped at 8, so a big sweep
     // never pegs the whole PC. (Override up with --jobs or REVERSEME_JOBS when idle.)
-    unsigned hw = std::thread::hardware_concurrency(); int j = hw > 3 ? (int)(hw / 2) : 1; return j > 8 ? 8 : j; }
+    unsigned hw = std::thread::hardware_concurrency(); int j = hw > 3 ? (int)(hw / 2) : 1; return mem::Workers(j > 8 ? 8 : j, 256ull << 20); }
 
 // decompilegrep <module> "<pattern>" [--regex] [--name <substr>] [--max N] [--context K] [--jobs J] [--dll <path>]
 // NATIVE: decompile every function (in-process, parallel) and grep the pseudo-C for <pattern>. Literal
@@ -8813,6 +8814,7 @@ static bool OpenIndexFor(const std::string& modName, const std::string& dllPath,
     return true;
 }
 
+#include "mem/Mem.h"
 #include "XMatch.h"       // xdiff: cross-architecture matching from fingerprints
 #include "rm_dc_stamp.h"   // RM_DC_STAMP: the decompiler's content hash -- a fingerprint cache key
 #ifndef _WIN32
@@ -8826,7 +8828,7 @@ static std::vector<int> XdRunAll(const std::vector<std::vector<std::string>>& cm
     std::vector<int> rc(cmds.size(), -1); std::map<pid_t, size_t> live; size_t next = 0;
     fflush(stdout); fflush(stderr);
     while (next < cmds.size() || !live.empty()) {
-        while (next < cmds.size() && (int)live.size() < jobs) {
+        while (next < cmds.size() && (int)live.size() < jobs && (live.empty() || mem::Fits(0))) {
             pid_t p = fork();
             if (p == 0) {
                 int fd = open(logs[next].c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);

@@ -7,6 +7,7 @@
 //
 // Exceptions need no hooks here: the kernel reports each one before the program sees it (first chance), and again when
 // nothing handled it (second chance: the program is about to die).
+#include "mem/Mem.h"
 #include "live/Debug.h"
 #include "live/DebugInt.h"
 #include "live/OsWin.h"
@@ -124,6 +125,7 @@ std::string Debugger::attach(int pid) {
         { std::lock_guard<std::mutex> g(bpMu_); bps_.clear(); }
         exc_ = Exc{}; passOnce_.clear(); threadNames_.clear(); suspended_.clear(); deferred_.clear();
         win_ = std::make_shared<Win>(); oldSw_.clear();
+        mem::Spare() = true;
         if (!DebugActiveProcess((DWORD)pid)) {
             DWORD e = GetLastError(); win_.reset();
             return Fail("cannot debug process " + std::to_string(pid) + ": " + liveos::ErrText(e) +
@@ -152,6 +154,7 @@ std::string Debugger::launch(const liveos::SpawnArgs& a, int& pid) {
         exc_ = Exc{}; passOnce_.clear(); threadNames_.clear(); suspended_.clear(); deferred_.clear(); reason_.clear();
         win_ = std::make_shared<Win>(); oldSw_.clear();
         std::string err;
+        mem::Spare() = true;
         liveos::SpawnArgs b = a; b.env.push_back({ "_NO_DEBUG_HEAP", "1" });   // the same heap as without a debugger
         if (!liveos::Spawn(b, DEBUG_ONLY_THIS_PROCESS, pid, err)) { win_.reset(); return Fail(err); }
         DebugSetProcessKillOnExit(FALSE);

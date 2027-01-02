@@ -172,6 +172,29 @@ def damaged():
     (d / "wrap.so").write_bytes((eh + ph).ljust(0x1000, b"A"))
     for v in (("sections",), ("func", "0x1000")): r = on(v[0], d / "wrap.so", *v[1:]); check(f"ELF segment that ends past the address space: `{v[0]}`", not crashed(r), r)
 
+    # ELF: more parts than the converted file's header has room for; frame records that lead back to themselves; one symbol table listed 400 times
+    def elf(ph, sec, blob):      # blob lies at 0x4000 of the file; ph: type flags offset address size-in-file size; sec: name type flags address offset size link
+        names = b"\0"; rec = []
+        for s in [*sec, (".shstrtab", 3, 0, 0, None, 0, 0)]: rec.append((len(names), s)); names += s[0].encode() + b"\0"
+        at = 0x4000 + len(blob); sh = (at + len(names) + 15) & ~15
+        h = b"\x7fELF\2\1\1" + bytes(9) + q("<HHIQQQIHHHHHH", 3, 62, 1, 0x1000, 64, sh, 0, 64, 56, len(ph), 64, len(rec) + 1, len(rec)) + b"".join(q("<IIQQQQQQ", a, b, o, v, v, fs, ms, 0x1000) for a, b, o, v, fs, ms in ph)
+        f = (h.ljust(0x4000, b"\0") + blob + names).ljust(sh, b"\0") + bytes(64)
+        for n, (_, ty, fl, va, off, size, link) in rec: f += q("<IIQQQQIIQQ", n, ty, fl, va, at if off is None else off, len(names) if off is None else size, link, 0, 1, 24 if ty == 2 else 0)
+        return f
+    def small(ph=(), sec=(), tail=b"", syms=1, tables=1):
+        blob = b"\x31\xc0\xc3".ljust(0x1000, b"\xcc") + bytes(24) + q("<IBBHQQ", 1, 0x12, 0, 1, 0x1000, 3) * syms; st = 0x4000 + len(blob); blob = (blob + b"\0f\0").ljust(0x2000, b"\0") + tail
+        return elf([(1, 4, 0, 0, 0x1000, 0x1000), (1, 5, 0x4000, 0x1000, 0x1000, 0x1000), *ph], [(".strtab", 3, 0, 0, st, 3, 0), (".text", 1, 6, 0x1000, 0x4000, 0x1000, 0), *sec] + [(".symtab", 2, 0, 0, 0x5000, 24 + 24 * syms, 1)] * tables, blob)
+    def empty(n):      # segments without bytes in front of the code: the output does not grow while their headers are written
+        blob = b"\x31\xc0\xc3".ljust(0x1000, b"\xcc") + bytes(24) + q("<IBBHQQ", 1, 0x12, 0, 1, 0x200000, 3) + b"\0f\0"
+        return elf([(1, 4, 0, 0x10000 + i * 0x2000, 0, 0x1000) for i in range(n)] + [(1, 5, 0x4000, 0x200000, 0x1000, 0x1000)], [(".text", 1, 6, 0x200000, 0x4000, 0x1000, 0), (".symtab", 2, 0, 0, 0x5000, 48, 3), (".strtab", 3, 0, 0, 0x5030, 3, 0)], blob)
+    frames = lambda b: dict(ph=[(1, 4, 0x6000, 0x3000, 0x100, 0x100)], sec=[(".eh_frame", 1, 2, 0x3000, 0x6000, len(b), 0)], tail=b.ljust(0x1000, b"\0"))
+    leb = lambda v: bytes([v & 127 | (128 if v >> 7 else 0)]) + (leb(v >> 7) if v >> 7 else b"")
+    cie = q("<II", 13, 0) + b"\1zR\0\1\x78\x10\1\x1b"; loop = b"\x0f" + leb((1 << 64) - 11); fde = q("<IIiI", 13 + len(loop), len(cie) + 4, 0x1000 - (0x3000 + len(cie) + 8), 16) + b"\0" + loop
+    for n, what, b in (("seg", "60 empty segments", empty(60)), ("seg2", "18 empty segments", empty(18)),
+                       ("len", "a frame record of length -12", small(**{**frames(q("<Iq", 0xFFFFFFFF, -12)), "sec": [(".eh_frame", 1, 2, 0x3000, 0x6000, 8, 0)]})), ("expr", "a frame expression of length -11", small(**frames(cie + fde))), ("tab", "the same symbols 400 times", small(syms=100, tables=400))):
+        (d / (n + ".so")).write_bytes(b); r = on("funcs", d / (n + ".so"), timeout=20, mem=3 << 30); check(f"ELF with {what}: `funcs`", not crashed(r) and (n[:3] != "seg" or b"more parts than" in r[1] + r[2]), r)
+    (d / "fine.so").write_bytes(small()); r = on("funcs", d / "fine.so"); check("the same ELF without damage lists its function", r[0] == 0 and b"0x1000" in r[1], r)
+
     msf(d / "h.pdb", dirbytes=0xFFFFFFF0); p = pe(d / "h.dll", pdb="h.pdb"); r = run("symbolize", p, "0x1000", "--pdb", d / "h.pdb", mem=3 << 30); check("PDB whose directory claims 4 GB", not crashed(r), r)
     w = b"\0asm\1\0\0\0" + b"\x01\x04\x01\x60\x00\x00" + b"\x03\x02\x01\x00" + b"\x0a\x06\x01\xff\xff\xff\x7f\x00"; (d / "f.wasm").write_bytes(w); r = run("wasm", d / "f.wasm", "--dis", "0"); check("WebAssembly function longer than the file is refused", not crashed(r) and r[0] != 0, r)
 

@@ -13,6 +13,7 @@
 #include "dc/Dc.h"
 #include "dc/RetUse.h"
 #include "types/Db.h"
+#include "mem/Mem.h"
 #include <algorithm>
 #include <cerrno>
 #include <chrono>
@@ -110,6 +111,7 @@ struct Worker {
     rmwin::Child ch;   // pid is just an alive marker (1) on Windows
 #endif
     std::string buf;
+    int k = 0;   // which worker; number 0 never waits for memory
     bool busy = false; uint32_t cur = 0; uint8_t op = 0; double t0 = 0;
 };
 
@@ -125,7 +127,7 @@ bool Spawn(Worker& w, const std::string& pe, const std::string& fnDir) {
     std::vector<std::string> a = { rmwin::ExePath(), "__emitworker", pe, fnDir, g_workerArgs.module, g_workerArgs.base };
     if (g_workerArgs.types) { a.push_back("--types"); if (!dcbridge::Types()->user()) a.push_back("--no-user-types"); }
     else if (g_workerArgs.user) a.push_back("--user-types");   // only user-supplied types (Db::UserOnly)
-    w = Worker();
+    { const int k = w.k; w = Worker(); w.k = k; }
     if (!rmwin::SpawnPiped(a, w.ch)) return false;
     w.pid = 1; w.to = w.ch.to; w.from = w.ch.from;
     return true;
@@ -146,12 +148,12 @@ bool Spawn(Worker& w, const std::string& pe, const std::string& fnDir) {
     pid_t pid = fork();
     if (pid < 0) return false;
     if (pid == 0) {
-        close(a[1]); close(b[0]);
+        close(a[1]); close(b[0]); mem::BeWorker(w.k);
         WorkerLoop(pe, fnDir, a[0], b[1]);
         _exit(0);
     }
     close(a[0]); close(b[1]);
-    w = Worker(); w.pid = pid; w.to = a[1]; w.from = b[0];
+    { const int k = w.k; w = Worker(); w.k = k; } w.pid = pid; w.to = a[1]; w.from = b[0];
     return true;
 }
 
@@ -169,7 +171,16 @@ struct Job { uint8_t op; uint32_t rva; };
 // as synthetic lines ("timeout"/"crash"). Returns false when workers cannot be started.
 bool RunPool(const std::string& pe, const std::string& fnDir, std::deque<Job> jobs, int nw, double timeoutS,
              const std::function<void(const std::vector<std::string>&)>& onLine, const char* phase) {
+    const uint64_t kEach = 192ull << 20;   // memory one worker needs, about
+    const int want = nw; nw = mem::Workers(nw, kEach); mem::Say(nw, want);
     std::vector<Worker> ws((size_t)nw);
+    // lets an idle worker save what it has settled and go
+    auto rest = [](Worker& w) { close(w.to); w.to = -1; char buf[4096]; while (read(w.from, buf, sizeof buf) > 0) {} Reap(w, false); };
+    double shortSince = 0, lastMore = Now();
+#ifndef _WIN32
+    mem::NewGroup();
+#endif
+    for (size_t i = 0; i < ws.size(); ++i) ws[i].k = (int)i;
     for (auto& w : ws) if (!Spawn(w, pe, fnDir)) { fprintf(stderr, "[ERROR] fork failed\n"); return false; }
     size_t total = jobs.size(), done = 0, crashes = 0;
     double start = Now(), lastReport = start;
@@ -179,7 +190,17 @@ bool RunPool(const std::string& pe, const std::string& fnDir, std::deque<Job> jo
         w.busy = false; ++done;
     };
     for (;;) {
+        // little memory left: idle workers go, one stays. Room again: one more at a time.
+        if (!mem::Tight()) shortSince = 0; else if (shortSince == 0) shortSince = Now();
+        const bool tight = shortSince != 0 && Now() - shortSince > 1;
+        int alive = 0; for (auto& w : ws) alive += w.pid >= 0;
+        if (!tight && shortSince == 0 && alive < want && jobs.size() > (size_t)alive && Now() - lastMore > 0.7 && mem::Fits(2 * kEach)) {
+            lastMore = Now();
+            auto i = std::find_if(ws.begin(), ws.end(), [](const Worker& w) { return w.pid < 0; }); if (i == ws.end()) { ws.emplace_back(); i = ws.end() - 1; i->k = (int)ws.size() - 1; }
+            if (Spawn(*i, pe, fnDir)) ++alive;
+        }
         for (auto& w : ws) {
+            if (tight && !w.busy && w.pid >= 0 && alive > 1 && (w.k || jobs.empty())) { rest(w); --alive; continue; }
             if (w.busy || w.pid < 0 || jobs.empty()) continue;
             Job j = jobs.front(); jobs.pop_front();
             uint8_t msg[5]; msg[0] = j.op; memcpy(msg + 1, &j.rva, 4);
@@ -207,6 +228,7 @@ bool RunPool(const std::string& pe, const std::string& fnDir, std::deque<Job> jo
 #endif
         for (size_t i = 0; i < ws.size(); ++i) {
             Worker& w = ws[i];
+            if (w.pid < 0) continue;
             if (RM_READY(i)) {
                 char buf[65536];
                 ssize_t n = read(w.from, buf, sizeof buf);
@@ -256,8 +278,8 @@ bool RunPool(const std::string& pe, const std::string& fnDir, std::deque<Job> jo
         }
     }
     // let the workers flush their summaries
-    for (auto& w : ws) { close(w.to); w.to = -1; }
-    for (auto& w : ws) { char buf[4096]; while (read(w.from, buf, sizeof buf) > 0) {} Reap(w, false); }
+    for (auto& w : ws) if (w.pid >= 0) { close(w.to); w.to = -1; }
+    for (auto& w : ws) if (w.pid >= 0) { char buf[4096]; while (read(w.from, buf, sizeof buf) > 0) {} Reap(w, false); }
     fprintf(stderr, "[%s] %zu functions in %.1f s\n", phase, total, Now() - start);
     return true;
 }

@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -682,23 +683,30 @@ std::vector<std::pair<uint32_t, uint32_t>> PdataExtents(const Image& im) {
 
 InlineScan ScanInlines(const Image& im, const std::vector<std::pair<uint32_t, uint32_t>>& fns, const InlineOptions& o) {
     InlineScan R;
+    static const bool progress = getenv("REVERSEME_DEVIRT_PROGRESS") != nullptr;
+    auto say = [&](const char* what) { if (progress) fprintf(stderr, "[inlines] %s: %zu instructions, %.0f MB\n", what, (size_t)R.insns, mem::Own() / 1048576.0); };
+    say("start");
     std::vector<Fn> F(fns.size());
     {
         for (size_t i = 0; i < fns.size(); ++i) { F[i].begin = fns[i].first; F[i].end = fns[i].second; }
         // decoding is per function: each worker has its own capstone handle
         ParallelChunks(fns.size(), 256, [&](size_t lo, size_t hi) {
-            Dec d;
+            Dec d; std::vector<Ins> one;   // (decoded here, then kept at its exact size: a big program has over ten million instructions)
             for (size_t i = lo; i < hi; ++i) {
-                d.run(im, F[i].begin, F[i].end, F[i].in);
-                while (!F[i].in.empty() && F[i].in.back().nop) F[i].in.pop_back();
+                one.clear();
+                d.run(im, F[i].begin, F[i].end, one);
+                while (!one.empty() && one.back().nop) one.pop_back();
+                F[i].in.assign(one.begin(), one.end());
                 Normalise(F[i]);
                 for (size_t k = 0; k < F[i].in.size(); ++k)
                     if (uint32_t e = EventKey(F[i].in[k])) F[i].ev.push_back({e, (int)k});
+                F[i].ev.shrink_to_fit();
             }
         });
         size_t off = 0;
         for (size_t i = 0; i < fns.size(); ++i) { F[i].off = off; off += F[i].in.size(); }
         R.insns = off;
+        say("decoded");
     }
     R.functions = F.size();
     // bigram index over the whole stream: (hash << 32 | stream index of the first instruction)
@@ -725,6 +733,7 @@ InlineScan ScanInlines(const Image& im, const std::vector<std::pair<uint32_t, ui
         if ((int)base[i].n() >= o.minLen && (int)base[i].n() <= o.maxLen) T.push_back(base[i]);
     }
     R.templates = T.size();
+    say("templates");
     if (o.clones) { std::vector<Tmpl> C = o.cloneEvents ? MineEventClones(F, base, o) : MineClones(F, base, o); R.cloneTemplates = C.size(); for (auto& c : C) T.push_back(std::move(c)); }
     for (auto& t : T) {
         if (t.kind != 't') continue;
@@ -775,6 +784,22 @@ InlineScan ScanInlines(const Image& im, const std::vector<std::pair<uint32_t, ui
     };
     // every template is matched independently of the others: the per-template site lists are joined in template order,
     // which is the order the serial loop produced
+    // one site per (function, template, overlapping region) of a list sorted by function, template and start: the one with most exact
+    // instructions, then most matched
+    auto oneEach = [](std::vector<InlineSite>& v) {
+        size_t n = 0;   // (in place: the whole list is over a gigabyte on a big program)
+        for (auto& s : v) {
+            if (n && v[n - 1].func == s.func && v[n - 1].tmpl == s.tmpl && s.start < v[n - 1].end) {
+                InlineSite& k = v[n - 1];
+                if (std::make_pair(s.exact, s.matched) > std::make_pair(k.exact, k.matched)) k = std::move(s);
+                else { k.start = std::min(k.start, s.start); }
+                continue;
+            }
+            if (&v[n] != &s) v[n] = std::move(s);
+            ++n;
+        }
+        v.erase(v.begin() + (std::ptrdiff_t)n, v.end());
+    };
     std::vector<std::vector<InlineSite>> perT(T.size()); std::vector<char> genT(T.size(), 0);
     auto matchOne = [&](size_t ti) {
         const Tmpl& t = T[ti]; std::vector<InlineSite>& sink = perT[ti];
@@ -836,27 +861,28 @@ InlineScan ScanInlines(const Image& im, const std::vector<std::pair<uint32_t, ui
             }
         }
     };
-    ParallelFor(T.size(), matchOne);
-    for (size_t ti = 0; ti < T.size(); ++ti) {
-        R.generic += genT[ti];
-        for (auto& x : perT[ti]) R.sites.push_back(std::move(x));
+    say("indexed");
+    ParallelFor(T.size(), [&](size_t ti) { matchOne(ti); perT[ti].shrink_to_fit(); });
+    say("matched");
+    if (progress) { size_t n = 0, by = 0; for (auto& v : perT) for (auto& s : v) { ++n; by += sizeof s + s.insns.capacity() * 4 + (s.bindings.capacity() > 15 ? s.bindings.capacity() + 1 : 0); } fprintf(stderr, "[inlines] %zu templates, %zu sites found, %.0f MB\n", T.size(), n, by / 1048576.0); }
+    // the instructions, templates and indexes are done with
+    auto free = [](auto& v) { std::remove_reference_t<decltype(v)>().swap(v); };
+    free(T); free(base); free(F); free(bi); free(ei); free(evFn); free(evPos); free(cleanLen); free(callersOf);
+    mem::GiveBack();
+    {
+        size_t n = 0; for (auto& v : perT) n += v.size();
+        R.sites.reserve(n);
+        for (size_t ti = 0; ti < perT.size(); ++ti) {
+            R.generic += genT[ti];
+            for (auto& x : perT[ti]) R.sites.push_back(std::move(x));
+            free(perT[ti]);
+        }
     }
-    // one site per (function, template, overlapping region): the one with most exact instructions, then most matched
+    say("joined");
     std::sort(R.sites.begin(), R.sites.end(), [](const InlineSite& a, const InlineSite& b) {
         return a.func != b.func ? a.func < b.func : a.tmpl != b.tmpl ? a.tmpl < b.tmpl : a.start < b.start; });
-    {
-        std::vector<InlineSite> keep;
-        for (auto& s : R.sites) {
-            if (!keep.empty() && keep.back().func == s.func && keep.back().tmpl == s.tmpl && s.start < keep.back().end) {
-                InlineSite& k = keep.back();
-                if (std::make_pair(s.exact, s.matched) > std::make_pair(k.exact, k.matched)) k = std::move(s);
-                else { k.start = std::min(k.start, s.start); }
-                continue;
-            }
-            keep.push_back(std::move(s));
-        }
-        R.sites.swap(keep);
-    }
+    oneEach(R.sites);
+    say("one each");
     // exclusive cover: the better-fitting template owns the instructions it matched; one that mostly re-uses owned instructions is
     // the bigger body around the real inlinee (or a sibling sharing a nested body), not another inlined function
     {
@@ -880,12 +906,16 @@ InlineScan ScanInlines(const Image& im, const std::vector<std::pair<uint32_t, ui
             if (owned > o.ownFrac * mine) { drop[oi] = 1; continue; }
             for (uint32_t r : x.insns) if (r) own[r] = x.tmpl;
         }
-        std::vector<InlineSite> keep;
-        for (size_t a = 0; a < R.sites.size(); ++a) if (!drop[a]) keep.push_back(std::move(R.sites[a]));
-        R.sites.swap(keep);
+        size_t n = 0;
+        for (size_t a = 0; a < R.sites.size(); ++a) if (!drop[a]) { if (n != a) R.sites[n] = std::move(R.sites[a]); ++n; }
+        R.sites.erase(R.sites.begin() + (std::ptrdiff_t)n, R.sites.end());
+        R.sites.shrink_to_fit();
     }
     std::sort(R.sites.begin(), R.sites.end(), [](const InlineSite& a, const InlineSite& b) {
         return a.func != b.func ? a.func < b.func : a.start != b.start ? a.start < b.start : a.tmpl < b.tmpl; });
+    mem::GiveBack();
+    if (progress) fprintf(stderr, "[inlines] %zu sites\n", R.sites.size());
+    say("done");
     return R;
 }
 

@@ -2,6 +2,7 @@
 //
 // dc/Par.h — a small thread fan-out for the whole-module passes (inline scan, ...).
 //
+#include "mem/Mem.h"
 #include <algorithm>
 #include <atomic>
 #include <cstdlib>
@@ -14,7 +15,7 @@ namespace dc {
 inline size_t ParJobs() {
     if (const char* e = getenv("REVERSEME_JOBS")) { int j = atoi(e); if (j > 0) return (size_t)std::min(j, 32); }
     unsigned hw = std::thread::hardware_concurrency();
-    return std::min<size_t>(hw ? hw : 1, 8);
+    return (size_t)mem::Workers((int)std::min(hw ? hw : 1, 8u), 64ull << 20);
 }
 
 // body(i) for i in [0, n), dynamically scheduled; the caller keeps its results in per-index slots so the outcome is

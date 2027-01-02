@@ -1,5 +1,6 @@
 // live/DebugLinux.cpp -- the debugger's Linux backend (ptrace): attach, events, stopping and resuming threads, single
 // steps, debug registers, exceptions through Wine's dispatcher. The shared part is Debug.cpp; see Debug.h.
+#include "mem/Mem.h"
 #include "live/Debug.h"
 #ifndef _WIN32
 #include "live/DebugInt.h"
@@ -65,6 +66,7 @@ void Debugger::passTrap(int tid) { contThread(tid, SIGTRAP); }
 
 // ---- attach / detach ---------------------------------------------------------------------------------------------
 std::string Debugger::attach(int pid) {
+    mem::Spare() = true;   // ending here could take the other program along
     return post([this, pid] {
         if (pid_ == pid && state_ != State::Exited) return std::string("\"ok\":true,\"already\":true");
         if (pid_) detach();

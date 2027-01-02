@@ -68,6 +68,8 @@ void AddEnvVars(std::vector<EnvVar>& v) {
         "high (needs privilege). Keeps big scans from lagging the desktop."});
     v.push_back({"REVERSEME_JOBS", P, "upper limit on worker threads for the heavy scan verbs (dgrep,\n"
         "callchain, digest, ripxref, index)."});
+    v.push_back({"REVERSEME_KEEP_FREE", P, "MB of memory to leave free for other programs (default: an eighth of\n"
+        "the RAM, 512 to 4096). Below it, work runs in fewer processes; 0 = off."});
     v.push_back({"REVERSEME_NO_CACHE", P, "1 = bypass the analysis index and the decompile cache (always scan\n"
         "live; slow). Useful to rule out a stale cache."});
     v.push_back({"REVERSEME_NO_AUTOINDEX", P, "1 = use an existing index but never build one automatically."});

@@ -622,7 +622,9 @@ fn main_panes(ctx: &Context, core: &mut Core, mem: &mut UiMem, acts: &mut Vec<Ac
     let p = pal(ctx);
     let mut v = Viewer { l, hexed: &mut core.hexed, settings: &mut core.settings, comment_buf: &mut mem.comment_buf, console_server: &mut mem.console_server, log: &mut core.log, server_log, tools: tools.as_deref(), focus_filter, acts, moves: vec![] };
     egui::CentralPanel::default().frame(egui::Frame::new().fill(gap_color(&p))).show(ctx, |ui| {
-        egui_dock::DockArea::new(&mut dock.state).id(egui::Id::new(("dock", &name))).style(dock_style(ctx, &p))
+        let style = dock_style(ctx, &p);
+        dock.wheel(ctx, style.tab_bar.height);
+        egui_dock::DockArea::new(&mut dock.state).id(egui::Id::new(("dock", &name))).style(style)
             .show_leaf_close_all_buttons(false).show_leaf_collapse_buttons(false).show_secondary_button_hint(false).secondary_button_on_modifier(false).secondary_button_context_menu(false)
             .window_bounds(area).show_inside(ui, &mut v);
         if p.gap >= 2.0 { for n in dock.state.main_surface().iter() {
