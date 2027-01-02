@@ -13,6 +13,7 @@
 #include <map>
 #include <thread>
 #include "rm_win_extra.h"
+#include "mem/Mem.h"
 
 namespace rmwin {
 
@@ -210,7 +211,7 @@ std::vector<int> RunAllRedirected(const std::vector<std::vector<std::string>>& c
     std::vector<std::pair<HANDLE, size_t>> live;
     size_t next = 0;
     while (next < cmds.size() || !live.empty()) {
-        while (next < cmds.size() && (int)live.size() < jobs) {
+        while (next < cmds.size() && (int)live.size() < jobs && (live.empty() || mem::Fits(0))) {
             SECURITY_ATTRIBUTES sa{ sizeof sa, nullptr, TRUE };
             HANDLE out = CreateFileW(Wide(files[next]).c_str(), GENERIC_WRITE, FILE_SHARE_READ, &sa, CREATE_ALWAYS, 0, nullptr);
             STARTUPINFOW si{}; si.cb = sizeof si; si.dwFlags = STARTF_USESTDHANDLES;

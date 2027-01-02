@@ -11,6 +11,7 @@
 #include "EmitLayout.h"
 #include "dc/Bridge.h"
 #include "sha256.h"
+#include "mem/Mem.h"
 #include <capstone/capstone.h>
 #include <algorithm>
 #include <atomic>
@@ -120,7 +121,7 @@ void RunPool(const std::vector<std::vector<std::string>>& cmds, const std::vecto
     std::map<pid_t, size_t> live;
     size_t next = 0;
     while (next < cmds.size() || !live.empty()) {
-        while (next < cmds.size() && (int)live.size() < jobs) {
+        while (next < cmds.size() && (int)live.size() < jobs && (live.empty() || mem::Fits(0))) {
             pid_t p = fork();
             if (p == 0) {
                 if (chdir(cwd.c_str()) != 0) _exit(126);

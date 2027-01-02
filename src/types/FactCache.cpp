@@ -12,6 +12,7 @@
 #include "dc/Dc.h"
 #include "dc/RetUse.h"
 #include "sha256.h"
+#include "mem/ForkPool.h"
 #include "rm_version.h"   // RM_VERSION_STR -- the facts cache is keyed on the tool version (see ToolId)
 #include <algorithm>
 #include <atomic>
@@ -165,19 +166,9 @@ std::vector<int> SccLevels(const std::vector<std::vector<int>>& g) {
 }
 namespace {
 
-// Workers this machine can hold: each keeps a few hundred MB of its own while it analyses large functions.
-int DefaultJobs() {
-    int n = (int)std::max(1u, std::thread::hardware_concurrency());
-#ifdef __linux__
-    if (FILE* f = fopen("/proc/meminfo", "r")) {
-        char l[128]; long kb = 0;
-        while (fgets(l, sizeof l, f)) if (sscanf(l, "MemAvailable: %ld kB", &kb) == 1) break;
-        fclose(f);
-        if (kb > 0) n = (int)std::min<long>(n, std::max(1L, kb / (768 * 1024)));
-    }
-#endif
-    return n;
-}
+// What one worker needs, about: up to a few hundred MB of its own while it analyses large functions.
+constexpr uint64_t kFactWorker = 384ull << 20;
+int DefaultJobs() { return (int)std::max(1u, std::thread::hardware_concurrency()); }   // as many as there is memory for: mem/ForkPool.h
 
 FnFacts ExtractOne(dc::Decompiler& d, uint32_t rva) {
     FnFacts f; std::string err;
@@ -189,53 +180,26 @@ FnFacts ExtractOne(dc::Decompiler& d, uint32_t rva) {
 // Extract `todo` in `nw` forked workers that take functions from a shared counter; what arrives goes to `add`.
 // False: a worker died (its unsent functions are missing from what was added).
 bool RunForked(dc::Decompiler& d, const std::vector<uint32_t>& todo, int nw, const std::function<void(FnFacts&&)>& add) {
-    using Ctr = std::atomic<uint32_t>;
-    void* m = mmap(nullptr, sizeof(Ctr), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
-    if (m == MAP_FAILED) return false;
-    Ctr* next = new (m) Ctr(0);
-    struct Wk { pid_t pid; int fd; std::vector<uint8_t> buf; };
-    std::vector<Wk> ws; bool ok = true;
-    fflush(nullptr);
-    for (int w = 0; w < nw; ++w) {
-        int p[2]; if (pipe(p) != 0) break;
-        pid_t pid = fork();
-        if (pid < 0) { close(p[0]); close(p[1]); break; }
-        if (pid == 0) {
-            close(p[0]); std::vector<uint8_t> buf;
-            auto flush = [&] { for (size_t o = 0; o < buf.size();) { ssize_t n = write(p[1], buf.data() + o, buf.size() - o); if (n <= 0) _exit(1); o += (size_t)n; } buf.clear(); };
-            for (uint32_t i; (i = next->fetch_add(1)) < todo.size();) {
-                std::vector<uint8_t> rec; PutFacts(rec, ExtractOne(d, todo[i]));
-                W{ buf }.u32((uint32_t)rec.size()); buf.insert(buf.end(), rec.begin(), rec.end());
-                if (buf.size() > (1u << 16)) flush();
-            }
-            flush(); close(p[1]); _exit(0);
+    mem::Pool pool;
+    if (!mem::ForkPool(todo.size(), nw, kFactWorker, [&](const std::function<bool(uint32_t&)>& take, int fd) {
+        std::vector<uint8_t> buf;
+        auto flush = [&] { if (!mem::SendAll(fd, buf.data(), buf.size())) _exit(1); buf.clear(); };
+        for (uint32_t i; take(i);) {
+            std::vector<uint8_t> rec; PutFacts(rec, ExtractOne(d, todo[i]));
+            W{ buf }.u32((uint32_t)rec.size()); buf.insert(buf.end(), rec.begin(), rec.end());
+            if (buf.size() > (1u << 16)) flush();
         }
-        close(p[1]); ws.push_back({ pid, p[0], {} });
-    }
-    if (ws.empty()) ok = false;
-    for (size_t open = ws.size(); open;) {   // every pipe as it fills: a worker must never wait for another's reader
-        std::vector<struct pollfd> pf;
-        for (auto& w : ws) pf.push_back({ w.fd, POLLIN, 0 });   // fd -1 is skipped by poll
-        if (poll(pf.data(), pf.size(), -1) < 0) { if (errno == EINTR) continue; ok = false; break; }
-        for (size_t i = 0; i < ws.size(); ++i) {
-            if (ws[i].fd < 0 || !(pf[i].revents & (POLLIN | POLLHUP | POLLERR))) continue;
-            uint8_t tmp[1 << 16]; ssize_t n = read(ws[i].fd, tmp, sizeof tmp);
-            if (n > 0) ws[i].buf.insert(ws[i].buf.end(), tmp, tmp + n);
-            else { close(ws[i].fd); ws[i].fd = -1; --open; }
-        }
-    }
-    for (auto& w : ws) {
-        if (w.fd >= 0) close(w.fd);
-        int st = 0; if (waitpid(w.pid, &st, 0) != w.pid || !WIFEXITED(st) || WEXITSTATUS(st) != 0) ok = false;
-        const uint8_t* p = w.buf.data(); const uint8_t* end = p + w.buf.size();
+        flush();
+    }, pool)) return false;
+    for (auto& o : pool.out) {
+        const uint8_t* p = o.data(); const uint8_t* end = p + o.size();
         while (end - p >= 4) {
             uint32_t len; memcpy(&len, p, 4); p += 4; if ((size_t)(end - p) < len) break;
             const uint8_t* q = p; p += len;
             FnFacts f; if (GetFacts(q, p, f)) add(std::move(f));
         }
     }
-    munmap(m, sizeof(Ctr));
-    return ok;
+    return !pool.died;
 }
 #endif
 

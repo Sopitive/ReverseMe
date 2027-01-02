@@ -21,6 +21,7 @@
 #include <atomic>
 #include <new>
 #include "dc/Par.h"
+#include "mem/ForkPool.h"
 #include "NativeAnalyze.h"
 #ifndef _WIN32
 #include <sys/resource.h>
@@ -535,6 +536,9 @@ size_t Decompiler::openBelow(uint32_t rva) {
     return im_->pdataAt(rva) && im_->ownerOf(rva) != rva ? std::max<size_t>(open, 1000) : open;   // (inside a function: nothing is known about what it needs)
 }
 
+#ifndef _WIN32
+static constexpr uint64_t kWarmWorker = 128ull << 20;   // memory one worker needs, about
+#endif
 void Decompiler::warmSummaries(const std::vector<uint32_t>& rvas, int jobs, bool isolate, size_t minTasks) {
 #ifdef _WIN32
     (void)jobs; (void)minTasks; if (!isolate && !minTasks) warmSummaries(rvas);   // no fork: the caller's own (serial, isolated) pass does the work
@@ -572,39 +576,21 @@ void Decompiler::warmSummaries(const std::vector<uint32_t>& rvas, int jobs, bool
     auto runForked = [&](const std::vector<uint32_t>& tasks, int nw) -> bool {
         std::unordered_set<uint32_t> before; before.reserve(sums_.size() * 2);
         for (auto& kv : sums_) before.insert(kv.first);
-        auto* next = (std::atomic<uint32_t>*)mmap(nullptr, sizeof(std::atomic<uint32_t>), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
-        if (next == MAP_FAILED) return false;
-        new (next) std::atomic<uint32_t>(0);
-        struct W { pid_t pid; int fd; std::vector<uint8_t> buf; };
-        std::vector<W> ws; fflush(stdout); fflush(stderr);
-        for (int j = 0; j < nw; ++j) {
-            int p[2]; if (pipe(p) != 0) break;
-            pid_t pid = fork();
-            if (pid < 0) { close(p[0]); close(p[1]); break; }
-            if (pid == 0) {
-                close(p[0]);
-                setpriority(PRIO_PROCESS, 0, 10);   // many at once: never in the way of the desktop, also when the parent runs at normal priority
-                if (isolate) alarm(1800);   // a function that never finishes: this worker dies, the others go on
-                OnBigStack([&] {
-                    for (uint32_t i; (i = next->fetch_add(1)) < tasks.size();) { 
-                        const size_t had = sums_.size(); volStack_.push_back(0); summary(tasks[i], maxDepth); volStack_.pop_back();
-                        if (say && getenv("REVERSEME_DEVIRT_PROGRESS")[0] == '3' && sums_.size() > had + 200) fprintf(stderr, "[warm] 0x%X needed %zu functions the plan did not put before it\n", tasks[i], sums_.size() - had - 1);
-                    }
-                });
-                std::vector<uint8_t> out = exportSummaries(before);
-                for (size_t off = 0; off < out.size();) { ssize_t n = write(p[1], out.data() + off, out.size() - off); if (n <= 0) break; off += (size_t)n; }
-                close(p[1]); _exit(0);
-            }
-            close(p[1]); ws.push_back({ pid, p[0], {} }); ++forks;
-        }
-        for (auto& w : ws) {
-            uint8_t buf[65536]; ssize_t n;
-            while ((n = read(w.fd, buf, sizeof buf)) > 0) w.buf.insert(w.buf.end(), buf, buf + n);
-            close(w.fd); int st = 0; waitpid(w.pid, &st, 0);
-            absorbSummaries(w.buf);
-        }
-        munmap(next, sizeof(std::atomic<uint32_t>));
-        return !ws.empty();
+        mem::Pool pool;
+        if (!mem::ForkPool(tasks.size(), nw, kWarmWorker, [&](const std::function<bool(uint32_t&)>& take, int fd) {
+            setpriority(PRIO_PROCESS, 0, 10);   // many at once: never in the way of the desktop, also when the parent runs at normal priority
+            if (isolate) alarm(1800);   // a function that never finishes: this worker dies, the others go on
+            OnBigStack([&] {
+                for (uint32_t i; take(i);) {
+                    const size_t had = sums_.size(); volStack_.push_back(0); summary(tasks[i], maxDepth); volStack_.pop_back();
+                    if (say && getenv("REVERSEME_DEVIRT_PROGRESS")[0] == '3' && sums_.size() > had + 200) fprintf(stderr, "[warm] 0x%X needed %zu functions the plan did not put before it\n", tasks[i], sums_.size() - had - 1);
+                }
+            });
+            const std::vector<uint8_t> out = exportSummaries(before); mem::SendAll(fd, out.data(), out.size());
+        }, pool)) return false;
+        forks += pool.started;
+        for (auto& o : pool.out) absorbSummaries(o);
+        return true;
     };
     auto runHere = [&](const std::vector<uint32_t>& tasks) {
         OnBigStack([&] { for (uint32_t r : tasks) { volStack_.push_back(0); summary(r, maxDepth); volStack_.pop_back(); } });
@@ -612,6 +598,7 @@ void Decompiler::warmSummaries(const std::vector<uint32_t>& rvas, int jobs, bool
     // what is found out once per file on first use (an Xbox program's functions: 2.5 s) is found out here: every worker would do it again
     if (planTotal && im_->ppc()) { auto tp = std::chrono::steady_clock::now(); std::string e; ppc::GetAnalysis(im_->path, e);
         if (say) fprintf(stderr, "[warm] program scan %.2f s\n", std::chrono::duration<double>(std::chrono::steady_clock::now() - tp).count()); }
+    else if (planTotal && !go && !sysv) PrimeReturnUse(*im_);      // who reads each result: a scan of the whole program
     // Narrow levels (not worth a fork each) are batched in order and run together: here, or (isolate) in one worker.
     std::vector<uint32_t> narrow;
     auto flushNarrow = [&] {
@@ -866,6 +853,7 @@ Decompiler* ForPath(const std::string& path, std::string& err) {
     std::lock_guard<std::mutex> lk(mu);
     auto it = cache.find(path);
     if (it != cache.end()) return it->second.get();
+    mem::Watch();
     auto im = LoadImageCached(path, err);
     if (!im) return nullptr;
     {   // the shared function model's chunks (every verb sees the same functions)

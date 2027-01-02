@@ -16,6 +16,7 @@
 // Streams: SystemInfo, ModuleList (PE TimeDateStamp / CheckSum / SizeOfImage from the in-memory header, VS_FIXEDFILEINFO
 // from the file on disk), ThreadList (Windows thread ids from TEB.ClientId, CONTEXT, a copy of each stack), MiscInfo
 // (the Windows process id), Memory64List (every readable mapping but devices).
+#include "mem/Mem.h"
 #include "LiveLinux.h"
 
 #include <cstdio>
@@ -108,6 +109,7 @@ bool WriteMiniDump(int pid, const std::string& out, std::string& err, std::strin
         closedir(d);
     }
     if (tids.empty()) { err = "process " + std::to_string(pid) + " has no threads"; return false; }
+    mem::Spare() = true;   // ending here could take the other program along
     std::vector<int> seized;
     for (int t : tids) {
         if (ptrace(PTRACE_SEIZE, t, 0, 0) != 0) {

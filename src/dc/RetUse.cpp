@@ -1,12 +1,15 @@
 //
 // dc/RetUse.cpp — module-wide "is the result read" analysis (RetUse.h).
 //
+#include "mem/Mem.h"
 #include "RetUse.h"
 #include "Image.h"
 #include "Lift.h"
 #include "Passes.h"
 #include "Prof.h"
 #include "capstone/capstone.h"
+#include <memory>
+#include <memory_resource>
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -88,13 +91,21 @@ public:
         in_ = cs_malloc(cs_);
     }
     ~Decoder() { cs_free(in_, 1); cs_close(&cs_); }
+    // the whole-program passes are over: single questions later keep only a small part
+    void forget() { drop(); most_ = 1u << 17; }
+    size_t count() const { return memo_.size(); }
     bool at(uint32_t rva, DI& d);   // memoized: the module scan and every flow() walk decode the same instructions again and again
 private:
     bool decode(uint32_t rva, DI& d);
     const Image& im_;
     csh cs_ = 0;
     cs_insn* in_ = nullptr;
-    std::unordered_map<uint32_t, DI> memo_;
+    // The cache has its own memory: freed entry by entry it would leave a gigabyte of holes between everything else that was made
+    // meanwhile, which the system never gets back.
+    std::pmr::monotonic_buffer_resource room_{ 1u << 20 };
+    std::pmr::unordered_map<uint32_t, DI> memo_{ &room_ };
+    void drop() { std::destroy_at(&memo_); room_.release(); std::construct_at(&memo_, &room_); }
+    size_t most_ = ~size_t(0);
 };
 
 
@@ -102,6 +113,7 @@ bool Decoder::at(uint32_t rva, DI& d) {
     auto it = memo_.find(rva);
     if (it != memo_.end()) { d = it->second; return d.k != IK::Bad; }
     bool ok = decode(rva, d);
+    if (memo_.size() >= most_) drop();
     if (!ok) d = DI();
     memo_.emplace(rva, d);
     return ok;
@@ -481,6 +493,7 @@ struct Mod {
     uint8_t rdxFlow(const Site& s); bool rdxResult(const Site& s) { return walkRdx(s, true, s.callee != 0) == 2; } uint8_t walkRdx(const Site& s, bool set, bool straight); bool entryReadsRdx(uint32_t f);   // ReturnsPair
     uint8_t hvaFlow(const Site& s);   // xmm1..3 (bits 0..2) the caller reads after the call before rewriting them
     void solve();
+    void fillHvaRows();
 };
 
 void Mod::discover() {
@@ -821,6 +834,12 @@ Mod& ModFor(const Image& im) {
         m.reset(new Mod(im));
         { prof::Scope ps("retuse:discover"); m->discover(); }
         { prof::Scope ps("retuse:solve"); m->solve(); }
+        { prof::Scope ps("retuse:hva"); m->fillHvaRows(); }
+        static const bool say = getenv("REVERSEME_DEVIRT_PROGRESS") != nullptr;
+        if (say) fprintf(stderr, "[warm] program scan: %zu instructions, %zu entries, %zu sites, %zu escaped, %zu argSet, %zu defs; %.0f MB\n", m->dec.count(), m->entries.size(), m->sites.size(), m->escaped.size(), m->argSet.size(), m->defs.size(), mem::Own() / 1048576.0);
+        m->dec.forget();      // every instruction of the program: a gigabyte for a 90 MB one. Single questions later decode what they need again.
+        mem::GiveBack();
+        if (say) fprintf(stderr, "[warm] program scan kept: %.0f MB\n", mem::Own() / 1048576.0);
     }
     return *m;
 }
@@ -864,8 +883,8 @@ std::vector<uint32_t> ResultsCallersIgnore(const Image& im) {
 }
 
 void PrimeReturnUse(const Image& im) {
-    std::lock_guard<std::mutex> lk(g_modMu);
-    ModFor(im);
+    { std::lock_guard<std::mutex> lk(g_modMu); ModFor(im); }
+    ReturnsPair(im, 0);      // (its table is made with the first question)
 }
 
 bool CallerSetsArg(const Image& im, uint32_t rva, int slot) {
@@ -982,19 +1001,19 @@ int CallerXmmArgWidth(const Image& im, uint32_t rva, int slot) {
     return f && !d ? 4 : d && !f ? 8 : 0;
 }
 
+// One pass over every direct call site. Part of the module scan (ModFor), not of the first question: each forked worker would do it again.
+void Mod::fillHvaRows() {
+    std::unordered_map<uint32_t, uint8_t> rd;
+    for (auto& st : sites) { uint8_t r = hvaFlow(st); if (r) rd[st.callee] |= r; }
+    for (auto& [c, r] : rd) { int n = 1; while (n <= 3 && (r & (1u << (n - 1)))) ++n; if (n > 1) hvaRows[c] = n; }
+}
+
 int HvaRowsRead(const Image& im, uint32_t rva) {
     std::lock_guard<std::mutex> lk(g_modMu);
     Mod& m = ModFor(im);
     auto it = m.hvaRows.find(rva);
     if (it != m.hvaRows.end()) return it->second;
-    if (m.hvaRows.empty()) {   // one pass over every direct call site
-        std::unordered_map<uint32_t, uint8_t> rd;
-        for (auto& st : m.sites) { uint8_t r = m.hvaFlow(st); if (r) rd[st.callee] |= r; }
-        for (auto& [c, r] : rd) { int n = 1; while (n <= 3 && (r & (1u << (n - 1)))) ++n; if (n > 1) m.hvaRows[c] = n; }
-        m.hvaRows.emplace(0xFFFFFFFFu, 0);   // (computed)
-    }
-    it = m.hvaRows.find(rva);
-    return it == m.hvaRows.end() ? 0 : it->second;
+    return 0;
 }
 
 // What becomes of rdx after a call: 1 the caller reads it, 2 it is still there when the caller returns, and rax with it (the pair is

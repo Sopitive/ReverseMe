@@ -47,13 +47,15 @@ struct Conv {
     void joinParts();
     void symbols();
     void findMain();
-    void write(std::vector<uint8_t>& pe);
+    bool write(std::vector<uint8_t>& pe);
+    mutable std::map<uint16_t, std::string> libs; mutable bool libsRead = false;   // versionLib(), once
 };
 
 bool Conv::headers() {
     entry = at<uint64_t>(24);
     const uint64_t ph = at<uint64_t>(32), sh = at<uint64_t>(40);
     const uint32_t pn = at<uint16_t>(56), pe = at<uint16_t>(54), sn = at<uint16_t>(60), se = at<uint16_t>(58), si = at<uint16_t>(62);
+    if (pn > 64) { err = "too many segments"; return false; }
     low = ~0ull;
     for (uint32_t i = 0; i < pn && pe >= 56; ++i) {
         const size_t o = ph + (size_t)i * pe;
@@ -101,11 +103,11 @@ std::map<uint16_t, std::string> Conv::versionLib() const {
     std::map<uint16_t, std::string> r;
     auto v = dyn.find(DT_VERNEED), s = dyn.find(DT_STRTAB);
     if (v == dyn.end() || s == dyn.end() || !in(v->second)) return r;
-    uint64_t o = v->second - low;
-    for (int i = 0; i < 4096; ++i) {
+    uint64_t o = v->second - low; int left = 65536;      // versions in all
+    for (int i = 0; i < 4096 && left > 0; ++i) {
         const uint16_t cnt = mem<uint16_t>(o + 2); const std::string file = str(s->second - low + mem<uint32_t>(o + 4));
         uint64_t a = o + mem<uint32_t>(o + 8);
-        for (int k = 0; k < cnt; ++k) { r[mem<uint16_t>(a + 6) & 0x7FFF] = file; const uint32_t nx = mem<uint32_t>(a + 12); if (!nx) break; a += nx; }
+        for (int k = 0; k < cnt && left-- > 0; ++k) { r[mem<uint16_t>(a + 6) & 0x7FFF] = file; const uint32_t nx = mem<uint32_t>(a + 12); if (!nx) break; a += nx; }
         const uint32_t nx = mem<uint32_t>(o + 12); if (!nx) break; o += nx;
     }
     return r;
@@ -116,8 +118,7 @@ std::string Conv::symbol(uint32_t i, uint64_t& value, bool& defined, std::string
     if (t == dyn.end() || s == dyn.end()) return "";
     const uint64_t o = t->second - low + (uint64_t)i * 24;
     value = mem<uint64_t>(o + 8); defined = mem<uint16_t>(o + 6) != 0;
-    static thread_local const Conv* of = nullptr; static thread_local std::map<uint16_t, std::string> libs;
-    if (of != this) { libs = versionLib(); of = this; }
+    if (!libsRead) { libs = versionLib(); libsRead = true; }
     if (auto v = dyn.find(DT_VERSYM); v != dyn.end()) { auto l = libs.find(mem<uint16_t>(v->second - low + i * 2ull) & 0x7FFF); if (l != libs.end()) lib = l->second; }
     return str(s->second - low + mem<uint32_t>(o));
 }
@@ -154,6 +155,7 @@ struct Rd {
     const std::vector<uint8_t>& m; uint64_t p, e; bool bad = false;
     uint8_t u8() { if (p >= e || p >= m.size()) { bad = true; return 0; } return m[p++]; }
     template <class T> T raw() { T v{}; if (p + sizeof(T) > e || p + sizeof(T) > m.size()) { bad = true; return v; } memcpy(&v, &m[p], sizeof(T)); p += sizeof(T); return v; }
+    void skip(uint64_t n) { if (p > e || n > e - p) bad = true; else p += n; }
     uint64_t uleb() { uint64_t v = 0; for (int s = 0; s < 64; s += 7) { uint8_t b = u8(); v |= (uint64_t)(b & 0x7F) << s; if (!(b & 0x80)) break; } return v; }
     int64_t sleb() { int64_t v = 0; int s = 0; uint8_t b; do { b = u8(); v |= (int64_t)(b & 0x7F) << s; s += 7; } while ((b & 0x80) && s < 64); if (s < 64 && (b & 0x40)) v |= -(1ll << s); return v; }
     // a pointer in DWARF's encoding, as an RVA (the image is loaded at 0 here)
@@ -180,7 +182,7 @@ void Conv::frames() {
         uint64_t len = mem<uint32_t>(o), body = o + 4;
         if (!len) break;
         if (len == 0xFFFFFFFF) { len = mem<uint64_t>(o + 4); body = o + 12; }
-        if (len > end - body || len < 4) break;
+        if (body > end || len > end - body || len < 4) break;      // (every record moves on: o only grows)
         const uint32_t id = mem<uint32_t>(body); Rd r{ m, body + 4, body + len };
         if (!id) {
             Cie c; r.u8(); std::string a; for (uint8_t b; (b = r.u8()) && !r.bad;) a += (char)b;
@@ -189,7 +191,7 @@ void Conv::frames() {
             cies[o] = c;
         } else if (auto c = cies.find(body - id); c != cies.end()) {
             const uint64_t lo = r.ptr(c->second.enc, low), n = r.size(c->second.enc);
-            if (c->second.aug) { const uint64_t k = r.uleb(); r.p += k; }
+            if (c->second.aug) { r.skip(r.uleb()); }
             // a part split off a function starts in the middle of its frame: the CFA is not at rsp + 8 on its first instruction
             bool part = false;
             while (!r.bad && r.p < r.e) {
@@ -199,7 +201,7 @@ void Conv::frames() {
                 if (op == 0x0E) { part |= r.uleb() != 8; continue; }                 // def_cfa_offset
                 if (op == 0x0C) { const uint64_t reg = r.uleb(), off = r.uleb(); part |= !(reg == 7 && off == 8); continue; }
                 if (op == 0x0D) { r.uleb(); part = true; continue; }
-                if (op == 0x0F || op == 0x10) { if (op == 0x10) r.uleb(); const uint64_t k = r.uleb(); r.p += k; continue; }
+                if (op == 0x0F || op == 0x10) { if (op == 0x10) r.uleb(); r.skip(r.uleb()); continue; }
                 break;                                                               // advance_loc: from here on it is later code
             }
             if (!r.bad && n && lo < m.size() && n <= m.size() - lo) fns.push_back({ (uint32_t)lo, (uint32_t)(lo + n), part, 0 });
@@ -254,9 +256,11 @@ void Conv::symbols() {
     if (dyn.count(DT_SYMTAB) && dyn.count(DT_STRTAB) && dyn[DT_STRTAB] > dyn[DT_SYMTAB])      // the string table follows the symbols
         for (uint64_t o = dyn[DT_SYMTAB] - low, e = dyn[DT_STRTAB] - low; o + 24 <= e && o + 24 <= m.size(); o += 24)
             add(dyn[DT_STRTAB] - low + mem<uint32_t>(o), false, mem<uint8_t>(o + 4), mem<uint16_t>(o + 6), mem<uint64_t>(o + 8), mem<uint64_t>(o + 16));
-    for (auto& s : secs) if (s.type == 2 && s.link < secs.size())
+    for (auto& s : secs) if (s.type == 2 && s.link < secs.size()) {      // a file has one such table
         for (uint64_t o = s.off; o + 24 <= s.off + s.size && o + 24 <= f.size(); o += 24)
             add(secs[s.link].off + at<uint32_t>(o), true, at<uint8_t>(o + 4), at<uint16_t>(o + 6), at<uint64_t>(o + 8), at<uint64_t>(o + 16));
+        break;
+    }
 }
 
 // _start hands main to __libc_start_main in rdi
@@ -273,9 +277,9 @@ void Conv::findMain() {
     }
 }
 
-void Conv::write(std::vector<uint8_t>& pe) {
+bool Conv::write(std::vector<uint8_t>& pe) {
     struct Out { char name[9]; uint32_t va, size, raw, rawSize, ch; };
-    const uint32_t kCode = 0x60000020, kRo = 0x40000040, kRw = 0xC0000040, top = (uint32_t)((m.size() + 0xFFF) & ~0xFFFull), headers = 0x400;
+    const uint32_t kCode = 0x60000020, kRo = 0x40000040, kRw = 0xC0000040, top = (uint32_t)((m.size() + 0xFFF) & ~0xFFFull); constexpr uint32_t headers = 0x400;
     uint64_t roLo = 0, roHi = 0; for (auto& s : segs) if (s.type == PT_RELRO) { roLo = s.va - low; roHi = roLo + s.msz; }
     // what each range is: from the segments, and read-only once the loader is done (RELRO); a bss has no bytes in the file
     std::vector<Out> out;
@@ -332,6 +336,8 @@ void Conv::write(std::vector<uint8_t>& pe) {
     const uint32_t pdSize = here() - pdAt;
     { Out o{}; strncpy(o.name, ".rmelf", 8); o.va = top; o.size = o.rawSize = (uint32_t)x.size(); o.ch = kRo; out.push_back(o); }
 
+    // room for the section headers: 0x158 to the end of the header page
+    constexpr size_t kMostSections = (headers - (0x50 + 24 + 240)) / 40; if (out.size() > kMostSections) { err = "its segments make more parts than a converted file can hold"; return false; }
     pe.assign(headers, 0);
     auto p16 = [&](size_t o, uint16_t v) { memcpy(&pe[o], &v, 2); }; auto p32 = [&](size_t o, uint32_t v) { memcpy(&pe[o], &v, 4); }; auto p64 = [&](size_t o, uint64_t v) { memcpy(&pe[o], &v, 8); };
     pe[0] = 'M'; pe[1] = 'Z'; memcpy(&pe[kMarkOffset], kMark, 8); p32(0x3C, 0x50); const size_t nt = 0x50, op = nt + 24, sh = op + 240;
@@ -347,6 +353,7 @@ void Conv::write(std::vector<uint8_t>& pe) {
         o.raw = (uint32_t)pe.size(); const uint8_t* src = o.va == top ? x.data() : &m[o.va]; pe.insert(pe.end(), src, src + o.rawSize);
         const size_t h = sh + i * 40; memcpy(&pe[h], o.name, 8); p32(h + 8, o.size); p32(h + 12, o.va); p32(h + 16, o.rawSize); p32(h + 20, o.rawSize ? o.raw : 0); p32(h + 36, o.ch);
     }
+    return true;
 }
 }  // namespace
 
@@ -358,8 +365,6 @@ bool ToPe(const std::vector<uint8_t>& elf, std::vector<uint8_t>& pe, std::string
     if (!c.headers() || !c.load()) return false;
     c.relocate(); c.frames(); const bool framed = !c.fns.empty(); c.symbols(); c.stubs(); c.joinParts(); c.findMain();
     if (!framed && c.fns.empty()) { err = "no function table (.eh_frame) and no symbols: nothing says where functions begin"; return false; }
-    if (c.segs.size() > 64) { err = "too many segments"; return false; }
-    c.write(pe);
-    return true;
+    return c.write(pe);
 }
 }  // namespace rmelf

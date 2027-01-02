@@ -328,3 +328,66 @@ fn names_in_the_bar_go_somewhere_and_icons_switch() {
     for _ in 0..2 { h.frame(); }
     assert!(dock(&mut h).has(Pane::Functions) && dock(&mut h).has(INFO), "asking for the list ends focus mode");
 }
+
+/// The wheel over the tabs, not only over the empty part of the bar, moves them sideways; elsewhere it does not.
+#[test]
+fn the_wheel_moves_the_tabs_sideways() {
+    let mut h = harness();
+    let more: Vec<TabKind> = (1..30u64).map(|i| TabKind::CallGraph(0x9000 + i)).collect();
+    h.core.loaded().unwrap().tabs.extend(more);
+    for _ in 0..3 { h.frame(); }
+    let doc = Pane::Doc(h.core.loaded().unwrap().tabs[0]);
+    let bar = leaf(&mut h, doc);
+    let at = |h: &mut Harness| dock(h).state.main_surface().iter().find_map(|n| match n { Node::Leaf { tabs, scroll, .. } if tabs.contains(&doc) => Some(*scroll), _ => None }).unwrap();
+    let wheel = |h: &mut Harness, p: Pos2, y: f32| {
+        h.pending.push(egui::Event::PointerMoved(p));
+        h.frame();
+        h.pending.push(egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: vec2(0.0, y), modifiers: Modifiers::NONE });
+        for _ in 0..30 { h.frame(); }
+    };
+    assert_eq!(at(&mut h), 0.0);
+    wheel(&mut h, bar.min + vec2(60.0, 12.0), -120.0);
+    let a = at(&mut h);
+    assert!((-121.0..=-60.0).contains(&a), "once, not twice: {a}");
+    shot(&mut h, "dock-wheel");
+    wheel(&mut h, bar.min + vec2(60.0, 200.0), -120.0);
+    assert_eq!(at(&mut h), a, "over the page it scrolls the page");
+    wheel(&mut h, bar.min + vec2(60.0, 12.0), 5000.0);
+    assert_eq!(at(&mut h), 0.0, "back to the first and no further");
+    wheel(&mut h, bar.min + vec2(60.0, 12.0), -50000.0);
+    let end = at(&mut h);
+    assert!(end < a && h.texts.iter().any(|(t, r)| t.to_lowercase().contains("901d") && bar.contains(r.center())), "the last one is reached: {end}");
+}
+
+/// Many open files: their tabs scroll with the wheel, the one switched to comes into view, and "+" stays where it can be reached.
+#[test]
+fn the_wheel_moves_the_open_files_sideways() {
+    let mut h = harness();
+    for i in 0..20 {
+        fixture::install(&mut h, FnMode::Code);
+        let l = h.core.loaded().unwrap();
+        let mut md = (*l.md).clone();
+        md.name = format!("module_number_{i}.dll");
+        l.md = std::sync::Arc::new(md);
+        let crate::app::core::Screen::Main(l) = std::mem::replace(&mut h.core.screen, crate::app::core::Screen::Welcome) else { unreachable!() };
+        h.core.parked.push(l);
+    }
+    fixture::install(&mut h, FnMode::Code);
+    h.core.active_slot = 0;
+    for _ in 0..4 { h.frame(); }
+    let x = |h: &Harness, n: &str| h.texts.iter().filter(|(t, _)| t.trim() == n).map(|(_, r)| r.center()).find(|c| c.y < 40.0);
+    let first = x(&h, "module_number_0.dll").expect("the first ones show");
+    assert!(x(&h, "module_number_19.dll").is_none_or(|c| c.x > 1500.0), "they do not all fit");
+    h.pending.push(egui::Event::PointerMoved(first));
+    h.frame();
+    h.pending.push(egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: vec2(0.0, -100.0), modifiers: Modifiers::NONE });
+    for _ in 0..30 { h.frame(); }
+    shot(&mut h, "modbar-wheel");
+    let now = x(&h, "module_number_1.dll").unwrap();
+    assert!(x(&h, "module_number_0.dll").is_none_or(|c| c.x < first.x - 50.0), "{now:?}");
+    h.core.active_slot = 20;
+    h.core.loaded().unwrap().md = { let mut m = (*h.core.loaded().unwrap().md).clone(); m.name = "the_last.dll".into(); std::sync::Arc::new(m) };
+    for _ in 0..60 { h.frame(); }
+    shot(&mut h, "modbar-last");
+    assert!(x(&h, "the_last.dll").is_some_and(|c| c.x < 1480.0), "the one in front is in view");
+}

@@ -120,6 +120,23 @@ fn panes_under(s: &State, surface: SurfaceIndex, n: NodeIndex) -> Vec<Pane> {
 }
 
 impl Dock {
+    /// The wheel over a tab bar moves its tabs sideways. The dock itself does that only where the bar is empty: a tab under the pointer takes
+    /// the hover. How far it can go is the dock's business, it clamps when it draws.
+    pub fn wheel(&mut self, ctx: &egui::Context, bar: f32) {
+        let (pos, d, zoom) = ctx.input(|i| (i.pointer.hover_pos(), i.smooth_scroll_delta, i.modifiers.command));
+        let Some(pos) = pos.filter(|_| d != egui::Vec2::ZERO && !zoom) else { return };
+        // a menu or a floating window may lie on top
+        let over = ctx.layer_id_at(pos).filter(|l| l.order != egui::Order::Background);
+        let window = over.and_then(|l| ctx.memory(|m| m.area_rect(l.id)));
+        for (s, n) in self.state.iter_all_nodes_mut() {
+            let Node::Leaf { rect, scroll, .. } = n else { continue };
+            if !rect.with_max_y(rect.top() + bar).contains(pos) { continue; }
+            if s.is_main() { if over.is_some() { continue; } } else if !window.is_some_and(|w| w.expand(1.0).contains_rect(*rect)) { continue; }
+            *scroll += d.x + d.y;
+            ctx.input_mut(|i| i.smooth_scroll_delta = egui::Vec2::ZERO);
+            return;
+        }
+    }
     pub fn has(&self, p: Pane) -> bool { self.state.find_tab(&p).is_some() }
 
     /// Bring the layout in step with the open tabs, the active one, and the panels that should show.

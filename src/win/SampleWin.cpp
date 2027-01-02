@@ -4,6 +4,7 @@
 // Sampling: at each tick every thread that used the processor since its last tick is suspended for as long as it takes
 // to read its registers and copy the top of its stack, resumed, and unwound from the copy with .pdata. Nothing is
 // attached, so a debugger can be on the program at the same time.
+#include "mem/Mem.h"
 #include "live/PerfSampler.h"
 #include "live/WatchWin.h"
 #include "live/OsWin.h"
@@ -143,6 +144,7 @@ namespace livewatch {
 bool Watch(int pid, uint64_t addr, int len, bool rw, const std::set<int>& onlyTids, const volatile sig_atomic_t* stop, double durSec,
            uint64_t maxHits, const std::function<void(int)>& onStart, const std::function<void(const Hit&)>& onHit, std::string& err) {
     liveos::EnableDebugPrivilege();
+    mem::Spare() = true;
     if (!DebugActiveProcess((DWORD)pid)) {
         DWORD e = GetLastError();
         err = "cannot debug process " + std::to_string(pid) + ": " + liveos::ErrText(e) + (e == ERROR_INVALID_PARAMETER ? " (another debugger may be attached)" : e == ERROR_ACCESS_DENIED ? " (run this program as administrator)" : "");
