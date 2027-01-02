@@ -4,6 +4,7 @@
 #ifndef _WIN32
 #include "live/DebugInt.h"
 #include "live/Inject.h"
+#include "live/QueuedTrap.h"
 #include <algorithm>
 #include <utility>
 #include <cstring>
@@ -81,7 +82,11 @@ std::string Debugger::attach(int pid) {
         for (int t : tids) {
             if (ptrace(PTRACE_SEIZE, t, 0, (void*)(long)(PTRACE_O_TRACECLONE | PTRACE_O_TRACEEXEC | PTRACE_O_TRACESYSGOOD)) != 0) {
                 int e = errno;
-                for (auto& [x, _] : th_) ptrace(PTRACE_DETACH, x, 0, 0);
+                for (auto& [x, _] : th_) {   // only a stopped thread can be let go; one that is ending may never stop
+                    int st = 0; ptrace(PTRACE_INTERRUPT, x, 0, 0);
+                    for (int i = 0; i < 50 && waitpid(x, &st, __WALL | WNOHANG) == 0; ++i) usleep(1000);
+                    ptrace(PTRACE_DETACH, x, 0, 0);
+                }
                 th_.clear();
                 return Fail(std::string("cannot debug process ") + std::to_string(pid) + ": " + strerror(e) +
                             (e == EPERM ? " (Linux allows it for programs started from this app -- Launch -- or with ptrace permission:"
@@ -206,6 +211,7 @@ void Debugger::stopAll(int except) {
     for (int t : ask) {
         int st = 0;
         if (waitpid(t, &st, __WALL) < 0) { th_.erase(t); continue; }
+        st = TakeQueuedTrap(t, st);
         if (WIFEXITED(st) || WIFSIGNALED(st)) { onEvent(t, st); continue; }
         auto& x = th_[t]; x.stopped = true;
         bool interrupt = WIFSTOPPED(st) && ((unsigned)st >> 16) == PTRACE_EVENT_STOP;
@@ -529,9 +535,10 @@ std::string Debugger::suspend(int tid, bool on) {
                 if (ptrace(PTRACE_INTERRUPT, tid, 0, 0) == 0) {
                     int st = 0;
                     if (waitpid(tid, &st, __WALL) == tid) {
+                        st = TakeQueuedTrap(tid, st);
                         if (WIFEXITED(st) || WIFSIGNALED(st)) { onEvent(tid, st); return Fail("the thread ended"); }
                         x.stopped = true;
-                        if (!(WIFSTOPPED(st) && ((unsigned)st >> 16) == PTRACE_EVENT_STOP)) x.pending = st;
+                        if (!(WIFSTOPPED(st) && ((unsigned)st >> 16) == PTRACE_EVENT_STOP)) { x.pending = st; x.order = ++queued_; rewindQueued(); }
                     }
                 }
             }
