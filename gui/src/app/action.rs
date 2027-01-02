@@ -33,6 +33,7 @@ pub enum Action {
     RunSearch,
     /// Xrefs to (IDA X): open the list for an address (function / global / string) or a local of a function.
     ShowXrefs(crate::model::xrefs::XrefQuery),
+    ReloadXrefs(crate::model::xrefs::XrefQuery),
     /// Set type (Y): open the dialog for a local / argument / return / global.
     BeginSetType(crate::model::settype::TypeTarget),
     /// Write it: `types <m> set-*` (an empty text clears the user type: `types unset`).

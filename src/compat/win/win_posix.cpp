@@ -181,6 +181,22 @@ int rmwin_set_priority(int nice_val) {
 // Binary stdio + binary default fmode: output bytes are identical to the Linux
 // build (no CRLF translation); UTF-8 console so the box-drawing/arrow glyphs the
 // tool prints render instead of turning into mojibake.
+// `\\?\C:\x` (what some programs hand over as a file's real path) -> `C:\x`, `\\?\UNC\s\x` -> `\\s\x`: in the long form `/` is no separator, and
+// the sources put paths together with `/`.
+static char* PlainPath(char* p) {
+    if (strncmp(p, "\\\\?\\", 4) != 0) return p;
+    if (strncmp(p + 4, "UNC\\", 4) == 0) { p[6] = '\\'; return p + 6; }
+    return p[4] && p[5] == ':' ? p + 4 : p;
+}
+void rmwin_plain_paths(int argc, char** argv) {
+    for (int i = 1; i < argc; ++i) if (strlen(argv[i]) < MAX_PATH) argv[i] = PlainPath(argv[i]);   // (a longer one can only be opened in the long form)
+    std::vector<std::pair<std::string, std::string>> set;
+    for (char** e = _environ; e && *e; ++e) {
+        const char* eq = strchr(*e, '='); if (!eq || strncmp(*e, "REVERSEME_", 10) != 0) continue;
+        std::string v = eq + 1; const char* q = PlainPath(v.data()); if (q != v.data()) set.emplace_back(std::string((const char*)*e, eq), q);
+    }
+    for (auto& s : set) _putenv_s(s.first.c_str(), s.second.c_str());
+}
 void rmwin_init_stdio(void) {
     _set_fmode(_O_BINARY);
     _setmode(_fileno(stdin), _O_BINARY);

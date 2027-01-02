@@ -197,9 +197,35 @@ pub fn run(out: &std::path::Path, module: &str, func: &str, exe: &str) -> i32 {
     // Xrefs to (X) on the shot's function: the real loader against the CLI
     let (xr, fname) = h.core.loaded().and_then(|l| l.md.funcs.iter().max_by_key(|f| f.fan_in).map(|f| (f.rva, f.name.clone()))).unwrap_or((rva, String::new()));
     h.do_actions(vec![Action::ShowXrefs(crate::model::xrefs::XrefQuery::Addr(xr, fname))]);
-    h.settle(60, |c| c.dialogs.xrefs.as_ref().map(|d| d.rows.ready().is_some()).unwrap_or(true));
+    h.settle(60, |c| c.loaded().and_then(|l| l.extra.refs.current()).is_none_or(|d| d.rows.ready().is_some()));
     h.shot(out, "12c-xrefs");
-    h.core.dialogs.xrefs = None;
+    // an import: its xrefs from the table, then the data listing's own XREF mark, and a place followed from there
+    h.do_actions(vec![Action::OpenTab(TabKind::Table(TableId::Imports))]);
+    h.settle(60, |c| c.loaded().and_then(|l| l.tables.get(&TableId::Imports)).is_some_and(|t| t.data.ready().is_some()));
+    let pick = h.core.loaded().and_then(|l| {
+        let (base, t) = (l.md.image_base, l.tables.get(&TableId::Imports)?.data.ready()?);
+        let c = t.cols.iter().position(|c| c == "call_sites")?;
+        let row = t.rows.iter().find(|r| crate::util::parse_num(&r[c]).is_some_and(|n| (5..40).contains(&n)))?;
+        crate::ui::tables::cell_action(t, row, c, base)
+    });
+    if let Some(Action::ShowXrefs(crate::model::xrefs::XrefQuery::Addr(iat, n))) = pick {
+        h.do_actions(vec![Action::ShowXrefs(crate::model::xrefs::XrefQuery::Addr(iat, n))]);
+        h.settle(60, |c| c.loaded().and_then(|l| l.extra.refs.current()).is_none_or(|d| d.rows.ready().is_some()));
+        h.shot(out, "12d-xrefs-import");
+        h.do_actions(vec![Action::SetDataView(crate::app::extra::DataView::Listing), Action::GotoAddr(iat)]);
+        h.settle(60, |c| c.loaded().is_some_and(|l| l.extra.hex.listing.doc.ready().is_some()));
+        h.key(egui::Key::F4, egui::Modifiers::NONE);
+        h.settle(60, |c| c.loaded().is_some_and(|l| l.current.and_then(|r| l.fns.get(&r)).is_some_and(|s| s.decomp.ready().is_some())));
+        h.shot(out, "12e-xrefs-followed");
+        h.do_actions(vec![Action::OpenTab(TabKind::Hex)]);
+        for _ in 0..3 { h.frame(); }
+        let mark = h.texts.iter().filter(|t| t.0.starts_with("XREF[")).nth(1).cloned();
+        if let Some((_, r)) = mark { h.click(r.center()); }
+        h.settle(60, |c| c.loaded().and_then(|l| l.extra.refs.current()).is_none_or(|d| d.rows.ready().is_some()));
+        h.shot(out, "12f-xrefs-listing");
+        println!("{} lists kept", h.core.loaded().map_or(0, |l| l.extra.refs.lists.len()));
+    } else { println!("FAIL: no import to show the xrefs of"); }
+    h.core.settings.show_refs = false;
     h.core.settings.theme = ThemeChoice::Light;
     h.do_actions(vec![Action::SetMode(rva, FnMode::Code)]);
     h.shot(out, "13-light");

@@ -83,6 +83,7 @@ pub fn parse_data(rip: &Value, data: Option<&Value>) -> Vec<XrefRow> {
     }
     for e in data.and_then(|d| d.get("entries")).and_then(|x| x.as_array()).into_iter().flatten() {
         let Some(at) = num(e, "at") else { continue };
+        if s(e, "section") == ".reloc" { continue; }   // a relocation block's page number that happens to look like the address
         out.push(XrefRow { at, kind: "data".into(), func: String::new(), func_rva: None, text: format!("{} in {}", s(e, "entry"), s(e, "section")), line: None });
     }
     out

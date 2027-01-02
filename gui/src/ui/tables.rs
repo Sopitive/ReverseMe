@@ -76,7 +76,7 @@ pub fn row_target(t: &Table, row: &[String], image_base: u64) -> Option<u64> {
     Some(if v >= image_base { v - image_base } else { v })
 }
 
-/// What a click on a cell does: the address shows the data itself, "used in" opens that function, a number of uses lists them all.
+/// What a click on a cell does: the address shows the data itself, "used in" opens that function, a number of xrefs lists them all.
 /// None: a plain cell, a click selects the row.
 pub fn cell_action(t: &Table, row: &[String], col: usize, image_base: u64) -> Option<Action> {
     let num = |c: usize| row.get(c).and_then(|x| crate::util::parse_num(x)).filter(|v| *v != 0);
@@ -100,12 +100,12 @@ pub fn cell_action(t: &Table, row: &[String], col: usize, image_base: u64) -> Op
 /// The cell under `x`. (A clipped cell reports more width than it shows, so the next one begins inside it.)
 fn cell_at(rects: &[egui::Rect], x: f32) -> Option<usize> { rects.iter().rposition(|q| q.left() - 4.0 <= x) }
 
-/// A readable heading for a result column (`call_sites` -> "Call sites"). The SQL console keeps the raw names.
+/// A readable heading for a result column (`in_rva` -> "In rva"). The SQL console keeps the raw names.
 fn heading(col: &str) -> String {
     match col {
         "rva" | "va" | "iat_rva" => "Address".into(),
         "func" => "Used in".into(),
-        "refs" => "Uses".into(),
+        "refs" | "call_sites" => "Xrefs".into(),
         "dll" => "DLL".into(),
         _ => { let t = col.strip_prefix("n_").unwrap_or(col).replace('_', " "); let mut c = t.chars(); c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default() }
     }
@@ -282,7 +282,7 @@ fn grid(ui: &mut Ui, t: &Table, ts: &mut TableState, image_base: u64, md: Option
                     let Some(a) = cell_action(t, r, c, image_base) else { continue };
                     let label = match t.cols[c].as_str() {
                         "func" | "in_rva" => match (md, &a) { (Some(md), Action::GotoAddr(v)) => format!("Open {}", md.name_of(*v)), _ => "Open the function".into() },
-                        "refs" | "call_sites" => format!("Show all {} uses\u{2026}", r[c]),
+                        "refs" | "call_sites" => format!("Show xrefs ({})", r[c]),
                         _ => "Go to the address".into(),
                     };
                     any = true;
@@ -373,7 +373,7 @@ mod tests {
                     let out = ctx.run(RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(900.0, 300.0))), time: Some(time), ..Default::default() },
                         |ctx| { egui::CentralPanel::default().show(ctx, |ui| grid(ui, &t, &mut ts, 0x1_8000_0000, None, &mut acts)); });
                     for s in &out.shapes { if let egui::Shape::Text(x) = &s.shape { texts += x.galley.text(); } }
-                    menu += (texts.contains("Show all 3 uses") && texts.contains("Go to the address")) as u32;
+                    menu += (texts.contains("Show xrefs (3)") && texts.contains("Go to the address")) as u32;
                     continue;
                 }
                 assert!(acts.len() <= 1);
@@ -386,7 +386,7 @@ mod tests {
             }
         }
         println!("links {links:?} xrefs {xrefs} plain {plain} menu {menu}");
-        assert!(links.contains(&0x2000) && links.contains(&0x1000) && xrefs > 0, "links {links:?}, uses {xrefs}");
+        assert!(links.contains(&0x2000) && links.contains(&0x1000) && xrefs > 0, "links {links:?}, xrefs {xrefs}");
         assert!(plain > 20, "the text cell selects the row: {plain}");
         assert!(menu > 80, "the right-click menu opens on every cell: {menu}");
     }

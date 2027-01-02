@@ -41,7 +41,7 @@ fn merge_file(from: &Path, to: &Path) -> std::io::Result<usize> {
 /// `old` = the app's own `.reverseme`, `shared` = the store it uses now. None: nothing to do (or done before).
 pub fn merge_once(old: &Path, shared: &Path) -> Option<Result<String, String>> {
     let from = old.join("annotations");
-    if old.join(DONE).exists() || !from.is_dir() || std::fs::canonicalize(&from).ok() == std::fs::canonicalize(shared).ok() { return None; }
+    if old.join(DONE).exists() || !from.is_dir() || crate::util::real_path(&from).ok() == crate::util::real_path(shared).ok() { return None; }
     let run = || -> std::io::Result<(usize, usize)> {
         let (mut n, mut files) = (0, 0);
         for e in std::fs::read_dir(&from)? {

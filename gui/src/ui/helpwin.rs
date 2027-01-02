@@ -33,6 +33,7 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ("Ctrl+D", "Bookmark the current function"),
     ("Ctrl+F", "Find in the function on screen: code or assembly (in the function list: its filter)"),
     ("F3 / Shift+F3", "Next / previous match"),
+    ("F4 / Shift+F4", "Next / previous place in the References list"),
     ("Ctrl+Shift+F", "Filter the function list"),
     ("Ctrl+Wheel, Ctrl+Plus/Minus", "Zoom the text"),
     ("F1", "This help"),

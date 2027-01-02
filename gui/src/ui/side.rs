@@ -71,7 +71,7 @@ pub fn panel(ui: &mut Ui, l: &mut Loaded, tab: SideTab, comment_buf: &mut String
             ui.add_space(8.0);
             related(ui, "Calls", &st.callees, acts);
         }
-        SideTab::Xrefs => xrefs(ui, &md, st, acts),
+        SideTab::Xrefs => xrefs(ui, Some(rva), &md, st, acts),
         SideTab::Strings => strings(ui, st, acts),
         SideTab::Types => types(ui, rva, st, acts),
         SideTab::Notes => notes(ui, rva, st, comment_buf, acts),
@@ -183,11 +183,16 @@ fn related(ui: &mut Ui, title: &str, s: &Slot<Vec<Related>>, acts: &mut Vec<Acti
     }
 }
 
-fn xrefs(ui: &mut Ui, md: &crate::model::ModuleData, st: &FnState, acts: &mut Vec<Action>) {
+fn xrefs(ui: &mut Ui, f: Option<u64>, md: &crate::model::ModuleData, st: &FnState, acts: &mut Vec<Action>) {
     let p = pal(ui.ctx());
     match &st.xrefs {
         Slot::Ready(t) => {
-            ui.label(RichText::new(format!("{} references to this address", t.rows.len())).strong());
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new(format!("{} references to this function", t.rows.len())).strong());
+                if let Some(f) = f { if ui.small_button("Keep this list").on_hover_text("Open it in the References panel, where it stays while you go through it").clicked() {
+                    acts.push(Action::ShowXrefs(crate::model::xrefs::XrefQuery::Addr(f, md.name_of(f))));
+                } }
+            });
             for r in &t.rows {
                 let site = crate::util::parse_num(&r[0]).unwrap_or(0);
                 ui.horizontal(|ui| {
@@ -219,7 +224,7 @@ fn strings(ui: &mut Ui, st: &FnState, acts: &mut Vec<Action>) {
                     if ui.link(RichText::new(format!("\"{}\"", r[1])).color(p.string)).on_hover_text("Show these bytes").clicked() {
                         acts.push(Action::GotoAddr(rva));
                     }
-                    if ui.link("uses").on_hover_text("List every place that uses this text").clicked() {
+                    if ui.link("xrefs").on_hover_text("List every place that uses this text").clicked() {
                         acts.push(Action::ShowXrefs(crate::model::xrefs::XrefQuery::Addr(rva, r[1].chars().take(60).collect())));
                     }
                 });

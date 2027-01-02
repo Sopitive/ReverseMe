@@ -133,6 +133,9 @@ pub struct Settings {
     /// Side panels switched off one by one (`show_right` is all of them).
     pub side_off: Vec<crate::ui::side::SideTab>,
     pub show_bottom: bool,
+    /// The References panel; it starts hidden, the first xrefs bring it.
+    #[serde(skip)]
+    pub show_refs: bool,
     pub left_width: f32,
     pub right_width: f32,
     pub bottom_height: f32,
@@ -184,6 +187,7 @@ impl Default for Settings {
             show_right: true,
             side_off: vec![],
             show_bottom: false,
+            show_refs: false,
             left_width: 300.0,
             right_width: 320.0,
             bottom_height: 200.0,

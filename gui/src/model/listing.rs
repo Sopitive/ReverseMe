@@ -453,6 +453,8 @@ pub fn load(be: &Backend, md: &ModuleData, lo: u64, hi: u64, focus: u64, c: &Can
     let qlo = lo.saturating_sub(0x1000);
     let q = format!(
         "SELECT name, rva, vsize, exec FROM sections; \
+         SELECT iat_rva AS rva, dll || '!' || COALESCE(name, '#' || ordinal) AS display FROM imports WHERE iat_rva >= {qlo} AND iat_rva < {hi}; \
+         SELECT iat_rva AS dst, count(*) AS n FROM import_refs WHERE iat_rva >= {qlo} AND iat_rva < {hi} GROUP BY iat_rva; \
          SELECT rva, display FROM names WHERE rva >= {qlo} AND rva < {hi}; \
          SELECT dst, count(*) AS n FROM xrefs WHERE dst >= {qlo} AND dst < {hi} GROUP BY dst; \
          SELECT rva, text, encoding FROM strings WHERE rva >= {qlo} AND rva < {hi}"

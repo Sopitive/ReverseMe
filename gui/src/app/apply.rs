@@ -10,7 +10,7 @@ use std::sync::mpsc::Sender;
 /// Where the command line keeps names and saved analysis: the nearest `.reverseme` above the engine, else one beside it
 /// (src/StoreAnchor.h). The app uses the same place, so both always know the same.
 pub fn shared_store(exe: &std::path::Path) -> Option<std::path::PathBuf> {
-    let exe = std::fs::canonicalize(exe).ok()?;
+    let exe = crate::util::real_path(exe).ok()?;
     let up: Vec<std::path::PathBuf> = exe.ancestors().skip(1).map(|d| d.join(".reverseme")).collect();
     let found = up.iter().find(|d| d.join("annotations").is_dir()).or_else(|| up.iter().find(|d| d.is_dir())).or_else(|| up.first())?.clone();
     std::fs::create_dir_all(found.join("annotations")).ok()?;
@@ -148,6 +148,7 @@ impl Core {
             }
             Action::RenameLocal(fr, var, new) => self.rename_local(fr, var, new),
             Action::ShowXrefs(q) => self.show_xrefs(q),
+            Action::ReloadXrefs(q) => self.load_xrefs(q),
             Action::OpenSearch(m) => {
                 if let Some(l) = self.loaded() { l.extra.search.mode = m; l.extra.search.focus = true; }
                 self.apply(Action::OpenTab(super::tabs::TabKind::Search), ctx);
@@ -313,7 +314,7 @@ mod store_tests {
     #[test]
     fn the_app_uses_the_command_lines_store() {
         let d = std::env::temp_dir().join(format!("rmgui-store-{}", std::process::id()));
-        let d = { std::fs::create_dir_all(d.join("repo/build")).unwrap(); std::fs::canonicalize(&d).unwrap() };
+        let d = { std::fs::create_dir_all(d.join("repo/build")).unwrap(); crate::util::real_path(&d).unwrap() };
         let exe = d.join("repo/build/reverseme");
         std::fs::write(&exe, b"").unwrap();
         let store = d.join("repo/.reverseme");
@@ -321,7 +322,13 @@ mod store_tests {
         assert_eq!(shared_store(&exe), Some(store.clone()));
         let e = make_env(&Settings { store_mode: StoreMode::Real, ..Settings::default() }, exe.clone());
         assert_eq!(e.store_dir(), store.join("annotations"));
-        assert!(e.extra.iter().any(|(k, v)| k == "REVERSEME_CACHE_DIR" && *v == store.join("cache").to_string_lossy()));
+        assert!(e.extra.iter().any(|(k, v)| k == "REVERSEME_CACHE_DIR" && std::path::Path::new(v) == store.join("cache")));
+        // the engine adds `/name` to what it is given: that has to name a file it can make
+        for given in [e.extra.iter().find(|(k, _)| k == "REVERSEME_CACHE_DIR").unwrap().1.clone(), e.store_dir().to_string_lossy().into_owned()] {
+            assert!(!given.starts_with(r"\\?\"), "{given}");
+            std::fs::create_dir_all(format!("{given}/055c")).unwrap();
+            std::fs::write(format!("{given}/055c/055c.idx.1.tmp"), b"x").unwrap();
+        }
         // a project folder or scratch folder someone chose stays theirs
         let own = Settings { store_mode: StoreMode::Real, project_dir: d.join("mine").to_string_lossy().into_owned(), ..Settings::default() };
         assert_eq!(make_env(&own, exe.clone()).store_dir(), d.join("mine/.reverseme/annotations"));

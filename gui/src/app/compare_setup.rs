@@ -152,7 +152,7 @@ pub fn plan_for(a: &str, b: &str, open: &[(String, String)], root: Option<&Path>
             return Err(format!("{s}: '{p}' is not a file."));
         }
     }
-    if let (Ok(x), Ok(y)) = (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+    if let (Ok(x), Ok(y)) = (crate::util::real_path(a), crate::util::real_path(b)) {
         if x == y {
             return Err("A and B are the same file.".into());
         }

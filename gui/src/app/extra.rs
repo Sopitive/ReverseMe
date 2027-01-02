@@ -121,6 +121,8 @@ pub struct SdkState {
 #[derive(Default)]
 pub struct Extra {
     pub hex: HexState,
+    /// The References panel.
+    pub refs: super::refs::Refs,
     pub sql: SqlState,
     pub cg: std::collections::HashMap<u64, CallGraphState>,
     pub sdk: SdkState,

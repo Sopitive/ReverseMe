@@ -16,6 +16,8 @@ pub enum Pane {
     /// In layouts saved before the side panels were separate: where they all go.
     Context,
     Console,
+    /// The lists of references asked for (ui/refs.rs).
+    Refs,
     HexEd,
     #[serde(skip)]
     Doc(TabKind),
@@ -24,12 +26,12 @@ pub enum Pane {
 }
 
 pub type State = DockState<Pane>;
-pub const PANELS: [Pane; 9] = [Pane::Functions, Pane::Side(SideTab::Info), Pane::Side(SideTab::Calls), Pane::Side(SideTab::Xrefs), Pane::Side(SideTab::Strings),
-                               Pane::Side(SideTab::Types), Pane::Side(SideTab::Notes), Pane::Console, Pane::HexEd];
+pub const PANELS: [Pane; 10] = [Pane::Functions, Pane::Side(SideTab::Info), Pane::Side(SideTab::Calls), Pane::Side(SideTab::Xrefs), Pane::Side(SideTab::Strings),
+                               Pane::Side(SideTab::Types), Pane::Side(SideTab::Notes), Pane::Console, Pane::Refs, Pane::HexEd];
 
 /// Which panels show, in the order of PANELS. `side`: whether each of the six shows.
-pub fn shown(functions: bool, side: impl Fn(SideTab) -> bool, console: bool, hexed: bool) -> [bool; 9] {
-    PANELS.map(|p| match p { Pane::Functions => functions, Pane::Side(t) => side(t), Pane::Console => console, Pane::HexEd => hexed, _ => false })
+pub fn shown(functions: bool, side: impl Fn(SideTab) -> bool, console: bool, refs: bool, hexed: bool) -> [bool; 10] {
+    PANELS.map(|p| match p { Pane::Functions => functions, Pane::Side(t) => side(t), Pane::Console => console, Pane::Refs => refs, Pane::HexEd => hexed, _ => false })
 }
 
 fn is_doc(p: &Pane) -> bool { matches!(p, Pane::Doc(_) | Pane::Documents) }
@@ -140,7 +142,7 @@ impl Dock {
     pub fn has(&self, p: Pane) -> bool { self.state.find_tab(&p).is_some() }
 
     /// Bring the layout in step with the open tabs, the active one, and the panels that should show.
-    pub fn sync(&mut self, tabs: &[TabKind], active: Option<TabKind>, panels: [bool; 9], sh: Shares) {
+    pub fn sync(&mut self, tabs: &[TabKind], active: Option<TabKind>, panels: [bool; 10], sh: Shares) {
         // new documents first, next to the one that was active: closing the last old one would lose the place
         for t in tabs {
             if self.has(Pane::Doc(*t)) { continue; }
@@ -207,7 +209,7 @@ impl Dock {
     fn shape_of(&self, s: SurfaceIndex, n: NodeIndex, out: &mut String) {
         if n.0 >= self.state[s].len() { return; }
         match &self.state[s][n] {
-            Node::Leaf { tabs, .. } => { out.push('['); for t in tabs { match t { Pane::Functions => out.push('F'), Pane::Side(_) | Pane::Context => if !out.ends_with('X') { out.push('X') }, Pane::Console => out.push('C'), Pane::HexEd => out.push('H'), _ => if !out.ends_with('D') { out.push('D') } } } out.push(']'); }
+            Node::Leaf { tabs, .. } => { out.push('['); for t in tabs { match t { Pane::Functions => out.push('F'), Pane::Side(_) | Pane::Context => if !out.ends_with('X') { out.push('X') }, Pane::Refs => out.push('R'), Pane::Console => out.push('C'), Pane::HexEd => out.push('H'), _ => if !out.ends_with('D') { out.push('D') } } } out.push(']'); }
             Node::Empty => {}
             x => {
                 out.push(if x.is_horizontal() { 'h' } else { 'v' });
@@ -270,7 +272,7 @@ impl Dock {
         best.map(|b| b.1)
     }
 
-    fn show(&mut self, p: Pane, sh: Shares) {
+    fn show(&mut self, p: Pane, mut sh: Shares) {
         match self.spots.iter().position(|x| x.0 == p).map(|i| self.spots.remove(i).1) {
             Some(Spot::With { mates, front }) => if let Some((s, n, _)) = mates.iter().filter(|x| **x != p).find_map(|x| self.state.find_tab(x)) {
                 if let Node::Leaf { tabs, active, .. } = &mut self.state[s][n] {
@@ -290,6 +292,7 @@ impl Dock {
             }
             None => {}
         }
+        if p == Pane::Refs { sh.bottom = (sh.bottom * 1.4).min(0.45); }   // a list needs more rows than the console
         match p {
             Pane::Functions => self.beside_all(Split::Left, 1.0 - sh.left, p),
             // the side panels start as one group, the first of them in front
@@ -299,6 +302,11 @@ impl Dock {
             },
             // the hex editor starts among the documents
             Pane::HexEd => match self.active.and_then(|t| self.state.find_tab(&Pane::Doc(t))) { Some((s, n, _)) => self.state[s][n].append_tab(p), None => self.beside_all(Split::Right, 0.5, p) },
+            // the console and the references share the place below the documents
+            _ if [Pane::Console, Pane::Refs].iter().any(|x| *x != p && self.has(*x)) => {
+                let other = if p == Pane::Refs { Pane::Console } else { Pane::Refs };
+                if let Some((s, n, _)) = self.state.find_tab(&other) { if let Node::Leaf { tabs, .. } = &mut self.state[s][n] { tabs.push(p); } }
+            }
             _ => match self.around(&[Pane::Documents]) { Some((s, n)) => self.cut(s, n, Split::Below, 1.0 - sh.bottom, p), None => self.beside_all(Split::Below, 1.0 - sh.bottom, p) },
         }
     }
@@ -344,7 +352,7 @@ mod tests {
     const INFO: Pane = Pane::Side(SideTab::Info);
     const F: fn(u64) -> TabKind = TabKind::Function;
 
-    fn sync(d: &mut Dock, tabs: &[TabKind], active: Option<TabKind>, p: [bool; 3]) { d.sync(tabs, active, shown(p[0], |_| p[1], p[2], false), SH) }
+    fn sync(d: &mut Dock, tabs: &[TabKind], active: Option<TabKind>, p: [bool; 3]) { d.sync(tabs, active, shown(p[0], |_| p[1], p[2], false, false), SH) }
     fn dock(tabs: &[TabKind], panels: [bool; 3]) -> Dock {
         let mut d = Docks::default();
         d.of("m");
@@ -448,7 +456,7 @@ mod tests {
     #[test]
     fn the_hex_editor_opens_among_the_documents_and_a_document_can_come_back_to_the_front() {
         let mut d = dock(&[F(1)], [true, false, false]);
-        d.sync(&[F(1)], Some(F(1)), shown(true, |_| false, false, true), SH);
+        d.sync(&[F(1)], Some(F(1)), shown(true, |_| false, false, false, true), SH);
         d.front(Pane::HexEd);
         assert_eq!((d.shape().as_str(), d.focused(), d.in_view()), ("h([F][DH]);", Some(Pane::HexEd), vec![]));
         assert_eq!(d.picked(), None, "the active document stays the active one");
@@ -471,9 +479,9 @@ mod tests {
         d.front(Pane::Side(SideTab::Types));
         let before = side(&d);
         for t in [SideTab::Strings, SideTab::Types, SideTab::Info, SideTab::Xrefs] {
-            d.sync(&tabs, Some(F(1)), shown(true, |x| x != t, false, false), SH);
+            d.sync(&tabs, Some(F(1)), shown(true, |x| x != t, false, false, false), SH);
             assert!(!side(&d).contains(&t));
-            d.sync(&tabs, Some(F(1)), shown(true, |_| true, false, false), SH);
+            d.sync(&tabs, Some(F(1)), shown(true, |_| true, false, false, false), SH);
             assert_eq!((side(&d), front_of(&d, INFO)), (before.clone(), Pane::Side(SideTab::Types)), "{t:?}");
         }
         // all of them (focus mode)

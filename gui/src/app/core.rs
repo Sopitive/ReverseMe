@@ -316,8 +316,6 @@ pub struct Dialogs {
     /// Rename a local/argument: (fn_rva, original var name, edit text).
     pub rename_local: Option<(u64, String, String)>,
     pub comment: Option<(u64, String)>,
-    /// Xrefs to: the list window.
-    pub xrefs: Option<XrefsDlg>,
     /// Set type: (what, edit text).
     pub set_type: Option<(crate::model::settype::TypeTarget, String)>,
     pub settings: bool,
@@ -346,14 +344,6 @@ pub struct Dialogs {
     pub addr_comment: Option<super::comments::AddrCommentDlg>,
     /// The struct / union / enum editor (Types tab).
     pub type_edit: Option<super::typeedit::TypeEditDlg>,
-}
-
-/// The Xrefs to window (IDA's chooser): the rows, a filter and the selected row.
-pub struct XrefsDlg {
-    pub query: crate::model::xrefs::XrefQuery,
-    pub rows: super::slot::Slot<Vec<crate::model::xrefs::XrefRow>>,
-    pub filter: String,
-    pub sel: usize,
 }
 
 /// Where an import reads from. IDA/Ghidra/PDB run the `import` verb; Map runs `names import-map`.

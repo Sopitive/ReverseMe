@@ -28,7 +28,7 @@ impl Plan {
 }
 
 fn same_file(a: &Path, b: &Path) -> bool {
-    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+    match (crate::util::real_path(a), crate::util::real_path(b)) {
         (Ok(x), Ok(y)) => x == y,
         _ => a == b,
     }
@@ -158,7 +158,7 @@ pub fn make_link(link: &Path, target: &Path) -> std::io::Result<()> {
     if let Some(d) = link.parent() {
         std::fs::create_dir_all(d)?;
     }
-    let target = std::fs::canonicalize(target)?;
+    let target = crate::util::real_path(target)?;
     #[cfg(unix)]
     {
         std::os::unix::fs::symlink(&target, link)
