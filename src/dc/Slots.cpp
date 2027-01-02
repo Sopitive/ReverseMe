@@ -312,6 +312,8 @@ void ConvertStackSlots(Function& fn, const SummaryFn& sum, bool preserveHome) {
                 if (!inner && !reach && x + sz < end) end = sz <= 8 && end - x > 8 ? std::min<int64_t>(end, x + 16) : x + sz;
             }
         }
+        // below `and rsp, -32` (or an alloca) offsets are 16 MiB lower (Lift.cpp): nothing reaches across that gap, which is no memory
+        if (x < -0x1000000) end = std::min(end, std::max(x + 8, -(-x / 0x1000000) * 0x1000000));
         const int64_t lo = x < 0 && countedDown.count(x) ? belowOf(x) : x;
         esc.push_back({ lo, end });
         if (getenv("REVERSEME_DC_TRACE")) fprintf(stderr, "[dc] escaped frame 0x%llX..0x%llX (fn 0x%X)\n", (long long)x, (long long)end, fn.rva);

@@ -395,6 +395,28 @@ public:
                     if ((in.id == X86_INS_MOV || in.id == X86_INS_MOVSXD) && in.x.op_count == 2 && in.x.operands[0].type == X86_OP_REG
                         && Canon(in.x.operands[0].reg) == R && in.x.operands[1].type == X86_OP_MEM) {
                         const auto& m = in.x.operands[1].mem;
+                        // GCC without optimization: `lea rdx, [idx*4]; lea rax, [table]; mov eax, [rdx+rax]`
+                        if (env.sysv && m.scale == 1 && !m.disp && m.base != X86_REG_INVALID && m.index != X86_REG_INVALID) {
+                            uint64_t from = 0; const Insn* idx = nullptr; unsigned P[2] = { Canon(m.base), Canon(m.index) }; bool set[2] = {};
+                            for (size_t q = k + 1; q < slice.size() && !(set[0] && set[1]); ++q) {
+                                const Insn& l = *slice[q]; if (!l.x.op_count || l.x.operands[0].type != X86_OP_REG) continue;
+                                for (int i = 0; i < 2; ++i) {
+                                    if (set[i] || Canon(l.x.operands[0].reg) != P[i]) continue;
+                                    set[i] = true;
+                                    if (isImageBaseLea(l, P[i])) { from = tb; continue; }
+                                    if (l.id != X86_INS_LEA) continue;
+                                    const auto& s = l.x.operands[1].mem;
+                                    if (s.base == X86_REG_INVALID && s.scale == 4 && s.index != X86_REG_INVALID && !s.disp) idx = &l;
+                                }
+                            }
+                            if (!from || !idx) return jt;
+                            bool same = false;      // the table the entries are added to has to be the one they are read from
+                            for (auto* l : slice) if (isImageBaseLea(*l, B)) { same = tb == from; break; }
+                            if (!same) return jt;
+                            I = Canon(idx->x.operands[1].mem.index); TB = B; tableRva = 0; entKind = 1; idxAt = idx->addr;
+                            while (k < slice.size() && slice[k] != idx) ++k;
+                            ++k; break;
+                        }
                         if (m.scale != 4 || m.base == X86_REG_INVALID) return jt;
                         // the table may be read through another register holding the image base, set
                         // up before the loop (`lea rcx,[base]` ... `mov ecx,[rcx+rax*4+T]; lea rax,[base];
@@ -1469,6 +1491,12 @@ public:
         static const char* moves[] = { "movaps", "movups", "movapd", "movupd", "movdqa", "movdqu", "lddqu", "movntps", "movntpd", "movntdq", nullptr };
         if (starts(moves) && n == 2) return put(low(1), high(1));
         if (m == "broadcastf128" || m == "broadcasti128") return put(low(1), low(1));
+        if (m == "pbroadcastb" || m == "pbroadcastw") {
+            const bool b = m == "pbroadcastb"; const uint8_t w = b ? 1 : 2;
+            EP v = Mk(Op::ZExt, 16, { isMem(1) ? Mk(Op::Load, w, { at(1, 0) }) : Mk(Op::Low, w, { regRead(O(1).reg) }) });
+            v = b ? vec("pshufb", { v, Cst(0, 16) }) : vec("pshufd", { vec("pshuflw", { v, Cst(0, 1) }), Cst(0, 1) });
+            return wide(0) ? put(v, v) : put128(v);
+        }
         if (m == "broadcastss" || m == "pbroadcastd" || m == "broadcastsd" || m == "pbroadcastq") {
             const bool d = m == "broadcastss" || m == "pbroadcastd"; const uint8_t w = d ? 4 : 8;
             EP v = Mk(Op::ZExt, 16, { isMem(1) ? Mk(Op::Load, w, { at(1, 0) }) : Mk(Op::Low, w, { regRead(O(1).reg) }) });
@@ -1568,7 +1596,7 @@ public:
         if (std::any_of(x.operands, x.operands + x.op_count, [&](const cs_x86_op& o) {
                 return (o.type == X86_OP_REG && RI(o.reg).kind == 2 && RI(o.reg).size == 32) || (o.type == X86_OP_MEM && o.size == 32); }))
             return liftYmm(in, m);
-        if (m == "ptest" || m == "pblendvb" || m == "blendvps" || m == "blendvpd" || m == "broadcastss" || m == "broadcastsd" || m == "maskmovps" || m == "maskmovpd") return liftYmm(in, m);
+        if (m == "ptest" || m == "pblendvb" || m == "blendvps" || m == "blendvpd" || m == "broadcastss" || m == "broadcastsd" || m.rfind("pbroadcast", 0) == 0 || m == "maskmovps" || m == "maskmovpd") return liftYmm(in, m);
         // movlps/movlpd/movhps/movhpd: one 64-bit half from memory, the other kept (VEX: from the first source)
         if ((m == "movlps" || m == "movlpd" || m == "movhps" || m == "movhpd") && isXmm(0) && O(x.op_count - 1).type == X86_OP_MEM) {
             EP keep = regRead(O(x.op_count == 3 ? 1 : 0).reg);

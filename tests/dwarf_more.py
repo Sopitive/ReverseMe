@@ -18,7 +18,9 @@ for d in sorted(os.listdir('.')):
     cc, v = m.groups(); prog, whole = f'{d}/split-{cc}-{v}', f'nosplit-{cc}-{v}'; want = body(whole); n = len(want[1])
     ok(f'{prog}: .dwo files ({n} lines)', n > 100 and body(prog) == want, body(prog)[1][:20])
     dwp = shutil.which('llvm-dwp')
-    if dwp and subprocess.run([dwp, '-e', os.path.basename(prog), '-o', os.path.basename(prog) + '.dwp'], cwd=d, capture_output=True).returncode == 0:
+    try: packed = dwp and subprocess.run([dwp, '-e', os.path.basename(prog), '-o', os.path.basename(prog) + '.dwp'], cwd=d, capture_output=True, timeout=20).returncode == 0
+    except subprocess.TimeoutExpired: packed = False; print(f'skip  {prog}: llvm-dwp never ends on it (LLVM 18 with DWARF 5 from GCC)', flush=True)
+    if packed:
         os.mkdir(d + '/away'); [os.rename(f'{d}/{f}', f'{d}/away/{f}') for f in os.listdir(d) if f.endswith('.dwo')]
         ok(f'{prog}: .dwp package', body(prog) == want, body(prog)[1][:20])
         m = re.search(r'\.debug_cu_index +PROGBITS +\w+ (\w+)', subprocess.run(['readelf', '-SW', prog + '.dwp'], capture_output=True, text=True).stdout); b = bytearray(open(prog + '.dwp', 'rb').read()); i = int(m[1], 16)

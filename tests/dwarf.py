@@ -162,7 +162,11 @@ def check(path, dump=None, extra=(), base=0, skip_names=False):
                 b = num(k.at['DW_AT_bit_size'])
                 if 'DW_AT_data_bit_offset' in k.at: o += num(k.at['DW_AT_data_bit_offset'])
                 elif 'DW_AT_bit_offset' in k.at: o += size(k) * 8 - num(k.at['DW_AT_bit_offset']) - b
-            ty = typename(k.at.get('DW_AT_type', '')); yield o, b, (squash(declare(ty, k.name())) if ty and not re.search(r'\(unnamed|(^|::)(structure|union|enumeration|class|struct|enum)[ *\[\]0-9]*$', ty) else '*')
+            ty = typename(k.at.get('DW_AT_type', ''))
+            if ty and ty.startswith('void *'):                       # LLVM before 20 prints this for a pointer to a type in a type unit; a real `void *` names no type
+                p = t.d.get(refof(k.at['DW_AT_type'], k))
+                if p and p.tag == 'pointer_type' and 'DW_AT_type' in p.at: ty = None
+            yield o, b, (squash(declare(ty, k.name())) if ty and not re.search(r'\(unnamed|(^|::)(structure|union|enumeration|class|struct|enum)[ *\[\]0-9]*$', ty) else '*')
     E, F = set(), set()
     for d in t.all:
         if d.tag == 'enumeration_type' and 'DW_AT_declaration' not in d.at and 'DW_AT_signature' not in d.at and t.full(d):
