@@ -171,7 +171,11 @@ struct Job { uint8_t op; uint32_t rva; };
 // as synthetic lines ("timeout"/"crash"). Returns false when workers cannot be started.
 bool RunPool(const std::string& pe, const std::string& fnDir, std::deque<Job> jobs, int nw, double timeoutS,
              const std::function<void(const std::vector<std::string>&)>& onLine, const char* phase) {
-    const uint64_t kEach = 192ull << 20;   // memory one worker needs, about
+    uint64_t each = 192ull << 20;   // memory one worker needs, about
+#ifdef _WIN32
+    each = std::max(each, mem::Own() + (64ull << 20));   // a worker here shares nothing with this process: it loads the same again
+#endif
+    const uint64_t kEach = each;
     const int want = nw; nw = mem::Workers(nw, kEach); mem::Say(nw, want);
     std::vector<Worker> ws((size_t)nw);
     // lets an idle worker save what it has settled and go

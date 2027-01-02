@@ -278,7 +278,7 @@ check_gui_linux_binary() {   # the GUI's own, higher, documented glibc floor - N
 # Privacy: nothing that identifies the build machine or its owner. FAIL patterns are fatal;
 # WARN patterns are printed for review (e.g. the optional legacy symbol-corpus probe paths).
 privacy_scan() {   # privacy_scan <dir>
-  local dir="$1" fails='(/home/[a-z]|/run/media/|/Users/[A-Za-z]|C:\\Users\\|users\.noreply|BEGIN [A-Z ]*PRIVATE KEY|api_key=[A-Za-z0-9]|sk-[A-Za-z0-9_-]{20})'
+  local dir="$1" fails='(/home/[a-z]|/run/media/|/Users/[A-Za-z]|C:\\Users\\|users\.noreply|BEGIN [A-Z ]*PRIVATE KEY|api_key=[A-Za-z0-9]|sk-[A-Za-z0-9][A-Za-z0-9_-]{19})'
   local warns='(/mnt/|sopitive)' extra="${RM_PRIVATE_PATTERNS:-}" f hits
   [ -n "$extra" ] && fails="($fails|$extra)"
   while IFS= read -r -d '' f; do
