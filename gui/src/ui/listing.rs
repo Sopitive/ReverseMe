@@ -1,6 +1,7 @@
 //! The Data tab's listing (Ghidra-style): one row per data item -- address, bytes, xref count, label, `dq <name>` /
 //! string / number -- with pointers clickable, the navigated address highlighted, and more data read in as the
 //! view is scrolled to either edge. The rows come from `model::listing::build_rows`.
+use crate::model::xrefs::XrefQuery;
 use super::theme::{mono, pal};
 use crate::app::action::Action;
 use crate::app::extra::{DataView, ListingState};
@@ -101,7 +102,10 @@ pub fn show(ui: &mut Ui, ls: &mut ListingState, md: &crate::model::ModuleData, a
             ui.painter().text(egui::pos2(ar.right(), y), Align2::LEFT_CENTER, format!("{:X}", ib + r.rva), font.clone(), p.addr);
             ui.painter().text(egui::pos2(x(C_BYTES), y), Align2::LEFT_CENTER, &r.bytes, font.clone(), p.addr.gamma_multiply(0.8));
             if r.xrefs > 0 {
-                ui.painter().text(egui::pos2(x(C_XREF), y), Align2::LEFT_CENTER, format!("XREF[{}]", r.xrefs), font.clone(), p.comment);
+                let xr = ui.painter().text(egui::pos2(x(C_XREF), y), Align2::LEFT_CENTER, format!("XREF[{}]", r.xrefs), font.clone(), p.comment);
+                let hit = ui.interact(xr, ui.id().with(("xref", r.rva)), Sense::click()).on_hover_text("List every place that refers to this").on_hover_cursor(egui::CursorIcon::PointingHand);
+                if hit.hovered() { ui.painter().hline(xr.x_range(), xr.bottom() - 1.0, egui::Stroke::new(1.0_f32, p.comment)); }
+                if hit.clicked() { ls.sel = Some(r.rva); acts.push(Action::ShowXrefs(query_of(r, ib))); }
             }
             if let Some(lab) = &r.label {
                 let t: String = if lab.chars().count() > LABEL_W { lab.chars().take(LABEL_W - 2).collect::<String>() + ".." } else { lab.clone() };
@@ -155,10 +159,20 @@ pub fn show(ui: &mut Ui, ls: &mut ListingState, md: &crate::model::ModuleData, a
     }
 }
 
+fn query_of(r: &Row, ib: u64) -> XrefQuery { XrefQuery::Addr(r.rva, r.label.clone().unwrap_or_else(|| format!("0x{:X}", ib + r.rva))) }
+
+/// What the xrefs key means in the data view: the clicked row (else the one navigated to), or the byte at the cursor.
+pub fn query_at_cursor(l: &crate::app::core::Loaded) -> Option<XrefQuery> {
+    let (h, ib) = (&l.extra.hex, l.md.image_base);
+    if h.view == DataView::Hex { let a = h.base + h.cursor? as u64; return Some(XrefQuery::Addr(a, format!("0x{:X}", ib + a))); }
+    let rows = &h.listing.doc.ready()?.rows;
+    Some(query_of(&rows[row_of(rows, h.listing.sel.unwrap_or(h.listing.focus))?], ib))
+}
+
 fn row_menu(ui: &mut Ui, r: &Row, ib: u64, acts: &mut Vec<Action>) {
-    let name = r.label.clone().unwrap_or_else(|| format!("0x{:X}", ib + r.rva));
-    if ui.button(format!("Xrefs to {}", name)).clicked() {
-        acts.push(Action::ShowXrefs(crate::model::xrefs::XrefQuery::Addr(r.rva, name.clone())));
+    let q = query_of(r, ib);
+    if ui.button(format!("Xrefs to {}", q.title())).clicked() {
+        acts.push(Action::ShowXrefs(q));
         ui.close_menu();
     }
     if let Some(t) = r.target {

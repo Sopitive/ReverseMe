@@ -46,7 +46,7 @@ pub fn show(ui: &mut Ui, s: &mut SearchState, md: &ModuleData, acts: &mut Vec<Ac
                             if c.clicked() { s.sel = i; }
                             if c.double_clicked() { jump = Some(h.at); }
                         }
-                        if s.ran == Mode::Strings && ui.link("Uses").on_hover_text("List every place that uses this text").clicked() {
+                        if s.ran == Mode::Strings && ui.link("Xrefs").on_hover_text("List every place that uses this text").clicked() {
                             s.sel = i;
                             acts.push(Action::ShowXrefs(crate::model::xrefs::XrefQuery::Addr(h.at, h.text.chars().take(60).collect())));
                         }

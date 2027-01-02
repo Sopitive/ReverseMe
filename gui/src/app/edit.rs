@@ -150,30 +150,6 @@ impl Core {
         if let Some(l) = self.loaded() { l.extra.search.ran = mode; l.extra.search.hits.start(cancel); }
     }
 
-    /// Xrefs to (IDA X): a local's uses come from the function's own text at once; an address's references are a job.
-    pub fn show_xrefs(&mut self, q: crate::model::xrefs::XrefQuery) {
-        use crate::model::xrefs::{self, XrefQuery};
-        let Some(l) = self.loaded() else { return };
-        let mut dlg = super::core::XrefsDlg { query: q.clone(), rows: Default::default(), filter: String::new(), sel: 0 };
-        match &q {
-            XrefQuery::Local(f, name) => {
-                let rows = l.fns.get(f).and_then(|s| s.decomp.ready()).map(|d| xrefs::local_uses(&d.plain, name)).unwrap_or_default();
-                dlg.rows.set(Ok(rows));
-                self.dialogs.xrefs = Some(dlg);
-            }
-            XrefQuery::Addr(rva, name) => {
-                let (module, rva, is_fn) = (l.md.name.clone(), *rva, l.md.find(*rva).is_some());
-                let cancel = self.jobs.spawn(
-                    format!("Xrefs to {}", name),
-                    move |be, c| xrefs::load(be, &module, rva, is_fn, c),
-                    move |core, r| if let Some(d) = core.dialogs.xrefs.as_mut() { if d.query == XrefQuery::Addr(rva, d.query.title()) { d.rows.set(r); } },
-                );
-                dlg.rows.start(cancel);
-                self.dialogs.xrefs = Some(dlg);
-            }
-        }
-    }
-
     /// Set type (Y): `types <m> set-*` with the new type, or `types <m> unset` for an empty one, then re-decompile.
     /// The user type it replaces is read first (`types applied --json`) so Ctrl+Z can put it back; `record` is false
     /// for that undo / redo itself.

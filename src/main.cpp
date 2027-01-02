@@ -152,6 +152,9 @@ static void ApplyCpuThrottle() {
 }
 
 
+#ifdef _WIN32
+extern "C" void rmwin_plain_paths(int argc, char** argv);   // compat/win/win_posix.cpp
+#endif
 int main(int argc, char** argv) {
 #if RM_LIVE_LINUX
     // Hidden verb: the persistent ptrace agent spawned by `attach`. It must run
@@ -164,6 +167,7 @@ int main(int argc, char** argv) {
         return live::LiveTestMain(argc - 1, argv + 1);
 #endif
 #ifdef _WIN32
+    rmwin_plain_paths(argc, argv);
     rmwin_init_stdio();     // binary stdio + fmode: output bytes identical to the Linux build
 #endif
     if (argc == 2 && (std::strcmp(argv[1], "--version") == 0 || std::strcmp(argv[1], "version") == 0)) {

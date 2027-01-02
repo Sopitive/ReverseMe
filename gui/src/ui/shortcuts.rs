@@ -7,7 +7,7 @@ use egui::{Context, Key, Modifiers};
 pub fn handle(ctx: &Context, core: &mut Core, acts: &mut Vec<Action>) {
     if core.dialogs.reader.is_some() || core.dialogs.outline.is_some() { return; }
     let typing = super::seltext::typing(ctx);
-    let modal = core.dialogs.goto.is_some() || core.dialogs.rename.is_some() || core.dialogs.rename_local.is_some() || core.dialogs.set_type.is_some() || core.dialogs.xrefs.is_some() || core.dialogs.comment.is_some() || core.dialogs.palette.is_some() || core.dialogs.copy_chooser.is_some() || core.dialogs.pool.is_some() || core.dialogs.addr_comment.is_some() || core.dialogs.type_edit.is_some();
+    let modal = core.dialogs.goto.is_some() || core.dialogs.rename.is_some() || core.dialogs.rename_local.is_some() || core.dialogs.set_type.is_some() || core.dialogs.comment.is_some() || core.dialogs.palette.is_some() || core.dialogs.copy_chooser.is_some() || core.dialogs.pool.is_some() || core.dialogs.addr_comment.is_some() || core.dialogs.type_edit.is_some();
     let (cmd, alt) = (Modifiers::COMMAND, Modifiers::ALT);
     let k = |key, m| ctx.input_mut(|i| i.consume_key(m, key));
     // several open modules: Ctrl+Tab / Ctrl+Shift+Tab cycle, Alt+1..9 jump (checked before the plain
@@ -49,6 +49,10 @@ pub fn handle(ctx: &Context, core: &mut Core, acts: &mut Vec<Action>) {
             }
         }
     }
+    if !modal {
+        let back = k(Key::F4, Modifiers::SHIFT);
+        if back || k(Key::F4, Modifiers::NONE) { if let Some(l) = core.loaded() { crate::app::refs::step(l, back, acts); } }
+    }
     if !typing && !modal && k(Key::Num0, cmd) { core.settings.font_size = 13.; core.settings_dirty = true; }
     if !typing {   // IDA's search keys
         if k(Key::B, alt) { acts.push(Action::OpenSearch(crate::model::search::Mode::Bytes)); }
@@ -76,6 +80,10 @@ pub fn handle(ctx: &Context, core: &mut Core, acts: &mut Vec<Action>) {
         } else if let Some(r) = cur {
             acts.push(Action::BeginRename(r));
         }
+    }
+    // in the data view the xrefs key means the row clicked there, not the function opened before
+    if let Some(l) = core.loaded().filter(|l| l.tabs.get(l.active) == Some(&TabKind::Hex)) {
+        if let Some(q) = super::listing::query_at_cursor(l) { if kb(Cmd::Xrefs) { acts.push(Action::ShowXrefs(q)); } }
     }
     if let Some(r) = cur {
         if k(Key::Semicolon, Modifiers::NONE) {

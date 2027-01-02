@@ -53,7 +53,7 @@ pub fn profile_with(old: &str, name: &str, file: &str) -> Option<String> {
 
 /// The project the command line keeps its own registrations in: the nearest `.reverseme` above the binary.
 pub fn cli_project(exe: &std::path::Path) -> Option<std::path::PathBuf> {
-    let exe = std::fs::canonicalize(exe).unwrap_or_else(|_| exe.to_path_buf());
+    let exe = crate::util::real_path(exe).unwrap_or_else(|_| exe.to_path_buf());
     exe.ancestors().skip(1).find(|d| d.join(".reverseme").is_dir()).map(|d| d.to_path_buf())
 }
 

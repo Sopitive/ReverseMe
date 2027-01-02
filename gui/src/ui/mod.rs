@@ -37,6 +37,7 @@ pub mod typeedit_dlg;
 pub mod sdk;
 pub mod triage;
 pub mod ai;
+pub mod refs;
 pub mod recomp;
 pub mod seltext;
 pub mod seltext_paint;

@@ -36,6 +36,11 @@ Info, Calls, Xrefs, Strings, Types and Notes are panels of their own: put Xrefs 
 you do not use. Right-click a panel's tab, or open the View menu, to pick which ones show. **Context** in the toolbar
 shows or hides all of them.
 
+**References**: every *Xrefs to* you ask for is a list of its own in the References panel and stays there while you follow its places, open
+other functions or ask about something else. A click goes to a place (the ones you have been to are dimmed), F4 and Shift+F4 go to the
+next and the previous one from anywhere, and the list can be narrowed to reads, writes, calls or pointers. The name above the list
+goes back to the item itself. `XREF[n]` in the data listing and the Xrefs column of Strings and Imports open a list too.
+
 **Find in a function** (Ctrl+F): every match is marked, Enter and Shift+Enter (or F3 and Shift+F3) go through them, and
 the other view follows. Selected text is filled in. **Aa** matches case, **Word** finds `v1` but not `v10`. Folded blocks
 are searched too, and open when a match is inside. In Split it searches the side you last clicked and says how many
@@ -520,7 +525,7 @@ copies every annotation record (names, tags, notes) by builddiff's own rules.
 | H / _ / R / B | Show the number under the pointer as hex <-> decimal / signed / character / binary (the same key again: the default; right-click > *Number ... as*; Ctrl+Z undoes) |
 | ; | Comment the instruction or C line at the caret (no caret: the function's note); shown in both views, Ctrl+Z undoes |
 | X | Call graph of the current function (IDA / Ghidra keys: Ctrl+Shift+X) |
-| Shift+X | **Xrefs to** the name, global, string or local under the pointer (else at the caret, else this function): every call / read / write / pointer site with its function+offset, filterable; Enter or double-click jumps (IDA keys: X; Ghidra keys: Ctrl+Shift+F) |
+| Shift+X | **Xrefs to** the name, global, string, data row or local under the pointer (else at the caret, else this function): every call / read / write / pointer site with its function+offset, in the References panel (IDA keys: X; Ghidra keys: Ctrl+Shift+F) |
 | Space | Toggle code / graph |
 | Tab | Switch between the C and disassembly views at the mapped place (side by side: move the keyboard to the other pane) |
 | Alt+Left / Alt+Right | Back / forward |
@@ -537,6 +542,7 @@ copies every annotation record (names, tags, notes) by builddiff's own rules.
 | Ctrl+D | Bookmark |
 | Ctrl+F | Find in the function on screen, code or assembly (in the function list: its filter) |
 | F3 / Shift+F3 | Next / previous match |
+| F4 / Shift+F4 | Next / previous place in the References list |
 | Ctrl+Shift+F | Focus the function filter (not with the Ghidra keys, where it is Xrefs to) |
 | *(Hex editor)* Tab, Ins, Ctrl+G, Ctrl+F, F3 / Shift+F3, Ctrl+S, Ctrl+Shift+S, Ctrl+W | Hex / text column, insert mode, go to, find, next / previous, save, save as, close the file |
 | Ctrl+wheel, Ctrl+Plus/Minus | Text size |

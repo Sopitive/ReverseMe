@@ -62,9 +62,31 @@ pub fn file_name(p: &str) -> String {
         .unwrap_or_else(|| p.to_string())
 }
 
+/// A file's real location, for showing and for handing to the engine. Windows gives it as `\\?\C:\...`, a form in which `/` is no separator:
+/// a path with `/` added to it then names nothing.
+pub fn real_path(p: impl AsRef<std::path::Path>) -> std::io::Result<std::path::PathBuf> { std::fs::canonicalize(p).map(plain_path) }
+
+fn plain_path(p: std::path::PathBuf) -> std::path::PathBuf {
+    if !cfg!(windows) { return p; }
+    match p.to_str().map(plain_text) { Some(s) => s.into(), None => p }
+}
+
+fn plain_text(s: &str) -> String {
+    if let Some(r) = s.strip_prefix(r"\\?\UNC\") { return format!(r"\\{r}"); }
+    match s.strip_prefix(r"\\?\") { Some(r) if r.as_bytes().get(1) == Some(&b':') => r.into(), _ => s.into() }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn paths_lose_the_form_that_takes_no_slash() {
+        for (given, want) in [(r"\\?\C:\Users\a b\x", r"C:\Users\a b\x"), (r"\\?\UNC\server\share\x", r"\\server\share\x"), (r"C:\x", r"C:\x"), (r"\\server\x", r"\\server\x"), ("/home/x", "/home/x"),
+            (r"\\?\Volume{1}\x", r"\\?\Volume{1}\x"), (r"\\?\", r"\\?\")] { assert_eq!(plain_text(given), want); }
+        let d = real_path(&std::env::temp_dir()).unwrap();
+        assert!(d.is_dir() && !d.to_string_lossy().starts_with(r"\\?\"));
+    }
 
     #[test]
     fn short_cxx_names() {

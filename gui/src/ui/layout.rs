@@ -61,7 +61,6 @@ pub fn draw(ctx: &Context, core: &mut Core, mem: &mut UiMem) {
     dialogs::rename(ctx, core, &mut acts);
     dialogs::rename_local(ctx, core, &mut acts);
     dialogs::set_type(ctx, core, &mut acts);
-    dialogs::xrefs(ctx, core, &mut acts);
     dialogs::comment(ctx, core, &mut acts);
     dialogs::addr_comment(ctx, core, &mut acts);
     dialogs::patch(ctx, core, &mut acts);
@@ -455,6 +454,7 @@ impl egui_dock::TabViewer for Viewer<'_> {
             Pane::Functions => funclist::show(ui, self.l, &mut self.settings.hide_library, &mut self.focus_filter, self.acts),
             Pane::Side(t) => side::panel(ui, self.l, t, self.comment_buf, self.acts),
             Pane::Console => console(ui, self.console_server, self.log, &self.server_log),
+            Pane::Refs => super::refs::show(ui, self.l, self.acts),
             Pane::HexEd => super::hexedit::show(ui, self.hexed, false, self.acts),
             Pane::Doc(k) => document(ui, self.l, k, self.settings, self.tools, self.acts),
             Pane::Documents | Pane::Context => {}
@@ -468,6 +468,7 @@ impl egui_dock::TabViewer for Viewer<'_> {
             Pane::Functions => self.settings.show_left = false,
             Pane::Side(t) => self.settings.set_side(t, false),
             Pane::Console => self.settings.show_bottom = false,
+            Pane::Refs => self.settings.show_refs = false,
             Pane::HexEd => self.acts.push(Action::HexEd(crate::app::hexed::HexAct::Show(false))),
             Pane::Doc(k) => if let Some(i) = self.l.tabs.iter().position(|x| *x == k) { self.acts.push(Action::CloseTab(i)); },
             Pane::Documents | Pane::Context => {}
@@ -496,6 +497,7 @@ fn panel_boxes(ui: &mut egui::Ui, s: &mut crate::settings::Settings) -> bool {
         let mut on = s.side_shown(t);
         if ui.checkbox(&mut on, t.title()).on_hover_text(t.about()).changed() { s.set_side(t, on); ch = true; }
     }
+    ch |= ui.checkbox(&mut s.show_refs, "References").on_hover_text("The xrefs you asked for, one list for each").changed();
     ch | ui.checkbox(&mut s.show_bottom, "Console").changed()
 }
 
@@ -510,6 +512,7 @@ fn pane_title(l: &crate::app::core::Loaded, t: Pane) -> String {
         Pane::Side(t) => t.title().into(),
         Pane::Context => String::new(),
         Pane::Console => "Console".into(),
+        Pane::Refs => "References".into(),
         Pane::HexEd => "Hex editor".into(),
         Pane::Documents => String::new(),
         Pane::Doc(k) => match k {
@@ -570,8 +573,10 @@ fn dock_style(ctx: &Context, p: &super::theme::Pal) -> egui_dock::Style {
 }
 
 fn main_panes(ctx: &Context, core: &mut Core, mem: &mut UiMem, acts: &mut Vec<Action>) {
+    // asked for in focus mode: the answer has to be seen
+    if core.loaded().is_some_and(|l| l.extra.refs.raise) { mem.workspace.focus = false; }
     let docks = super::workspace::bar(ctx, core, mem, acts);
-    let panels = super::dock::shown(docks.left, |t| docks.right && core.settings.side_shown(t), core.settings.show_bottom && !mem.workspace.focus, core.hexed.show);
+    let panels = super::dock::shown(docks.left, |t| docks.right && core.settings.side_shown(t), core.settings.show_bottom && !mem.workspace.focus, core.settings.show_refs && !mem.workspace.focus, core.hexed.show);
     let server_log = core.jobs.be.as_ref().map(|b| b.server_log()).unwrap_or_default();
     let tools = core.jobs.be.as_ref().and_then(|b| crate::app::recomp_run::find_tools(&b.env.exe));
     let open: Vec<String> = core.open_modules().into_iter().map(|m| m.0).collect();
@@ -606,6 +611,7 @@ fn main_panes(ctx: &Context, core: &mut Core, mem: &mut UiMem, acts: &mut Vec<Ac
     if std::mem::take(&mut mem.front_doc) { if let Some(t) = l.tabs.get(l.active) { dock.front(Pane::Doc(*t)); } }
     if let Some(t) = mem.raise_side.take() { dock.bring(Pane::Side(t)); }
     if std::mem::take(&mut core.hexed.raise) { dock.front(Pane::HexEd); }
+    if std::mem::take(&mut l.extra.refs.raise) { dock.bring(Pane::Refs); }
     if focus_filter { dock.front(Pane::Functions); }
     core.hexed.focused = core.hexed.show && dock.focused() == Some(Pane::HexEd);
     core.dialogs.list_focused = dock.focused() == Some(Pane::Functions);

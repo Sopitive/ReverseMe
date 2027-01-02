@@ -44,6 +44,7 @@ pub mod open;
 pub mod palette;
 pub mod slot;
 pub mod probe;
+pub mod refs;
 pub mod recomp;
 pub mod recomp_run;
 pub mod seldocs;

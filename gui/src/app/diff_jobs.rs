@@ -20,7 +20,7 @@ pub fn is_ppc(md: &ModuleData) -> bool {
 
 /// The name both builds go by for builddiff's `<module>`: B's real file name (an alias link resolved), else its module name.
 fn real_name(path: &str, module: &str) -> String {
-    std::fs::canonicalize(path).ok().and_then(|p| p.file_name().map(|s| s.to_string_lossy().into_owned())).filter(|s| !s.contains(' ')).unwrap_or_else(|| module.to_string())
+    crate::util::real_path(path).ok().and_then(|p| p.file_name().map(|s| s.to_string_lossy().into_owned())).filter(|s| !s.contains(' ')).unwrap_or_else(|| module.to_string())
 }
 
 fn bin_path(md: &ModuleData) -> String {

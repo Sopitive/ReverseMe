@@ -97,7 +97,7 @@ impl HexEd {
     pub fn unsaved(&self) -> usize { self.files.iter().filter(|f| f.doc.dirty()).count() }
 
     pub fn open(&mut self, path: PathBuf) -> Result<(), String> {
-        let path = std::fs::canonicalize(&path).unwrap_or(path);
+        let path = crate::util::real_path(&path).unwrap_or(path);
         if let Some(i) = self.files.iter().position(|f| f.doc.path == path) { self.active = i; self.show = true; self.raise = true; return Ok(()); }
         self.files.push(HexFile::new(HexDoc::open(&path)?));
         self.active = self.files.len() - 1;

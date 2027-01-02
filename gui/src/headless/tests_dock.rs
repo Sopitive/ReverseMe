@@ -391,3 +391,48 @@ fn the_wheel_moves_the_open_files_sideways() {
     shot(&mut h, "modbar-last");
     assert!(x(&h, "the_last.dll").is_some_and(|c| c.x < 1480.0), "the one in front is in view");
 }
+
+#[test]
+fn references_stay_while_their_places_are_followed() {
+    use crate::app::slot::Slot;
+    use crate::model::xrefs::{XrefQuery, XrefRow};
+    let mut h = harness();
+    assert!(!dock(&mut h).has(Pane::Refs));
+    let (global, other) = (0x3000u64, 0x3010u64);
+    let row = |at: u64, kind: &str, f: u64| XrefRow { at, kind: kind.into(), func: "old_name".into(), func_rva: Some(f), text: format!("insn at {at:X}"), line: None };
+    h.do_actions(vec![Action::ShowXrefs(XrefQuery::Addr(global, "g_state".into()))]);
+    h.settle(20, |c| !c.loaded().unwrap().extra.refs.lists[0].rows.is_loading());   // there is no engine here: the answer is put in by hand
+    h.core.loaded().unwrap().extra.refs.lists[0].rows = Slot::Ready(vec![row(FN_RVA + 3, "read", FN_RVA), row(HELPER_RVA, "write", HELPER_RVA)]);
+    for _ in 0..4 { h.frame(); }
+    shot(&mut h, "refs-first");
+    assert!(dock(&mut h).has(Pane::Refs));
+    // follow the second place: another function opens, the list stays and the row is marked
+    h.click_text(&format!("insn at {HELPER_RVA:X}"));
+    for _ in 0..3 { h.frame(); }
+    assert_eq!(h.core.loaded().unwrap().current, Some(HELPER_RVA));
+    let d = &h.core.loaded().unwrap().extra.refs.lists[0];
+    assert_eq!((d.sel, d.rows.ready().map(|r| r.len())), (Some(1), Some(2)));
+    assert!(h.texts.iter().any(|t| t.0 == format!("insn at {:X}", FN_RVA + 3)), "still on screen");
+    // F4 goes on, around the end, while the code has the keyboard
+    h.key(Key::F4, Modifiers::NONE);
+    for _ in 0..3 { h.frame(); }
+    assert_eq!(h.core.loaded().unwrap().current, Some(FN_RVA));
+    // only the writes
+    h.click_text("Writes 1");
+    h.frame();
+    assert!(!h.texts.iter().any(|t| t.0 == format!("insn at {:X}", FN_RVA + 3)));
+    // another question gets its own list; the first is a click away, as it was left
+    h.do_actions(vec![Action::ShowXrefs(XrefQuery::Addr(other, "g_other".into()))]);
+    h.settle(20, |c| !c.loaded().unwrap().extra.refs.lists[1].rows.is_loading());   // there is no engine here: the answer is put in by hand
+    h.core.loaded().unwrap().extra.refs.lists[1].rows = Slot::Ready(vec![row(FN_RVA, "lea", FN_RVA)]);
+    for _ in 0..3 { h.frame(); }
+    shot(&mut h, "refs-two");
+    assert_eq!(h.core.loaded().unwrap().extra.refs.active, 1);
+    h.click_text("g_state");
+    h.frame();
+    let r = &h.core.loaded().unwrap().extra.refs;
+    assert_eq!((r.active, r.lists.len(), r.lists[0].only), (0, 2, Some("Writes")));
+    // asked again: the same list, not a third one
+    h.do_actions(vec![Action::ShowXrefs(XrefQuery::Addr(other, "g_other".into()))]);
+    assert_eq!(h.core.loaded().unwrap().extra.refs.lists.len(), 2);
+}
